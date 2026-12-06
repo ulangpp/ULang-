@@ -6,17 +6,6 @@ use console
 use fs
 use pe_exec
 
-// Token types:
-// 0=EOF, 1=INT, 2=STR, 3=IDENT
-// 10=func, 11=if, 12=else, 13=while, 14=loop, 15=break, 16=continue, 17=return, 18=use
-// 19=and, 20=or, 21=not, 22=for, 23=in
-// 30=+, 31=-, 32=*, 33=/, 34=%, 35=<<, 36=>>
-// 40===, 41=!=, 42=<, 43=<=, 44=>, 45=>=
-// 50=:=, 51==, 52=(, 53=), 54={, 55=}, 56=,, 57=:, 58=->, 59=., 60=!
-// 61=[, 62=], 63=.., 64=..=, 65=+=, 66=-=, 67=*=, 68=/=
-
-// Types: 0=int, 1=str, 2=list
-
 g_upp_toks := 0
 g_upp_ntok := 0
 g_upp_pos := 0
