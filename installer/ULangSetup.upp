@@ -39,6 +39,7 @@ g_DispatchMessageA := 0
 g_PostQuitMessage := 0
 g_SendMessageA := 0
 g_SendMessageTimeoutA := 0
+g_SendMessageTimeoutW := 0
 g_SetWindowTextA := 0
 g_GetWindowTextA := 0
 g_EnableWindow := 0
@@ -51,9 +52,26 @@ g_PeekMessageA := 0
 
 g_CreateFontA := 0
 g_CreateSolidBrush := 0
+g_CreatePen := 0
+g_SelectObject := 0
+g_DeleteObject := 0
 g_SetTextColor := 0
 g_SetBkColor := 0
 g_SetBkMode := 0
+g_FillRect := 0
+g_Rectangle := 0
+g_DrawTextA := 0
+g_DrawIconEx := 0
+g_InvalidateRect := 0
+g_MoveToEx := 0
+g_LineTo := 0
+g_AdjustWindowRectEx := 0
+g_SetProcessDPIAware := 0
+g_SetProcessDpiAwarenessContext := 0
+g_GetDC := 0
+g_ReleaseDC := 0
+g_GetDeviceCaps := 0
+g_dpi := 96
 
 g_InitCommonControlsEx := 0
 g_SHBrowseForFolderA := 0
@@ -71,21 +89,55 @@ g_RegDeleteValueA := 0
 g_RegEnumValueA := 0
 g_RegCloseKey := 0
 g_hwnd := 0
-g_hEditPath := 0
-g_hBtnBrowse := 0
-g_hBtnInstall := 0
-g_hBtnClose := 0
-g_hProgress := 0
-g_hStatus := 0
+g_hInst := 0
+g_hSidebar := 0
+g_hSidebarBmp := 0
+g_hShieldIcon := 0
+
+// Pages: 0 = Welcome, 1 = Customize, 2 = Progress / Complete
+g_page := 0
+g_opt_all_users := 1
+g_opt_path := 1
+g_opt_std := 1
+g_opt_vsc := 1
+g_opt_assoc := 1
+g_install_dir := ""
+
+// Welcome controls
 g_hTitle := 0
 g_hSub := 0
+g_hBtnInstallNow := 0
+g_hBtnCustomize := 0
+g_hChkAllUsers := 0
+g_hChkPath := 0
+
+// Customize controls
+g_hCustTitle := 0
+g_hChkStd := 0
+g_hChkVsc := 0
+g_hChkAssoc := 0
+g_hChkCustPath := 0
+g_hChkCustAll := 0
 g_hDestLbl := 0
-g_hInfo := 0
+g_hEditPath := 0
+g_hBtnBrowse := 0
+g_hBtnBack := 0
+g_hBtnInstall := 0
+
+// Progress / Final controls
+g_hProgTitle := 0
+g_hStatus := 0
+g_hProgress := 0
+g_hSuccessInfo := 0
+
+g_hBtnClose := 0
 
 g_bgBrush := 0
 g_editBrush := 0
 g_fontTitle := 0
+g_fontLink := 0
 g_fontBody := 0
+g_fontSmall := 0
 g_fontMono := 0
 g_installing := 0
 
@@ -96,6 +148,16 @@ func cstr(s: string) -> int {
         mem.write_u8(buf, s[i], i)
     }
     mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func wstr_ascii(s: string) -> int {
+    n := len(s)
+    buf := mem.alloc((n + 1) * 2)
+    for i in 0..n {
+        mem.write_u16(buf, s[i], i * 2)
+    }
+    mem.write_u16(buf, 0, n * 2)
     return buf
 }
 
@@ -405,30 +467,29 @@ func reg_clear_values(hRoot: int, subKey: string) {
 
 func append_path_if_missing(existing: string, target: string) -> string {
     cleanTarget := ascii_lower(strip_trailing_slashes(target))
+    stdTarget := ascii_lower(join_path(strip_trailing_slashes(target), "std"))
     parts := string.split(existing, ";")
-    rebuilt := ""
-    found := false
+    tail := ""
     for i in 0..len(parts) {
         part := string.trim(parts[i])
-        if part != "" {
-            norm := ascii_lower(strip_trailing_slashes(part))
-            if norm == cleanTarget {
-                found = true
-            }
-            if rebuilt == "" {
-                rebuilt = part
-            } else {
-                rebuilt = rebuilt + ";" + part
-            }
+        if part == "" { continue }
+        norm := ascii_lower(strip_trailing_slashes(part))
+        // Skip duplicates, current target, or legacy ULang++ 2.4 entries
+        if norm == cleanTarget or norm == stdTarget { continue }
+        if string.ends_with(norm, "\\ulang++ 2.4") or string.ends_with(norm, "\\ulang++ 2.4\\std") { continue }
+        if norm == "c:\\program" or norm == "c:\\program\\std" { continue }
+        if tail == "" {
+            tail = part
+        } else {
+            tail = tail + ";" + part
         }
     }
-    if found {
-        return ""
+    stdDir := join_path(strip_trailing_slashes(target), "std")
+    prefix := strip_trailing_slashes(target) + ";" + stdDir
+    if tail == "" {
+        return prefix
     }
-    if rebuilt == "" {
-        return target
-    }
-    return rebuilt + ";" + target
+    return prefix + ";" + tail
 }
 
 func update_path_key(hRoot: int, subKey: string, target: string) -> bool {
@@ -442,9 +503,6 @@ func update_path_key(hRoot: int, subKey: string, target: string) -> bool {
     }
 
     updated := append_path_if_missing(cur, target)
-    if updated == "" {
-        return true
-    }
     return reg_set_str(hRoot, subKey, "Path", updated, valType)
 }
 
@@ -452,21 +510,25 @@ func add_to_path(target: string) {
     HKCU := -2147483647
     HKLM := -2147483646
     cleanTarget := strip_trailing_slashes(target)
-    stdDir := join_path(cleanTarget, "std")
 
-    okM1 := update_path_key(HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", cleanTarget)
-    okM2 := update_path_key(HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", stdDir)
-    okU1 := update_path_key(HKCU, "Environment", cleanTarget)
-    okU2 := update_path_key(HKCU, "Environment", stdDir)
+    okM := update_path_key(HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", cleanTarget)
+    okU := update_path_key(HKCU, "Environment", cleanTarget)
 
-    if okM1 or okM2 or okU1 or okU2 {
-        sendTimeout := g_SendMessageTimeoutA
-        cEnv := cstr("Environment")
+    if okM or okU {
         resBuf := mem.alloc(8)
         mem.write_u64(resBuf, 0, 0)
-        sendTimeout(65535, 26, 0, cEnv, 2, 3000, resBuf)
+        if g_SendMessageTimeoutW != 0 {
+            smw := g_SendMessageTimeoutW
+            wEnv := wstr_ascii("Environment")
+            smw(65535, 26, 0, wEnv, 2, 5000, resBuf)
+            mem.free(wEnv)
+        } else {
+            sendTimeout := g_SendMessageTimeoutA
+            cEnv := cstr("Environment")
+            sendTimeout(65535, 26, 0, cEnv, 2, 5000, resBuf)
+            mem.free(cEnv)
+        }
         mem.free(resBuf)
-        mem.free(cEnv)
     }
 }
 
@@ -715,6 +777,13 @@ func write_exact(hFile: int, buf: int, count: int) -> bool {
     return true
 }
 
+func sign32(v: int) -> int {
+    if v >= 2147483648 {
+        return v - 4294967296
+    }
+    return v
+}
+
 func write_stream_to_file(hSrc: int, dstPath: string, fileSize: int, ioBuf: int, ioCap: int) -> bool {
     ensure_dir(parent_dir(dstPath))
     cf := g_CreateFileA
@@ -815,7 +884,11 @@ func extract_embedded_payload(target: string, vscDests: list[string]) -> int {
         if not read_exact(hFile, hdrBuf, 8) { break }
         fSize := mem.read_u64(hdrBuf, 0)
 
-        if string.starts_with(relPath, "vscode\\") {
+        if relPath == "sidebar.bmp" {
+            curPos := mem.alloc(8)
+            sp(hFile, fSize, curPos, 1)
+            mem.free(curPos)
+        } elif string.starts_with(relPath, "vscode\\") {
             subRel := string.substring(relPath, 7)
             if len(vscDests) > 0 {
                 firstDst := join_path(vscDests[0], subRel)
@@ -834,6 +907,10 @@ func extract_embedded_payload(target: string, vscDests: list[string]) -> int {
                 sp(hFile, fSize, curPos, 1)
                 mem.free(curPos)
             }
+        } elif g_opt_std == 0 and string.starts_with(relPath, "std\\") {
+            curPos := mem.alloc(8)
+            sp(hFile, fSize, curPos, 1)
+            mem.free(curPos)
         } else {
             outFile := join_path(target, relPath)
             if write_stream_to_file(hFile, outFile, fSize, ioBuf, ioCap) {
@@ -850,6 +927,82 @@ func extract_embedded_payload(target: string, vscDests: list[string]) -> int {
         return 1000000 + extracted
     }
     return extracted
+}
+
+func extract_single_embedded_file(wantRel: string, dstFile: string) -> bool {
+    exePath := get_exe_path()
+    cf := g_CreateFileA
+    gs := g_GetFileSizeEx
+    sp := g_SetFilePointerEx
+    ch := g_CloseHandle
+
+    cExe := cstr(exePath)
+    hFile := cf(cExe, 2147483648, 1, 0, 3, 128, 0)
+    mem.free(cExe)
+    if hFile == -1 or hFile == 0 { return false }
+
+    szBuf := mem.alloc(8)
+    mem.write_u64(szBuf, 0, 0)
+    if gs(hFile, szBuf) == 0 {
+        mem.free(szBuf)
+        ch(hFile)
+        return false
+    }
+    totalSize := mem.read_u64(szBuf, 0)
+    mem.free(szBuf)
+    if totalSize < 32 {
+        ch(hFile)
+        return false
+    }
+
+    footer := mem.alloc(24)
+    sp(hFile, totalSize - 24, 0, 0)
+    if not read_exact(hFile, footer, 24) {
+        mem.free(footer)
+        ch(hFile)
+        return false
+    }
+    isPack := mem.read_u8(footer, 0) == 85 and mem.read_u8(footer, 1) == 76 and mem.read_u8(footer, 2) == 65 and mem.read_u8(footer, 3) == 78 and mem.read_u8(footer, 4) == 71 and mem.read_u8(footer, 5) == 80 and mem.read_u8(footer, 6) == 75 and mem.read_u8(footer, 7) == 49
+    if not isPack {
+        mem.free(footer)
+        ch(hFile)
+        return false
+    }
+    payloadOff := mem.read_u64(footer, 8)
+    fileCount := mem.read_u64(footer, 16)
+    mem.free(footer)
+
+    sp(hFile, payloadOff, 0, 0)
+    hdrBuf := mem.alloc(16)
+    pathBuf := mem.alloc(1024)
+    ioCap := 65536
+    ioBuf := mem.alloc(ioCap)
+    found := false
+
+    for i in 0..fileCount {
+        if not read_exact(hFile, hdrBuf, 4) { break }
+        pLen := mem.read_u32(hdrBuf, 0)
+        if pLen <= 0 or pLen >= 1020 { break }
+        if not read_exact(hFile, pathBuf, pLen) { break }
+        relPath := read_bytes_str(pathBuf, pLen)
+        if not read_exact(hFile, hdrBuf, 8) { break }
+        fSize := mem.read_u64(hdrBuf, 0)
+
+        if relPath == wantRel {
+            found = write_stream_to_file(hFile, dstFile, fSize, ioBuf, ioCap)
+            break
+        } else {
+            curPos := mem.alloc(8)
+            sp(hFile, fSize, curPos, 1)
+            mem.free(curPos)
+        }
+    }
+
+    mem.free(ioBuf)
+    mem.free(pathBuf)
+    mem.free(hdrBuf)
+    ch(hFile)
+    return found
 }
 
 func set_ui_status(percent: int, msg: string) {
@@ -882,14 +1035,28 @@ func set_ui_status(percent: int, msg: string) {
     }
 }
 
+func default_install_dir(allUsers: int) -> string {
+    if allUsers != 0 {
+        return "C:\\Program Files\\ULang++ 2.4.4"
+    }
+    la := env.get_env("LOCALAPPDATA")
+    if la != "" {
+        return join_path(la, "Programs\\ULang++\\ULang244")
+    }
+    return "C:\\ULang++ 2.4.4"
+}
+
 func perform_install(target: string) -> string {
     cleanTarget := strip_trailing_slashes(target)
     if not can_write_dir(cleanTarget) {
         return "NEED_ADMIN"
     }
 
-    vscDests := collect_vscode_dest_dirs()
-    set_ui_status(15, "Extracting ULang++ 2.4.4 & VS Code extension...")
+    vscDests: list[string] = []
+    if g_opt_vsc != 0 {
+        vscDests = collect_vscode_dest_dirs()
+    }
+    set_ui_status(15, "Extracting ULang++ 2.4.4 compiler & libraries...")
 
     embRes := extract_embedded_payload(cleanTarget, vscDests)
     vscOk := false
@@ -899,7 +1066,6 @@ func perform_install(target: string) -> string {
             vscOk = true
         }
     } else {
-        // Fallback to external payload folder next to ULangSetup.exe
         exeDir := get_exe_dir()
         payloadDir := ""
         vscodeSrc := ""
@@ -933,7 +1099,9 @@ func perform_install(target: string) -> string {
             copy_single_file(join_path(payloadDir, "upp.exe"), join_path(cleanTarget, "upp.exe"))
             copy_single_file(join_path(payloadDir, "ulang-lib.exe"), join_path(cleanTarget, "ulang-lib.exe"))
             copy_single_file(join_path(payloadDir, "ulib.exe"), join_path(cleanTarget, "ulib.exe"))
-            copy_dir_recursive(join_path(payloadDir, "std"), join_path(cleanTarget, "std"))
+            if g_opt_std != 0 {
+                copy_dir_recursive(join_path(payloadDir, "std"), join_path(cleanTarget, "std"))
+            }
             copy_single_file(join_path(exeDir, "ULang++_FILE-ICO.ico"), join_path(cleanTarget, "ULang++_FILE-ICO.ico"))
             copy_single_file(join_path(exeDir, "LICENSE"), join_path(cleanTarget, "LICENSE"))
             copy_single_file(join_path(exeDir, "NOTICE"), join_path(cleanTarget, "NOTICE"))
@@ -941,28 +1109,42 @@ func perform_install(target: string) -> string {
             copy_single_file(join_path(exeDir, "CHANGELOG.md"), join_path(cleanTarget, "CHANGELOG.md"))
         }
 
-        set_ui_status(55, "Installing VS Code extension...")
-        if dir_exists(vscodeSrc) {
-            for j in 0..len(vscDests) {
-                if copy_dir_recursive(vscodeSrc, vscDests[j]) > 0 {
-                    vscOk = true
+        if g_opt_vsc != 0 {
+            set_ui_status(55, "Installing VS Code extension...")
+            if dir_exists(vscodeSrc) {
+                for j in 0..len(vscDests) {
+                    if copy_dir_recursive(vscodeSrc, vscDests[j]) > 0 {
+                        vscOk = true
+                    }
                 }
             }
         }
     }
 
-    set_ui_status(75, "Updating system and user PATH...")
-    add_to_path(cleanTarget)
+    if g_opt_path != 0 {
+        set_ui_status(75, "Updating Windows PATH...")
+        add_to_path(cleanTarget)
+    }
 
-    set_ui_status(90, "Registering .upp icon and editor association...")
-    icoPath := join_path(cleanTarget, "ULang++_FILE-ICO.ico")
-    editorName := register_upp_association(cleanTarget, icoPath)
+    if not io.file_exists(join_path(cleanTarget, "u++.exe")) {
+        return "ERROR: Compiler binaries were not written to " + cleanTarget
+    }
+
+    editorName := "skipped"
+    if g_opt_assoc != 0 {
+        set_ui_status(90, "Registering .upp icon and editor association...")
+        icoPath := join_path(cleanTarget, "ULang++_FILE-ICO.ico")
+        editorName = register_upp_association(cleanTarget, icoPath)
+    }
 
     vscLabel := "skipped"
     if vscOk {
         vscLabel = "installed"
     }
-    summary := "Done! .upp -> " + editorName + " | VS Code ext: " + vscLabel + " | PATH updated."
+    summary := "Done! .upp -> " + editorName + " | VS Code ext: " + vscLabel
+    if g_opt_path != 0 {
+        summary = summary + " | PATH updated"
+    }
     set_ui_status(100, summary)
     return summary
 }
@@ -974,6 +1156,172 @@ func perform_install(target: string) -> string {
 func set_ctrl_font(hCtrl: int, hFont: int) {
     sendMsg := g_SendMessageA
     sendMsg(hCtrl, 48, hFont, 1)
+}
+
+func show_ctrl(hCtrl: int, visible: int) {
+    if hCtrl != 0 {
+        sw := g_ShowWindow
+        if visible != 0 {
+            sw(hCtrl, 5)
+        } else {
+            sw(hCtrl, 0)
+        }
+    }
+}
+
+func get_check_state(hChk: int) -> int {
+    if hChk == 0 { return 0 }
+    sm := g_SendMessageA
+    return sm(hChk, 240, 0, 0)
+}
+
+func set_check_state(hChk: int, checked: int) {
+    if hChk != 0 {
+        sm := g_SendMessageA
+        sm(hChk, 241, checked, 0)
+    }
+}
+
+func show_page(pageIdx: int) {
+    g_page = pageIdx
+    v0 := 0
+    v1 := 0
+    v2 := 0
+    if pageIdx == 0 { v0 = 1 }
+    if pageIdx == 1 { v1 = 1 }
+    if pageIdx == 2 { v2 = 1 }
+
+    show_ctrl(g_hTitle, v0)
+    show_ctrl(g_hSub, v0)
+    show_ctrl(g_hBtnInstallNow, v0)
+    show_ctrl(g_hBtnCustomize, v0)
+    show_ctrl(g_hChkAllUsers, v0)
+    show_ctrl(g_hChkPath, v0)
+
+    show_ctrl(g_hCustTitle, v1)
+    show_ctrl(g_hChkStd, v1)
+    show_ctrl(g_hChkVsc, v1)
+    show_ctrl(g_hChkAssoc, v1)
+    show_ctrl(g_hChkCustPath, v1)
+    show_ctrl(g_hChkCustAll, v1)
+    show_ctrl(g_hDestLbl, v1)
+    show_ctrl(g_hEditPath, v1)
+    show_ctrl(g_hBtnBrowse, v1)
+    show_ctrl(g_hBtnBack, v1)
+    show_ctrl(g_hBtnInstall, v1)
+
+    show_ctrl(g_hProgTitle, v2)
+    show_ctrl(g_hStatus, v2)
+    show_ctrl(g_hProgress, v2)
+    show_ctrl(g_hSuccessInfo, 0)
+
+    if g_InvalidateRect != 0 {
+        inv := g_InvalidateRect
+        inv(g_hwnd, 0, 1)
+    }
+}
+
+func sync_from_welcome() {
+    g_opt_all_users = get_check_state(g_hChkAllUsers)
+    g_opt_path = get_check_state(g_hChkPath)
+    g_install_dir = default_install_dir(g_opt_all_users)
+    set_check_state(g_hChkCustAll, g_opt_all_users)
+    set_check_state(g_hChkCustPath, g_opt_path)
+    cPath := cstr(g_install_dir)
+    setTxt := g_SetWindowTextA
+    setTxt(g_hEditPath, cPath)
+    mem.free(cPath)
+    if g_InvalidateRect != 0 and g_hBtnInstallNow != 0 {
+        inv := g_InvalidateRect
+        inv(g_hBtnInstallNow, 0, 1)
+    }
+}
+
+func sync_from_customize() {
+    g_opt_std = get_check_state(g_hChkStd)
+    g_opt_vsc = get_check_state(g_hChkVsc)
+    g_opt_assoc = get_check_state(g_hChkAssoc)
+    g_opt_path = get_check_state(g_hChkCustPath)
+    g_opt_all_users = get_check_state(g_hChkCustAll)
+    set_check_state(g_hChkAllUsers, g_opt_all_users)
+    set_check_state(g_hChkPath, g_opt_path)
+
+    buf := mem.alloc(512)
+    mem.zero(buf, 512)
+    getTxt := g_GetWindowTextA
+    getTxt(g_hEditPath, buf, 511)
+    t := string.trim(read_cstr(buf))
+    mem.free(buf)
+    if t != "" {
+        g_install_dir = t
+    }
+}
+
+func run_installation(targetDir: string) {
+    if g_installing != 0 { return }
+    g_installing = 1
+    show_page(2)
+
+    enableWin := g_EnableWindow
+    setTxt := g_SetWindowTextA
+    cProg := cstr("Setup Progress")
+    setTxt(g_hProgTitle, cProg)
+    mem.free(cProg)
+    enableWin(g_hBtnClose, 0)
+
+    res := perform_install(targetDir)
+    g_installing = 0
+    enableWin(g_hBtnClose, 1)
+
+    if res == "NEED_ADMIN" {
+        if g_ShellExecuteA != 0 {
+            shExec := g_ShellExecuteA
+            cVerb := cstr("runas")
+            cExe := cstr(get_exe_path())
+            params := "/INSTALL /PATH:" + string(g_opt_path) + " /STD:" + string(g_opt_std) + " /VSC:" + string(g_opt_vsc) + " /ASSOC:" + string(g_opt_assoc) + " /DIR:\"" + targetDir + "\""
+            cPar := cstr(params)
+            rc := shExec(g_hwnd, cVerb, cExe, cPar, 0, 1)
+            mem.free(cVerb)
+            mem.free(cExe)
+            mem.free(cPar)
+            if rc > 32 {
+                pq := g_PostQuitMessage
+                pq(0)
+                return
+            }
+        }
+        msgBox := g_MessageBoxA
+        cAdm := cstr("Administrator privileges required for this folder.\nChoose a user folder or uncheck 'Install for all users'.")
+        cCap := cstr("ULang++ 2.4.4 (64-bit) Setup")
+        msgBox(g_hwnd, cAdm, cCap, 48)
+        mem.free(cAdm)
+        mem.free(cCap)
+        show_page(0)
+        return
+    }
+
+    if string.starts_with(res, "ERROR:") {
+        msgBox := g_MessageBoxA
+        cErr := cstr(res)
+        cCap := cstr("ULang++ 2.4.4 Setup Error")
+        msgBox(g_hwnd, cErr, cCap, 16)
+        mem.free(cErr)
+        mem.free(cCap)
+        show_page(0)
+        return
+    }
+
+    cDone := cstr("Setup was successful")
+    setTxt(g_hProgTitle, cDone)
+    mem.free(cDone)
+    cClose := cstr("Close")
+    setTxt(g_hBtnClose, cClose)
+    mem.free(cClose)
+    show_ctrl(g_hSuccessInfo, 1)
+}
+
+func sc(px: int) -> int {
+    return (px * g_dpi) / 96
 }
 
 func make_child(cls: string, text: string, style: int, exStyle: int, x: int, y: int, w: int, h: int, id: int, hInst: int) -> int {
@@ -1010,6 +1358,7 @@ func browse_folder() {
         if shPath(pidl, outPath) != 0 {
             sel := read_cstr(outPath)
             if sel != "" {
+                g_install_dir = sel
                 cSel := cstr(sel)
                 setText(g_hEditPath, cSel)
                 mem.free(cSel)
@@ -1024,78 +1373,101 @@ func browse_folder() {
     mem.free(bi)
 }
 
-func on_install_clicked() {
-    if g_installing != 0 {
-        return
-    }
-    getTxt := g_GetWindowTextA
-    enableWin := g_EnableWindow
-    msgBox := g_MessageBoxA
+func draw_blue_arrow(hdc: int, cx: int, cy: int) {
+    if g_CreatePen == 0 or g_SelectObject == 0 or g_MoveToEx == 0 or g_LineTo == 0 { return }
+    cp := g_CreatePen
+    so := g_SelectObject
+    del := g_DeleteObject
+    mv := g_MoveToEx
+    lt := g_LineTo
 
-    buf := mem.alloc(512)
-    mem.zero(buf, 512)
-    getTxt(g_hEditPath, buf, 511)
-    target := string.trim(read_cstr(buf))
-    mem.free(buf)
+    pen := cp(0, 2, 13395456)
+    oldPen := so(hdc, pen)
+    mv(hdc, cx, cy, 0)
+    lt(hdc, cx + 12, cy)
+    mv(hdc, cx + 7, cy - 5)
+    lt(hdc, cx + 12, cy)
+    mv(hdc, cx + 7, cy + 5)
+    lt(hdc, cx + 12, cy)
+    so(hdc, oldPen)
+    del(pen)
+}
 
-    if target == "" {
-        cMsg := cstr("Choose an installation folder.")
-        cCap := cstr("ULang++ 2.4.4 Setup")
-        msgBox(g_hwnd, cMsg, cCap, 48)
-        mem.free(cMsg)
-        mem.free(cCap)
-        return
-    }
+func draw_cmd_text(hdc: int, txt: string, font: int, x: int, y: int, rRight: int, yBot: int) {
+    if g_DrawTextA == 0 or g_SelectObject == 0 { return }
+    so := g_SelectObject
+    dt := g_DrawTextA
+    oldF := so(hdc, font)
+    rc := mem.alloc(16)
+    mem.write_u32(rc, x, 0)
+    mem.write_u32(rc, y, 4)
+    mem.write_u32(rc, rRight, 8)
+    mem.write_u32(rc, yBot, 12)
+    ct := cstr(txt)
+    dt(hdc, ct, -1, rc, 16)
+    mem.free(ct)
+    mem.free(rc)
+    so(hdc, oldF)
+}
 
-    g_installing = 1
-    enableWin(g_hBtnInstall, 0)
-    enableWin(g_hBtnBrowse, 0)
-    enableWin(g_hEditPath, 0)
+func draw_command_link(lparam: int) -> int {
+    ctrlId := mem.read_u32(lparam, 4)
+    itemState := mem.read_u32(lparam, 16)
+    hdc := mem.read_u64(lparam, 32)
+    rLeft := mem.read_u32(lparam, 40)
+    rTop := mem.read_u32(lparam, 44)
+    rRight := mem.read_u32(lparam, 48)
+    rBot := mem.read_u32(lparam, 52)
 
-    res := perform_install(target)
-    g_installing = 0
-
-    if res == "NEED_ADMIN" {
-        if g_ShellExecuteA != 0 {
-            shExec := g_ShellExecuteA
-            cVerb := cstr("runas")
-            cExe := cstr(get_exe_path())
-            rc := shExec(g_hwnd, cVerb, cExe, 0, 0, 1)
-            mem.free(cVerb)
-            mem.free(cExe)
-            if rc > 32 {
-                pq := g_PostQuitMessage
-                pq(0)
-                return
-            }
-        }
-        enableWin(g_hBtnInstall, 1)
-        enableWin(g_hBtnBrowse, 1)
-        enableWin(g_hEditPath, 1)
-        cAdm := cstr("Administrator privileges required for this folder.\nRun ULangSetup.exe as Administrator or pick a user folder.")
-        cCap := cstr("ULang++ 2.4.4 Setup")
-        msgBox(g_hwnd, cAdm, cCap, 48)
-        mem.free(cAdm)
-        mem.free(cCap)
-        return
-    }
-
-    if string.starts_with(res, "ERROR:") {
-        enableWin(g_hBtnInstall, 1)
-        enableWin(g_hBtnBrowse, 1)
-        enableWin(g_hEditPath, 1)
-        cErr := cstr(res)
-        cCap := cstr("ULang++ 2.4.4 Setup")
-        msgBox(g_hwnd, cErr, cCap, 16)
-        mem.free(cErr)
-        mem.free(cCap)
+    isActive := __bit_and(itemState, 17) != 0
+    bgCol := 16777215
+    borderCol := 16777215
+    if isActive {
+        bgCol = 16643565
+        borderCol = 15381630
     } else {
-        cOk := cstr(res + "\n\nOpen a new terminal and run: u++ version")
-        cCap := cstr("ULang++ 2.4.4 Setup Complete")
-        msgBox(g_hwnd, cOk, cCap, 64)
-        mem.free(cOk)
-        mem.free(cCap)
+        borderCol = 16777215
     }
+
+    sb := g_CreateSolidBrush
+    cp := g_CreatePen
+    so := g_SelectObject
+    del := g_DeleteObject
+    rectFn := g_Rectangle
+
+    hBrush := sb(bgCol)
+    hPen := cp(0, 1, borderCol)
+    oldB := so(hdc, hBrush)
+    oldP := so(hdc, hPen)
+    rectFn(hdc, rLeft, rTop, rRight, rBot)
+    so(hdc, oldB)
+    so(hdc, oldP)
+    del(hBrush)
+    del(hPen)
+
+    setBkMode := g_SetBkMode
+    setTxtCol := g_SetTextColor
+    setBkMode(hdc, 1)
+    setTxtCol(hdc, 13395456)
+
+    textX := rLeft + sc(34)
+    if ctrlId == 110 {
+        icoSz := sc(18)
+        if g_hShieldIcon != 0 and g_DrawIconEx != 0 {
+            di := g_DrawIconEx
+            di(hdc, rLeft + sc(8), rTop + sc(10), g_hShieldIcon, icoSz, icoSz, 0, 0, 3)
+        } else {
+            draw_blue_arrow(hdc, rLeft + sc(10), rTop + sc(18))
+        }
+        draw_cmd_text(hdc, "Install Now", g_fontLink, textX, rTop + sc(8), rRight - sc(8), rTop + sc(32))
+        subTxt := g_install_dir + "\nIncludes u++, ulang++, u++ lib and 85 stdlib DLLs\nCreates VS Code extension and .upp file associations"
+        draw_cmd_text(hdc, subTxt, g_fontSmall, textX, rTop + sc(34), rRight - sc(8), rBot - sc(4))
+    } else {
+        draw_blue_arrow(hdc, rLeft + sc(10), rTop + sc(18))
+        draw_cmd_text(hdc, "Customize installation", g_fontLink, textX, rTop + sc(8), rRight - sc(8), rTop + sc(32))
+        draw_cmd_text(hdc, "Choose location and features", g_fontSmall, textX, rTop + sc(34), rRight - sc(8), rBot - sc(4))
+    }
+    return 1
 }
 
 func wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int {
@@ -1104,30 +1476,55 @@ func wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int {
         pq(0)
         return 0
     }
-    if msg == 312 {
+    if msg == 43 {
+        return draw_command_link(lparam)
+    }
+    if msg == 312 or msg == 309 or msg == 307 {
         setTxtCol := g_SetTextColor
         setBkCol := g_SetBkColor
         setBkMode := g_SetBkMode
-        setTxtCol(wparam, 16777215)
-        setBkCol(wparam, 1184274)
+        setTxtCol(wparam, 3355443)
+        setBkCol(wparam, 16777215)
         setBkMode(wparam, 1)
         return g_bgBrush
     }
-    if msg == 307 {
-        setTxtCol := g_SetTextColor
-        setBkCol := g_SetBkColor
-        setTxtCol(wparam, 16777215)
-        setBkCol(wparam, 2105376)
-        return g_editBrush
-    }
     if msg == 273 {
         ctrlId := __bit_and(wparam, 65535)
+        if ctrlId == 110 {
+            sync_from_welcome()
+            run_installation(g_install_dir)
+            return 0
+        }
+        if ctrlId == 111 {
+            sync_from_welcome()
+            show_page(1)
+            return 0
+        }
+        if ctrlId == 112 or ctrlId == 113 {
+            sync_from_welcome()
+            return 0
+        }
+        if ctrlId == 117 {
+            g_opt_all_users = get_check_state(g_hChkCustAll)
+            g_install_dir = default_install_dir(g_opt_all_users)
+            cPath := cstr(g_install_dir)
+            st := g_SetWindowTextA
+            st(g_hEditPath, cPath)
+            mem.free(cPath)
+            return 0
+        }
         if ctrlId == 102 {
             browse_folder()
             return 0
         }
-        if ctrlId == 103 {
-            on_install_clicked()
+        if ctrlId == 120 {
+            sync_from_customize()
+            show_page(0)
+            return 0
+        }
+        if ctrlId == 121 {
+            sync_from_customize()
+            run_installation(g_install_dir)
             return 0
         }
         if ctrlId == 104 {
@@ -1179,6 +1576,7 @@ func init_win32() -> bool {
     g_PostQuitMessage = __native_dlsym(g_u32, "PostQuitMessage")
     g_SendMessageA = __native_dlsym(g_u32, "SendMessageA")
     g_SendMessageTimeoutA = __native_dlsym(g_u32, "SendMessageTimeoutA")
+    g_SendMessageTimeoutW = __native_dlsym(g_u32, "SendMessageTimeoutW")
     g_SetWindowTextA = __native_dlsym(g_u32, "SetWindowTextA")
     g_GetWindowTextA = __native_dlsym(g_u32, "GetWindowTextA")
     g_EnableWindow = __native_dlsym(g_u32, "EnableWindow")
@@ -1188,12 +1586,28 @@ func init_win32() -> bool {
     g_GetSystemMetrics = __native_dlsym(g_u32, "GetSystemMetrics")
     g_MessageBoxA = __native_dlsym(g_u32, "MessageBoxA")
     g_PeekMessageA = __native_dlsym(g_u32, "PeekMessageA")
+    g_FillRect = __native_dlsym(g_u32, "FillRect")
+    g_DrawTextA = __native_dlsym(g_u32, "DrawTextA")
+    g_DrawIconEx = __native_dlsym(g_u32, "DrawIconEx")
+    g_InvalidateRect = __native_dlsym(g_u32, "InvalidateRect")
+    g_AdjustWindowRectEx = __native_dlsym(g_u32, "AdjustWindowRectEx")
+    g_SetProcessDPIAware = __native_dlsym(g_u32, "SetProcessDPIAware")
+    g_SetProcessDpiAwarenessContext = __native_dlsym(g_u32, "SetProcessDpiAwarenessContext")
+    g_GetDC = __native_dlsym(g_u32, "GetDC")
+    g_ReleaseDC = __native_dlsym(g_u32, "ReleaseDC")
 
     g_CreateFontA = __native_dlsym(g_gdi32, "CreateFontA")
     g_CreateSolidBrush = __native_dlsym(g_gdi32, "CreateSolidBrush")
+    g_CreatePen = __native_dlsym(g_gdi32, "CreatePen")
+    g_SelectObject = __native_dlsym(g_gdi32, "SelectObject")
+    g_DeleteObject = __native_dlsym(g_gdi32, "DeleteObject")
     g_SetTextColor = __native_dlsym(g_gdi32, "SetTextColor")
     g_SetBkColor = __native_dlsym(g_gdi32, "SetBkColor")
     g_SetBkMode = __native_dlsym(g_gdi32, "SetBkMode")
+    g_Rectangle = __native_dlsym(g_gdi32, "Rectangle")
+    g_MoveToEx = __native_dlsym(g_gdi32, "MoveToEx")
+    g_LineTo = __native_dlsym(g_gdi32, "LineTo")
+    g_GetDeviceCaps = __native_dlsym(g_gdi32, "GetDeviceCaps")
 
     if g_comctl != 0 {
         g_InitCommonControlsEx = __native_dlsym(g_comctl, "InitCommonControlsEx")
@@ -1222,17 +1636,55 @@ func main() -> int {
     if not init_win32() {
         return 1
     }
-
-    args := cli.args()
-    for i in 1..len(args) {
-        a := args[i]
-        if string.starts_with(a, "/DIR:") {
-            dir := string.substring(a, 5)
-            perform_install(dir)
-            return 0
+    if g_SetProcessDpiAwarenessContext != 0 {
+        spdc := g_SetProcessDpiAwarenessContext
+        spdc(-4)
+    } elif g_SetProcessDPIAware != 0 {
+        spda := g_SetProcessDPIAware
+        spda()
+    }
+    if g_GetDC != 0 and g_GetDeviceCaps != 0 and g_ReleaseDC != 0 {
+        gdc := g_GetDC
+        gcaps := g_GetDeviceCaps
+        rdc := g_ReleaseDC
+        hdcScr := gdc(0)
+        if hdcScr != 0 {
+            d := gcaps(hdcScr, 88)
+            if d >= 96 and d <= 480 { g_dpi = d }
+            rdc(0, hdcScr)
         }
     }
 
+    g_install_dir = default_install_dir(g_opt_all_users)
+
+    autoInstall := 0
+    silentDir := ""
+    args := cli.args()
+    for i in 1..len(args) {
+        a := args[i]
+        if a == "/INSTALL" { autoInstall = 1 }
+        elif a == "/PATH:0" { g_opt_path = 0 }
+        elif a == "/PATH:1" { g_opt_path = 1 }
+        elif a == "/STD:0" { g_opt_std = 0 }
+        elif a == "/STD:1" { g_opt_std = 1 }
+        elif a == "/VSC:0" { g_opt_vsc = 0 }
+        elif a == "/VSC:1" { g_opt_vsc = 1 }
+        elif a == "/ASSOC:0" { g_opt_assoc = 0 }
+        elif a == "/ASSOC:1" { g_opt_assoc = 1 }
+        elif string.starts_with(a, "/DIR:") {
+            rawD := string.substring(a, 5)
+            if string.length(rawD) >= 2 and rawD[0] == 34 and rawD[string.length(rawD) - 1] == 34 {
+                rawD = string.substring(rawD, 1, string.length(rawD) - 2)
+            }
+            silentDir = rawD
+            g_install_dir = silentDir
+        }
+    }
+
+    if autoInstall == 0 and silentDir != "" {
+        perform_install(silentDir)
+        return 0
+    }
     if g_InitCommonControlsEx != 0 {
         initCC := g_InitCommonControlsEx
         icc := mem.alloc(8)
@@ -1244,17 +1696,20 @@ func main() -> int {
 
     getMod := g_GetModuleHandleA
     hInst := getMod(0)
+    g_hInst = hInst
 
     createBrush := g_CreateSolidBrush
-    g_bgBrush = createBrush(1184274)
-    g_editBrush = createBrush(2105376)
+    g_bgBrush = createBrush(16777215)
+    g_editBrush = createBrush(16777215)
 
     createFont := g_CreateFontA
     fSegoe := cstr("Segoe UI")
     fMono := cstr("Consolas")
-    g_fontTitle = createFont(-24, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
-    g_fontBody = createFont(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
-    g_fontMono = createFont(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fMono)
+    g_fontTitle = createFont(-sc(24), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontLink = createFont(-sc(18), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontBody = createFont(-sc(14), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontSmall = createFont(-sc(12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontMono = createFont(-sc(13), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fMono)
     mem.free(fSegoe)
     mem.free(fMono)
 
@@ -1262,6 +1717,7 @@ func main() -> int {
     loadIcon := g_LoadIconA
     hCursor := loadCur(0, 32512)
     hIcon := loadIcon(0, 32512)
+    g_hShieldIcon = loadIcon(0, 32518)
 
     exeDir := get_exe_dir()
     icoCand := join_path(exeDir, "installer\\payload\\ULang++_FILE-ICO.ico")
@@ -1271,11 +1727,30 @@ func main() -> int {
     if io.file_exists(icoCand) and g_LoadImageA != 0 {
         loadImg := g_LoadImageA
         cIco := cstr(icoCand)
-        loaded := loadImg(0, cIco, 1, 32, 32, 16)
+        loaded := loadImg(0, cIco, 1, sc(32), sc(32), 16)
         mem.free(cIco)
         if loaded != 0 {
             hIcon = loaded
         }
+    }
+
+    sbBmpPath := join_path(exeDir, "installer\\payload\\sidebar.bmp")
+    if not io.file_exists(sbBmpPath) {
+        sbBmpPath = join_path(exeDir, "payload\\sidebar.bmp")
+    }
+    if not io.file_exists(sbBmpPath) {
+        tmpDir := env.get_env("TEMP")
+        if tmpDir == "" { tmpDir = exeDir }
+        tmpSb := join_path(tmpDir, "ulang_setup_sidebar.bmp")
+        if extract_single_embedded_file("sidebar.bmp", tmpSb) {
+            sbBmpPath = tmpSb
+        }
+    }
+    if io.file_exists(sbBmpPath) and g_LoadImageA != 0 {
+        loadImg := g_LoadImageA
+        cBmp := cstr(sbBmpPath)
+        g_hSidebarBmp = loadImg(0, cBmp, 0, sc(178), sc(420), 16)
+        mem.free(cBmp)
     }
 
     clsName := cstr("ULangSetupWndClass")
@@ -1300,59 +1775,127 @@ func main() -> int {
     }
     mem.free(wc)
 
+    wndStyle := 13238272
+    winW := sc(656)
+    winH := sc(458)
+    if g_AdjustWindowRectEx != 0 {
+        awr := g_AdjustWindowRectEx
+        rc := mem.alloc(16)
+        mem.write_u32(rc, 0, 0)
+        mem.write_u32(rc, 0, 4)
+        mem.write_u32(rc, sc(640), 8)
+        mem.write_u32(rc, sc(420), 12)
+        if awr(rc, wndStyle, 0, 0) != 0 {
+            winW = sign32(mem.read_u32(rc, 8)) - sign32(mem.read_u32(rc, 0))
+            winH = sign32(mem.read_u32(rc, 12)) - sign32(mem.read_u32(rc, 4))
+        }
+        mem.free(rc)
+    }
+
     getMetrics := g_GetSystemMetrics
     scrW := getMetrics(0)
     scrH := getMetrics(1)
-    winW := 580
-    winH := 355
     posX := (scrW - winW) / 2
     posY := (scrH - winH) / 2
-    if posX < 40 { posX = 40 }
-    if posY < 40 { posY = 40 }
+    if posX < 20 { posX = 20 }
+    if posY < 20 { posY = 20 }
 
     cw := g_CreateWindowExA
-    cTitle := cstr("ULang++ 2.4.4 Setup")
-    g_hwnd = cw(0, clsName, cTitle, 13238272, posX, posY, winW, winH, 0, 0, hInst, 0)
+    cTitle := cstr("ULang++ 2.4.4 (64-bit) Setup")
+    g_hwnd = cw(0, clsName, cTitle, wndStyle, posX, posY, winW, winH, 0, 0, hInst, 0)
     mem.free(cTitle)
     mem.free(clsName)
+    if g_hwnd == 0 { return 1 }
 
-    if g_hwnd == 0 {
-        return 1
+    // Left Python-style sidebar
+    g_hSidebar = make_child("STATIC", "", 14, 0, 0, 0, sc(178), sc(420), 100, hInst)
+    if g_hSidebarBmp != 0 {
+        sm := g_SendMessageA
+        sm(g_hSidebar, 370, 0, g_hSidebarBmp)
     }
 
-    g_hTitle = make_child("STATIC", "U++ 2.4.4", 0, 0, 24, 18, 520, 32, 100, hInst)
+    // Page 0: Welcome (matches Python 3.8.0 (64-bit) Setup)
+    g_hTitle = make_child("STATIC", "Install ULang++ 2.4.4 (64-bit)", 0, 0, sc(196), sc(24), sc(424), sc(34), 101, hInst)
     set_ctrl_font(g_hTitle, g_fontTitle)
 
-    g_hSub = make_child("STATIC", "Compiler (u++, upp, ulang++), stdlib, PATH, VS Code extension & .upp icon", 0, 0, 24, 54, 520, 22, 107, hInst)
+    g_hSub = make_child("STATIC", "Select Install Now to install ULang++ with default settings, or\nchoose Customize to enable or disable features.", 0, 0, sc(196), sc(64), sc(424), sc(38), 107, hInst)
     set_ctrl_font(g_hSub, g_fontBody)
 
-    g_hDestLbl = make_child("STATIC", "Install folder:", 0, 0, 24, 92, 520, 20, 108, hInst)
+    g_hBtnInstallNow = make_child("BUTTON", "Install Now", 11 + 65536, 0, sc(196), sc(114), sc(424), sc(100), 110, hInst)
+    g_hBtnCustomize = make_child("BUTTON", "Customize installation", 11 + 65536, 0, sc(196), sc(224), sc(424), sc(60), 111, hInst)
+
+    g_hChkAllUsers = make_child("BUTTON", "Install launcher for all users (recommended)", 3 + 65536, 0, sc(196), sc(336), sc(320), sc(24), 112, hInst)
+    set_ctrl_font(g_hChkAllUsers, g_fontBody)
+    set_check_state(g_hChkAllUsers, g_opt_all_users)
+
+    g_hChkPath = make_child("BUTTON", "Add ULang++ 2.4.4 to PATH", 3 + 65536, 0, sc(196), sc(364), sc(300), sc(24), 113, hInst)
+    set_ctrl_font(g_hChkPath, g_fontBody)
+    set_check_state(g_hChkPath, g_opt_path)
+
+    // Page 1: Customize installation
+    g_hCustTitle = make_child("STATIC", "Optional Features & Location", 0, 0, sc(196), sc(24), sc(424), sc(34), 114, hInst)
+    set_ctrl_font(g_hCustTitle, g_fontTitle)
+
+    g_hChkStd = make_child("BUTTON", "Standard Library (85 native DLL modules)", 3 + 65536, 0, sc(196), sc(74), sc(416), sc(24), 115, hInst)
+    set_ctrl_font(g_hChkStd, g_fontBody)
+    set_check_state(g_hChkStd, g_opt_std)
+
+    g_hChkVsc = make_child("BUTTON", "VS Code extension & IntelliSense", 3 + 65536, 0, sc(196), sc(102), sc(416), sc(24), 116, hInst)
+    set_ctrl_font(g_hChkVsc, g_fontBody)
+    set_check_state(g_hChkVsc, g_opt_vsc)
+
+    g_hChkAssoc = make_child("BUTTON", "Associate .upp files with ULang++ icon & editor", 3 + 65536, 0, sc(196), sc(130), sc(416), sc(24), 118, hInst)
+    set_ctrl_font(g_hChkAssoc, g_fontBody)
+    set_check_state(g_hChkAssoc, g_opt_assoc)
+
+    g_hChkCustPath = make_child("BUTTON", "Add ULang++ 2.4.4 to environment variables (PATH)", 3 + 65536, 0, sc(196), sc(158), sc(416), sc(24), 119, hInst)
+    set_ctrl_font(g_hChkCustPath, g_fontBody)
+    set_check_state(g_hChkCustPath, g_opt_path)
+
+    g_hChkCustAll = make_child("BUTTON", "Install for all users (Program Files)", 3 + 65536, 0, sc(196), sc(186), sc(416), sc(24), 117, hInst)
+    set_ctrl_font(g_hChkCustAll, g_fontBody)
+    set_check_state(g_hChkCustAll, g_opt_all_users)
+
+    g_hDestLbl = make_child("STATIC", "Customize install location:", 0, 0, sc(196), sc(228), sc(416), sc(22), 108, hInst)
     set_ctrl_font(g_hDestLbl, g_fontBody)
 
-    g_hEditPath = make_child("EDIT", "C:\\Program Files\\ULang++ 2.4.4", 8388608 + 65536 + 128, 0, 24, 116, 412, 28, 101, hInst)
+    g_hEditPath = make_child("EDIT", g_install_dir, 8388608 + 65536 + 128, 0, sc(196), sc(254), sc(322), sc(28), 122, hInst)
     set_ctrl_font(g_hEditPath, g_fontMono)
 
-    g_hBtnBrowse = make_child("BUTTON", "Browse...", 65536, 0, 446, 115, 98, 30, 102, hInst)
+    g_hBtnBrowse = make_child("BUTTON", "Browse...", 65536, 0, sc(526), sc(253), sc(92), sc(30), 102, hInst)
     set_ctrl_font(g_hBtnBrowse, g_fontBody)
 
-    g_hInfo = make_child("STATIC", "All done!", 0, 0, 24, 158, 520, 20, 109, hInst)
-    set_ctrl_font(g_hInfo, g_fontBody)
+    g_hBtnBack = make_child("BUTTON", "Back", 65536, 0, sc(328), sc(362), sc(90), sc(30), 120, hInst)
+    set_ctrl_font(g_hBtnBack, g_fontBody)
 
-    g_hStatus = make_child("STATIC", "Ready to install.", 0, 0, 24, 192, 520, 22, 106, hInst)
-    set_ctrl_font(g_hStatus, g_fontBody)
-
-    g_hProgress = make_child("msctls_progress32", "", 0, 0, 24, 220, 520, 18, 105, hInst)
-
-    g_hBtnInstall = make_child("BUTTON", "Install ULang++ 2.4.4", 65536 + 1, 0, 24, 256, 412, 38, 103, hInst)
+    g_hBtnInstall = make_child("BUTTON", "Install", 65536 + 1, 0, sc(426), sc(362), sc(90), sc(30), 121, hInst)
     set_ctrl_font(g_hBtnInstall, g_fontBody)
 
-    g_hBtnClose = make_child("BUTTON", "Close", 65536, 0, 446, 256, 98, 38, 104, hInst)
+    // Page 2: Progress / Complete
+    g_hProgTitle = make_child("STATIC", "Setup Progress", 0, 0, sc(196), sc(24), sc(424), sc(34), 123, hInst)
+    set_ctrl_font(g_hProgTitle, g_fontTitle)
+
+    g_hStatus = make_child("STATIC", "Preparing installation...", 0, 0, sc(196), sc(96), sc(424), sc(44), 106, hInst)
+    set_ctrl_font(g_hStatus, g_fontBody)
+
+    g_hProgress = make_child("msctls_progress32", "", 0, 0, sc(196), sc(150), sc(424), sc(22), 105, hInst)
+
+    g_hSuccessInfo = make_child("STATIC", "New to ULang++? Open a terminal and run:\n  u++ --version\n  u++ lib --help\n  u++ lib init ./my_library", 0, 0, sc(196), sc(192), sc(424), sc(100), 124, hInst)
+    set_ctrl_font(g_hSuccessInfo, g_fontBody)
+
+    // Persistent Bottom-Right Cancel / Close button
+    g_hBtnClose = make_child("BUTTON", "Cancel", 65536, 0, sc(526), sc(362), sc(92), sc(30), 104, hInst)
     set_ctrl_font(g_hBtnClose, g_fontBody)
 
     showWin := g_ShowWindow
     updWin := g_UpdateWindow
+    show_page(0)
     showWin(g_hwnd, 5)
     updWin(g_hwnd)
+
+    if autoInstall != 0 {
+        run_installation(g_install_dir)
+    }
 
     getMsg := g_GetMessageA
     transMsg := g_TranslateMessage

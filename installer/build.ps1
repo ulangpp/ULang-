@@ -91,7 +91,7 @@ New-Item -ItemType Directory -Force $payloadDir | Out-Null
 
 $compilerExe = Join-Path $repo "compiler\build\ulang++.exe"
 if (-not (Test-Path $compilerExe)) {
-    $compilerExe = Join_Path $repo "result\ulang++.exe"
+    $compilerExe = Join-Path $repo "result\ulang++.exe"
 }
 if (-not (Test-Path $compilerExe)) {
     throw "ulang++.exe not found. Run compiler/build.ps1 first."
@@ -111,16 +111,10 @@ Copy-Item $compilerExe (Join-Path $resultDir "upp.exe") -Force
 & powershell -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build_std_dlls.ps1")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$libInstallerSrc = Join-Path $repo "tools\lib_installer.upp"
-if (Test-Path $libInstallerSrc) {
-    $libOut = Join-Path $resultDir "ulang-lib.exe"
-    & $compilerExe build -o $libOut $libInstallerSrc
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Copy-Item $libOut (Join-Path $resultDir "ulib.exe") -Force
-    Copy-Item $libOut (Join-Path $payloadDir "ulang-lib.exe") -Force
-    Copy-Item $libOut (Join-Path $payloadDir "ulib.exe") -Force
-    Write-Host "[+] Built Lib Installer: $libOut (alias: ulib.exe)" -ForegroundColor Green
-}
+Copy-Item $compilerExe (Join-Path $resultDir "ulang-lib.exe") -Force
+Copy-Item $compilerExe (Join-Path $resultDir "ulib.exe") -Force
+Copy-Item $compilerExe (Join-Path $payloadDir "ulang-lib.exe") -Force
+Copy-Item $compilerExe (Join-Path $payloadDir "ulib.exe") -Force
 
 $stdDllSrc = Join-Path $repo "result\std"
 $stdPayload = Join-Path $payloadDir "std"
@@ -137,6 +131,86 @@ foreach ($name in @("LICENSE", "NOTICE", "README.md", "CHANGELOG.md")) {
     if (Test-Path $f) { Copy-Item $f (Join-Path $payloadDir $name) }
 }
 Copy-Item $ico (Join-Path $payloadDir "ULang++_FILE-ICO.ico")
+
+# 2b. Generate HiDPI 2x Python-Setup-style sidebar bitmap (356x840 for 178x420 @ 200% DPI)
+$sidebarPath = Join-Path $payloadDir "sidebar.bmp"
+$sbBmp = New-Object System.Drawing.Bitmap(356, 840, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+$sg = [System.Drawing.Graphics]::FromImage($sbBmp)
+$sg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$sg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+$sg.Clear([System.Drawing.Color]::White)
+
+function Add-RoundedRect([System.Drawing.Drawing2D.GraphicsPath]$path, [float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $d = $r * 2
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+}
+
+# Top-left soft glossy blue card (2x coords)
+$topPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+Add-RoundedRect $topPath -70 -60 284 190 48
+$topBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    (New-Object System.Drawing.PointF(0, 0)),
+    (New-Object System.Drawing.PointF(214, 130)),
+    [System.Drawing.Color]::FromArgb(230, 240, 250),
+    [System.Drawing.Color]::FromArgb(148, 186, 224)
+)
+$sg.FillPath($topBrush, $topPath)
+$topPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(120, 160, 200), 3)
+$sg.DrawPath($topPen, $topPath)
+$topBrush.Dispose(); $topPen.Dispose(); $topPath.Dispose()
+
+# Bottom warm amber/gold card positioned neatly right of "for" so text never overlaps border
+$botPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+Add-RoundedRect $botPath 158 636 226 260 52
+$botBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    (New-Object System.Drawing.PointF(158, 636)),
+    (New-Object System.Drawing.PointF(356, 840)),
+    [System.Drawing.Color]::FromArgb(255, 244, 196),
+    [System.Drawing.Color]::FromArgb(247, 208, 92)
+)
+$sg.FillPath($botBrush, $botPath)
+$botPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(238, 196, 84), 3)
+$sg.DrawPath($botPen, $botPath)
+$botBrush.Dispose(); $botPen.Dispose(); $botPath.Dispose()
+
+# Soft drop shadow under logo
+$shPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+$shPath.AddEllipse(88, 446, 180, 32)
+$shBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($shPath)
+$shBrush.CenterColor = [System.Drawing.Color]::FromArgb(46, 0, 0, 0)
+$shBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+$sg.FillPath($shBrush, $shPath)
+$shBrush.Dispose(); $shPath.Dispose()
+
+# Center ULang++ logo from ULang++_FILE-ICO.png at crisp 2x size
+$logoImg = [System.Drawing.Image]::FromFile($png)
+$sg.DrawImage($logoImg, 82, 238, 192, 192)
+$logoImg.Dispose()
+
+# Clean "ULang++ / for / windows" typography at bottom-left
+$txtBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(72, 72, 72))
+$fBig = New-Object System.Drawing.Font("Segoe UI Light", 32, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+$fSmall = New-Object System.Drawing.Font("Segoe UI Light", 26, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+$sg.DrawString("ULang++", $fBig, $txtBrush, 24, 622)
+$sg.DrawString("for", $fSmall, $txtBrush, 68, 672)
+$sg.DrawString("windows", $fBig, $txtBrush, 24, 714)
+$fBig.Dispose(); $fSmall.Dispose(); $txtBrush.Dispose()
+
+# Subtle vertical divider on right edge of sidebar
+$divPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(232, 232, 232), 2)
+$sg.DrawLine($divPen, 354, 0, 354, 840)
+$divPen.Dispose()
+$sg.Dispose()
+
+$sbBmp.Save($sidebarPath, [System.Drawing.Imaging.ImageFormat]::Bmp)
+$sbBmp.Dispose()
+Write-Host "[+] $sidebarPath" -ForegroundColor Green
+
 Write-Host "[+] $payloadDir" -ForegroundColor Green
 
 # 3. Compile ULangSetup.upp directly with the ULang++ compiler (Windows GUI subsystem).
