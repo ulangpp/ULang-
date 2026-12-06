@@ -44,7 +44,8 @@
     "in", "break", "continue", "and", "or", "not", "true", "false", "null",
     "struct", "class", "extends", "pub", "public", "private", "const", "constexpr",
     "use", "as", "assert", "defer", "try", "catch", "finally", "throw", "match",
-    "case", "err", "import", "enum", "interface", "trait", "async", "await", "self"
+    "case", "err", "import", "enum", "interface", "trait", "async", "await", "self",
+    "ba", "wait", "threads", "tx"
   ]);
   const ULANG_TYPES = new Set([
     "int", "float", "string", "bool", "list", "map", "blob", "secret", "json",

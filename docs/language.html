@@ -30,10 +30,11 @@
         <li><a href="#loops">8. Циклы и управление потоком</a></li>
         <li><a href="#functions">9. Функции, Generics, TCO</a></li>
         <li><a href="#oop">10. Структуры и классы</a></li>
-        <li><a href="#errors">11. Память, RAII и ошибки</a></li>
-        <li><a href="#modules">12. Модули и DLL/.so</a></li>
-        <li><a href="#builtins">13. Встроенные функции</a></li>
-        <li><a href="#optimizer">14. Оптимизации IR</a></li>
+        <li><a href="#concurrency">11. Конвейеры и асинхронность</a></li>
+        <li><a href="#errors">12. Память, RAII и ошибки</a></li>
+        <li><a href="#modules">13. Модули и DLL/.so</a></li>
+        <li><a href="#builtins">14. Встроенные функции</a></li>
+        <li><a href="#optimizer">15. Оптимизации IR</a></li>
       </ul>
       <label class="theme-selector-label">Тема:
         <select class="theme-selector">
@@ -113,10 +114,19 @@
           </li>
           <li><a href="#functions">9. Функции, Generics, TCO</a></li>
           <li><a href="#oop">10. Структуры, классы, интерфейсы</a></li>
-          <li><a href="#errors">11. Память, RAII и ошибки</a></li>
-          <li><a href="#modules">12. Модули и DLL/.so</a></li>
-          <li><a href="#builtins">13. Встроенные функции</a></li>
-          <li><a href="#optimizer">14. Оптимизации IR</a></li>
+          <li><a href="#concurrency">11. Конвейеры и асинхронность</a>
+            <ul>
+              <li><a href="#pipelines">Операторы потоков и |></a></li>
+              <li><a href="#async-await">async func, await и Future</a></li>
+              <li><a href="#ba-wait">Фоновые блоки ba и wait</a></li>
+              <li><a href="#asyncio-channels">std.asyncio и каналы</a></li>
+              <li><a href="#async-try-catch">try / catch / throw и ?>>></a></li>
+            </ul>
+          </li>
+          <li><a href="#errors">12. Память, RAII и ошибки</a></li>
+          <li><a href="#modules">13. Модули и DLL/.so</a></li>
+          <li><a href="#builtins">14. Встроенные функции</a></li>
+          <li><a href="#optimizer">15. Оптимизации IR</a></li>
         </ul>
         <h3>Предыдущий / Следующий</h3>
         <p class="topless"><a href="index.html">← Главная</a></p>
@@ -533,8 +543,177 @@ class Admin extends User {
             </div>
           </section>
 
+          <section id="concurrency">
+            <h2>11. Конвейеры, фоновые задачи и асинхронность<a class="headerlink" href="#concurrency" title="Ссылка">¶</a></h2>
+            <p>В ULang++ объединены потоковые операторы захвата значений/ошибок, кооперативные файберы <code>async / await</code>, фоновые блоки <code>ba ... wait</code>, стандартный модуль <code>std.asyncio</code> (каналы и мьютексы) и обработка исключений <code>try / catch / finally / throw</code>.</p>
+
+            <h3 id="pipelines">Потоковые операторы и функциональный конвейер (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>|&gt;</code>)<a class="headerlink" href="#pipelines" title="Ссылка">¶</a></h3>
+            <p>На уровне лексера и парсера (<code>token.h</code>, <code>parser.cpp</code>) ULang++ поддерживает несколько потоковых и конвейерных операторов. Ниже — их точное поведение в компиляторе <strong>2.4.4</strong>:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Оператор</th><th>Синтаксис и назначение</th><th>Статус в AOT 2.4.4</th></tr></thead>
+                <tbody>
+                  <tr><td><code>&gt;&gt;&gt;</code></td><td><strong>Захват значения (<code>StreamVar</code>):</strong> <code>res := expr &gt;&gt;&gt; cap</code> вычисляет <code>expr</code>, копирует результат в заранее объявленную переменную <code>cap</code> и возвращает его дальше.</td><td>Нативно поддерживается (<code>lowerStreamCapture</code>)</td></tr>
+                  <tr><td><code>?&gt;&gt;&gt;</code></td><td><strong>Захват ошибки-значения (<code>StreamErrVar</code>):</strong> сбрасывает слот ошибки перед вызовом <code>expr</code>, затем записывает состояние ошибки (<code>err()</code>) в <code>err_var</code>.</td><td>Опускается в <code>Op::GetErr</code> (возвращает флаг ошибки); для текста/типа ошибки надёжнее использовать <code>try / catch</code></td></tr>
+                  <tr><td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>При обоих операндах <code>int</code> — побитовые сдвиги; в остальных выражениях распознаются как потоковые операторы <code>StreamIn</code> / <code>StreamOut</code>.</td><td>Сдвиги <code>int</code> работают нативно</td></tr>
+                  <tr><td><code>|&gt;</code></td><td><strong>Функциональный конвейер (<code>PipeExpression</code>):</strong> <code>x |&gt; f |&gt; g(k)</code> при проверке типов подставляет левое значение первым аргументом функции (<code>g(f(x), k)</code>).</td><td>Парсер + typechecker (в AOT-генераторе IR ещё не реализовано)</td></tr>
+                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code></td><td>Потоки перезаписи, логирования ошибок, асинхронные/многопоточные потоки и оператор таймаута <code>expr ~ ms</code>.</td><td>Парсер + typechecker (зарезервировано под расширение бэкенда)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Потоковый захват &gt;&gt;&gt; и композиция</div>
+              <div class="highlight"><pre data-lang="ulang">func main() -> int {
+    captured := 0
+    val := (21 * 2) >>> captured
+    println("captured=" + string(captured) + ", val=" + string(val))
+    // Вывод: captured=42, val=42
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="async-await">Кооперативная асинхронность: <code>async func</code>, <code>await</code> и <code>Future[T]</code><a class="headerlink" href="#async-await" title="Ссылка">¶</a></h3>
+            <p>Функция с модификатором <code>async func name(args) -&gt; T</code> при вызове не блокирует текущий поток: компилятор генерирует функцию-обёртку (spawner), которая упаковывает аргументы в буфер кучи и запускает кооперативный файбер (<code>Op::AsyncSpawn</code>) с собственным стеком <strong>64 КБ</strong> и структурой <code>Task</code> (128 байт). Вызов возвращает дескриптор <code>Future[T]</code>.</p>
+            <ul>
+              <li><strong><code>await future</code>:</strong> допустим внутри любой <code>async func</code> или на верхнем уровне программы. Приостанавливает текущий файбер через <code>Op::AsyncAwait</code> до завершения задачи и распаковывает результат типа <code>T</code>.</li>
+              <li><strong><code>async func main()</code>:</strong> если точка входа помечена как <code>async</code>, рантайм автоматически ожидает её завершения и в конце программы вызывает <code>Op::AsyncWaitAll</code> для оставшихся задач.</li>
+              <li><strong>Ожидание из обычной функции:</strong> внутри синхронной <code>func</code> дескриптор можно ждать через <code>asyncio.await_task(f)</code> или <code>asyncio.gather(list)</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Параллельные async-функции и await</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+async func compute(x: int) -> int {
+    asyncio.yield_now()
+    return x * 3
+}
+
+async func main() -> int {
+    // Запускаем оба файбера конкурентно, затем ждём результаты
+    f1 := compute(14)
+    f2 := compute(10)
+    r1 := await f1
+    r2 := await f2
+    println("async_res=" + string(r1) + "+" + string(r2))
+    // Вывод: async_res=42+30
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="ba-wait">Фоновые блоки <code>ba</code>, <code>wait</code>, <code>ba for</code>, <code>threads</code> и <code>tx</code><a class="headerlink" href="#ba-wait" title="Ссылка">¶</a></h3>
+            <ul>
+              <li><strong><code>ba { ... }</code>:</strong> запускает блок кода как фоновый файбер (<code>__ba_task_N</code>). Компилятор анализирует блок: если тело <em>не изменяет</em> внешние локальные переменные, все читаемые внешние переменные захватываются по значению в буфер аргументов и блок выполняется асинхронно; если в блоке есть запись во внешнюю локальную переменную, он выполняется синхронно во избежание гонок.</li>
+              <li><strong><code>wait</code>:</strong> барьер синхронизации (<code>Op::AsyncWaitAll</code>) — приостанавливает текущую функцию до завершения всех запущенных фоновых файберов.</li>
+              <li><strong><code>ba for</code>, <code>threads { ... }</code>, <code>tx { ... }</code>:</strong> парсятся компилятором как структурные блоки; в текущей версии 2.4.4 <code>threads</code> и <code>tx</code> исполняются последовательно (для настоящих системных потоков Win32 / pthread используйте модуль <code>std.threading</code>).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Запуск фоновых блоков ba и ожидание wait</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+func main() -> int {
+    ba {
+        asyncio.sleep_ms(10)
+        println("bg_1")
+    }
+    ba {
+        println("bg_2")
+    }
+    wait
+    println("all_waited")
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="asyncio-channels">Планировщик <code>std.asyncio</code>: каналы, мьютексы и пул задач<a class="headerlink" href="#asyncio-channels" title="Ссылка">¶</a></h3>
+            <p>Стандартный модуль <code>std.asyncio</code> предоставляет кооперативный интерфейс поверх встроенного планировщика файберов и умеет выносить блокирующие задачи в OS-потоки через <code>std.threading</code>:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>API <code>std.asyncio</code></th><th>Описание</th></tr></thead>
+                <tbody>
+                  <tr><td><code>spawn(fn, arg) -> Future[int]</code> / <code>await_task(t) -> int</code></td><td>Запускает функцию <code>func(int) -&gt; int</code> в новом файбере и ожидает её результат</td></tr>
+                  <tr><td><code>gather(tasks) -> list[any]</code> / <code>wait_all()</code></td><td>Последовательно дожидается списка задач или всех активных файберов</td></tr>
+                  <tr><td><code>yield_now()</code> / <code>sleep_ms(ms)</code> / <code>is_done(t)</code> / <code>cancel(t)</code> / <code>current_task_id()</code></td><td>Управление переключением контекста, задержками и жизненным циклом задачи</td></tr>
+                  <tr><td><code>new_channel(cap)</code> / <code>send(ch, val)</code> / <code>recv(ch)</code> / <code>try_recv(ch)</code> / <code>close_channel(ch)</code></td><td>Типизированные каналы (<code>AsyncChannel</code>) с кооперативной блокировкой через <code>yield</code></td></tr>
+                  <tr><td><code>new_mutex()</code> / <code>lock(m)</code> / <code>unlock(m)</code></td><td>Кооперативный мьютекс (<code>AsyncMutex</code>) для критических секций между файберами</td></tr>
+                  <tr><td><code>to_thread(fn, arg) -> int</code></td><td>Выполняет задачу в нативном потоке ОС (<code>threading.spawn</code>) без блокировки планировщика</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Обмен данными между задачами через AsyncChannel</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+ch := asyncio.new_channel(4)
+
+func worker(id: int) -> int {
+    asyncio.send(ch, id * 10)
+    asyncio.yield_now()
+    return id + 100
+}
+
+func main() -> int {
+    t1 := asyncio.spawn(worker, 1)
+    t2 := asyncio.spawn(worker, 2)
+    r1 := asyncio.await_task(t1)
+    r2 := asyncio.await_task(t2)
+    v1 := asyncio.recv(ch)
+    v2 := asyncio.recv(ch)
+    println("ch=" + string(v1) + "," + string(v2) + " tasks=" + string(r1) + "," + string(r2))
+    // Вывод: ch=10,20 tasks=101,102
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="async-try-catch">Обработка ошибок (аналог <code>try / except</code>): <code>try / catch / finally / throw</code> и <code>?>>></code><a class="headerlink" href="#async-try-catch" title="Ссылка">¶</a></h3>
+            <p>В ULang++ ролью Python-конструкции <code>try / except / finally</code> (и <code>raise</code>) управляют ключевые слова <strong><code>try / catch / finally</code></strong> и <strong><code>throw</code></strong> (ключевого слова <code>except</code> в языке нет — вместо него используется <code>catch</code>).</p>
+            <ul>
+              <li><strong>Формы <code>catch</code>:</strong> допускается перехват без параметра <code>catch { ... }</code>, нетипизированный <code>catch (e)</code> (переменная <code>e</code> получает тип <code>any</code>) и типизированный <code>catch (e: string)</code> (компилятор проверяет хеш типа через <code>Op::SetErrType</code> / <code>Op::GetErrType</code>). Поддерживаемые базовые типы для типизированного перехвата: <code>string</code>, <code>int</code>, <code>float</code>, <code>bool</code>, <code>blob</code>, <code>json</code>, <code>any</code>.</li>
+              <li><strong>Механизм раскрутки:</strong> внутри <code>try</code> компилятор автоматически вставляет проверку слота ошибки (<code>Op::GetErr</code>) после каждого вызова функции (<code>Call</code> / <code>CallPtr</code>). При <code>throw val</code> сначала вызываются активные деструкторы (<code>func ~Type</code>) текущей области, затем управление передаётся в <code>catch</code> с очисткой ошибки (<code>Op::ClearErr</code>).</li>
+              <li><strong>Как это работает в асинхронности (<code>async</code> / <code>ba</code>):</strong> у каждого файбера <code>Task</code> в рантайме сохраняются собственные поля ошибки (<code>err_val</code>, <code>err_flag</code>, <code>err_type</code>), однако стек обработчиков <code>catchTargets</code> создаётся локально внутри функции и очищается при старте тела <code>async func</code> или <code>ba</code>-задачи. Поэтому <strong><code>throw</code> внутри файбера не перелетает через границу <code>await</code></strong> — конструкцию <code>try / catch</code> нужно размещать <em>внутри самой асинхронной функции</em> (или возвращать статус ошибки через результат / канал).</li>
+              <li><strong>Нюанс с <code>finally</code> и <code>defer</code>:</strong> блок <code>finally</code> гарантированно выполняется при нормальном завершении <code>try</code> или после перехода в <code>catch</code>. Если выполнить ранний <code>return</code> прямо внутри <code>try</code> или <code>catch</code>, функция сразу выйдет по <code>Op::Ret</code>; для кода очистки при любых ранних <code>return</code> используйте <code>defer</code> (он срабатывает перед каждым выходом из функции).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Аналог try / except / finally внутри async-функции</div>
+              <div class="highlight"><pre data-lang="ulang">func risky_task(ok: bool) -> int {
+    if not ok {
+        throw "task failed"
+    }
+    return 77
+}
+
+async func safe_fiber(ok: bool) -> int {
+    out := 0
+    try {
+        out = risky_task(ok)
+    } catch (e: string) {
+        println("caught in fiber: " + e)
+        out = -1
+    } finally {
+        println("fiber cleanup")
+    }
+    return out
+}
+
+async func main() -> int {
+    a := await safe_fiber(true)
+    b := await safe_fiber(false)
+    println("safe_fiber=" + string(a) + "," + string(b))
+    // Вывод:
+    // fiber cleanup
+    // caught in fiber: task failed
+    // fiber cleanup
+    // safe_fiber=77,-1
+    return 0
+}</pre></div>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title"><code>throw</code> против <code>err("msg", code=...)</code></p>
+              <p>Для структурированных ошибок-значений также существует встроенное выражение <code>err("msg", code=400)</code> в паре с потоковым захватом <code>res := fn() ?&gt;&gt;&gt; err_slot</code>, а для гарантированного освобождения ресурсов при любом <code>return</code> или <code>throw</code> — оператор <code>defer expr</code>.</p>
+            </div>
+          </section>
+
           <section id="errors">
-            <h2>11. Память, <code>defer</code>, RAII-деструкторы и обработка ошибок<a class="headerlink" href="#errors" title="Ссылка">¶</a></h2>
+            <h2>12. Память, <code>defer</code>, RAII-деструкторы и обработка ошибок<a class="headerlink" href="#errors" title="Ссылка">¶</a></h2>
             <ul>
               <li><strong>Куча (<code>std.mem</code>):</strong> <code>mem.alloc(n)</code> / <code>mem.free(ptr)</code> используют потокобезопасный free-list аллокатор с автоматическим ростом арен через ОС (<code>VirtualAlloc</code> с <code>MEM_TOP_DOWN</code> на Windows и <code>mmap</code> на Linux).</li>
               <li><strong><code>defer expr</code>:</strong> откладывает выполнение выражения до выхода из текущей функции по любому <code>return</code> или раскрутке исключения.</li>
@@ -571,7 +750,7 @@ func main() -> int {
           </section>
 
           <section id="modules">
-            <h2>12. Модули, пакеты и DLL/<code>.so</code><a class="headerlink" href="#modules" title="Ссылка">¶</a></h2>
+            <h2>13. Модули, пакеты и DLL/<code>.so</code><a class="headerlink" href="#modules" title="Ссылка">¶</a></h2>
             <ul>
               <li><code>use std.crypto</code> — подключение модуля стандартной библиотеки.</li>
               <li><code>use std.path as p</code> — подключение с псевдонимом.</li>
@@ -582,7 +761,7 @@ func main() -> int {
           </section>
 
           <section id="builtins">
-            <h2>13. Встроенные функции (без импортов)<a class="headerlink" href="#builtins" title="Ссылка">¶</a></h2>
+            <h2>14. Встроенные функции (без импортов)<a class="headerlink" href="#builtins" title="Ссылка">¶</a></h2>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th>Категория</th><th>Функции</th><th>Назначение</th></tr></thead>
@@ -598,7 +777,7 @@ func main() -> int {
           </section>
 
           <section id="optimizer">
-            <h2>14. Проходы оптимизатора IR<a class="headerlink" href="#optimizer" title="Ссылка">¶</a></h2>
+            <h2>15. Проходы оптимизатора IR<a class="headerlink" href="#optimizer" title="Ссылка">¶</a></h2>
             <p>Перед генерацией нативного кода <code>ir::optimize</code> выполняет серию проходов до достижения неподвижной точки:</p>
             <ol>
               <li><strong>Copy &amp; Alias Propagation</strong> — подставляет исходные регистры вместо цепочек копирований <code>v2 = copy v1</code>.</li>
