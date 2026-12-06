@@ -393,9 +393,10 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         nextRVA += peSectAlign;
     }
 
+    constexpr uint32_t kBssVirtLen = 0x1000000; // 16MB initial .bss arena (grows via VirtualAlloc)
     uint32_t bssRVA = nextRVA;
     uint32_t hStdoutRVA = bssRVA;
-    uint32_t allocPtrRVA = bssRVA + 8;
+    uint32_t allocPtrRVA = bssRVA + 0x100; // 4 qwords: [heap_cur, free_head, heap_end, heap_lock]
 
     std::map<std::string, uint32_t> iatMap;
     for (size_t i = 0; i < dllGroups[0].funcs.size(); ++i) {
@@ -438,6 +439,14 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         int32_t dispAllocPtr = static_cast<int32_t>(allocPtrRVA) - static_cast<int32_t>(curPos);
         text.insert(text.end(), {0x48, 0x89, 0x05});
         put32(text, static_cast<uint32_t>(dispAllocPtr));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispHeapEndInit = static_cast<int32_t>(bssRVA + kBssVirtLen) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x8D, 0x05});
+        put32(text, static_cast<uint32_t>(dispHeapEndInit));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispHeapEndPtr = static_cast<int32_t>(allocPtrRVA + 16) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispHeapEndPtr));
         text.insert(text.end(), {0x48, 0x83, 0xC4, 0x38}); // add rsp, 56
         text[jSkipInit] = static_cast<uint8_t>(text.size() - (jSkipInit + 1));
         text.insert(text.end(), {0xB8, 0x01, 0x00, 0x00, 0x00}); // mov eax, 1 (TRUE)
@@ -468,6 +477,15 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         int32_t dispAllocPtr = static_cast<int32_t>(allocPtrRVA) - static_cast<int32_t>(curPos);
         text.insert(text.end(), {0x48, 0x89, 0x05});
         put32(text, static_cast<uint32_t>(dispAllocPtr));
+        // heapEnd = bssRVA + kBssVirtLen
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispHeapEndInit = static_cast<int32_t>(bssRVA + kBssVirtLen) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x8D, 0x05});
+        put32(text, static_cast<uint32_t>(dispHeapEndInit));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispHeapEndPtr = static_cast<int32_t>(allocPtrRVA + 16) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispHeapEndPtr));
 
         // xor r14, r14
         text.insert(text.end(), {0x4D, 0x31, 0xF6});
@@ -561,8 +579,11 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     text.push_back(0xC3);
     while (text.size() % 16 != 0) text.push_back(0x90);
     uint32_t allocBody = static_cast<uint32_t>(text.size());
-    auto allocBytes = emitHeapAllocHelperSlotReg();
-    text.insert(text.end(), allocBytes.begin(), allocBytes.end());
+    size_t heapGrowPatch = 0;
+    {
+        x64::X64Asm heapAsm(text, textRVA);
+        emitHostedHeapAlloc(heapAsm, true, heapGrowPatch);
+    }
     int32_t allocRel = static_cast<int32_t>(allocBody) -
                        static_cast<int32_t>(allocCallPatch + 4);
     std::memcpy(&text[allocCallPatch], &allocRel, 4);
@@ -586,8 +607,10 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     text.push_back(0xC3);
     while (text.size() % 16 != 0) text.push_back(0x90);
     uint32_t freeBody = static_cast<uint32_t>(text.size());
-    auto freeBytes = emitHeapFreeHelperSlotReg();
-    text.insert(text.end(), freeBytes.begin(), freeBytes.end());
+    {
+        x64::X64Asm heapAsm(text, textRVA);
+        emitHostedHeapFree(heapAsm);
+    }
     int32_t freeRel = static_cast<int32_t>(freeBody) -
                       static_cast<int32_t>(freeCallPatch + 4);
     std::memcpy(&text[freeCallPatch], &freeRel, 4);
@@ -870,14 +893,24 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     a.patchRel32(p1QEnd, a.pos());
     a.jmpTo(p1Done);
     a.patchRel32(p1NotQ, a.pos());
+    a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9); // r9 = inQuote (0/1)
     size_t p1WLoop = a.pos();
     a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
     a.cmpRI(x64::X64Asm::RAX, 0);
     size_t p1WEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p1WNotQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.aluRI(6, x64::X64Asm::R9, 1); // xor r9, 1
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p1WLoop);
+    a.patchRel32(p1WNotQ, a.pos());
+    a.cmpRI(x64::X64Asm::R9, 0);
+    size_t p1WInQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
     a.cmpRI(x64::X64Asm::RAX, ' ');
     size_t p1WSp = a.jccPlaceholder(x64::X64Asm::CC_E);
     a.cmpRI(x64::X64Asm::RAX, '\t');
     size_t p1WTab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.patchRel32(p1WInQ, a.pos());
     a.addRI(x64::X64Asm::RSI, 1);
     a.jmpTo(p1WLoop);
     a.patchRel32(p1Sp, a.pos());
@@ -944,14 +977,24 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
 
     a.patchRel32(p2NotQ, a.pos());
     a.movRR(x64::X64Asm::RDI, x64::X64Asm::RSI);
+    a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9); // r9 = inQuote (0/1)
     size_t p2WLoop = a.pos();
     a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
     a.cmpRI(x64::X64Asm::RAX, 0);
     size_t p2WEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p2WNotQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.aluRI(6, x64::X64Asm::R9, 1); // xor r9, 1
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p2WLoop);
+    a.patchRel32(p2WNotQ, a.pos());
+    a.cmpRI(x64::X64Asm::R9, 0);
+    size_t p2WInQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
     a.cmpRI(x64::X64Asm::RAX, ' ');
     size_t p2WSp = a.jccPlaceholder(x64::X64Asm::CC_E);
     a.cmpRI(x64::X64Asm::RAX, '\t');
     size_t p2WTab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.patchRel32(p2WInQ, a.pos());
     a.addRI(x64::X64Asm::RSI, 1);
     a.jmpTo(p2WLoop);
     a.patchRel32(p2WEnd, a.pos());
@@ -1064,6 +1107,10 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     // ulang_mmap_anon(rcx = size, rdx = prot) -> rax (ptr)
     a.align16();
     uint32_t mmapAnonOff = static_cast<uint32_t>(a.pos());
+    {
+        int32_t growRel = static_cast<int32_t>(mmapAnonOff) - static_cast<int32_t>(heapGrowPatch + 4);
+        std::memcpy(&text[heapGrowPatch], &growRel, 4);
+    }
     emitHelperPrologue();
     a.movImm32(x64::X64Asm::R9, 0x04); // PAGE_READWRITE
     a.testImm32(x64::X64Asm::RDX, 4);
@@ -1072,7 +1119,7 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     a.patchRel32(mmNoExec, a.pos());
     a.movRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
     a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
-    a.movImm32(x64::X64Asm::R8, 0x3000); // MEM_COMMIT | MEM_RESERVE
+    a.movImm32(x64::X64Asm::R8, 0x103000); // MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN (keep above 0x10000000 sentinel)
     a.callRipMem(iatMap["VirtualAlloc"]);
     emitHelperEpilogue();
 
@@ -1398,7 +1445,7 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
 
     uint32_t rdataRawLen = alignUp(static_cast<uint32_t>(rdataSection.size()), peFileAlign);
     uint32_t rdataVirtLen = alignUp(static_cast<uint32_t>(rdataSection.size()), peSectAlign);
-    uint32_t bssVirtLen = 0x1000000; // 16MB virtual heap
+    uint32_t bssVirtLen = kBssVirtLen; // 16MB initial .bss arena (grows via VirtualAlloc)
     uint32_t dataVirtLen = hasData ? alignUp(dataSize, peSectAlign) : 0;
     uint32_t dataRawLen = hasData ? alignUp(dataSize, peFileAlign) : 0;
     uint32_t metaVirtLen = hasMeta ? alignUp(static_cast<uint32_t>(metadataText.size()), peSectAlign) : 0;

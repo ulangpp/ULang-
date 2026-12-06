@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <vector>
+#include "link/x64_helpers.h"
 
 namespace ulang::link {
 
@@ -132,6 +133,199 @@ inline std::vector<uint8_t> emitHeapFreeHelperSlotReg() {
     int done = mark(); b[jDone] = static_cast<uint8_t>(done - (jDone + 1));
     e({0xC3});
     return b;
+}
+
+// Thread-safe, bounds-checked, OS-growable hosted allocator.
+// RDI = requested payload bytes, R8 = 4-qword heap control block:
+//   [+0]  heap_cur
+//   [+8]  free_head
+//   [+16] heap_end
+//   [+24] heap_lock (spinlock)
+// Returns RAX = 16-byte aligned payload pointer (or 0 on OOM / invalid size).
+// `mmapCallPatchOut` receives the offset of the rel32 call to `ulang_mmap_anon`.
+inline void emitHostedHeapAlloc(x64::X64Asm& a, bool isWin64, size_t& mmapCallPatchOut) {
+    using A = x64::X64Asm;
+    constexpr uint8_t CC_A = 0x7;
+
+    // Reject negative / absurd sizes before alignment wraparound.
+    a.movImm64(A::RAX, 0x00007FFFFFFFFFFFULL);
+    a.cmpRR(A::RDI, A::RAX);
+    size_t jBadSize = a.jccPlaceholder(CC_A);
+
+    // Clamp minimum payload to 16 bytes -> minimum chunk is 32 bytes.
+    a.cmpRI(A::RDI, 16);
+    size_t jMinOk = a.jccPlaceholder(A::CC_AE);
+    a.movImm32(A::RDI, 16);
+    a.patchRel32(jMinOk, a.pos());
+
+    a.addRI(A::RDI, 31);
+    a.aluRI(4, A::RDI, -16); // and rdi, -16
+
+    a.push(A::RBX);
+    a.push(A::R12);
+    a.push(A::R13);
+    a.movRR(A::RBX, A::RDI); // rbx = aligned chunk size
+    a.movRR(A::R12, A::R8);  // r12 = heap control block
+
+    // Spinlock acquire: xchg [r12 + 24], eax
+    size_t spinLbl = a.pos();
+    a.movImm32(A::RAX, 1);
+    a.e8(0x41); a.e8(0x87); a.e8(0x44); a.e8(0x24); a.e8(24); // xchg [r12+24], eax
+    a.test32RR(A::RAX, A::RAX);
+    size_t jLocked = a.jccPlaceholder(A::CC_E);
+    a.e8(0xF3); a.e8(0x90); // pause
+    a.jmpTo(spinLbl);
+    a.patchRel32(jLocked, a.pos());
+
+    // 1. Scan free list
+    a.leaMem(A::R11, A::R12, 8);
+    a.movLoad(A::R9, A::R11, 0);
+    size_t scanLbl = a.pos();
+    a.testRR(A::R9, A::R9);
+    size_t jBump = a.jccPlaceholder(A::CC_E);
+    a.movLoad(A::R10, A::R9, 0);
+    a.cmpRR(A::R10, A::RBX);
+    size_t jReuse = a.jccPlaceholder(A::CC_AE);
+    a.leaMem(A::R11, A::R9, 8);
+    a.movLoad(A::R9, A::R11, 0);
+    a.jmpTo(scanLbl);
+
+    // Reuse free chunk (split if remainder >= 32 bytes)
+    a.patchRel32(jReuse, a.pos());
+    a.movRR(A::RAX, A::R10);
+    a.subRR(A::RAX, A::RBX);
+    a.cmpRI(A::RAX, 32);
+    size_t jNoSplit = a.jccPlaceholder(A::CC_B);
+    a.movRR(A::RDX, A::R9);
+    a.addRR(A::RDX, A::RBX);
+    a.movStore(A::RDX, 0, A::RAX);
+    a.movLoad(A::RCX, A::R9, 8);
+    a.movStore(A::RDX, 8, A::RCX);
+    a.movStore(A::R11, 0, A::RDX);
+    a.movStore(A::R9, 0, A::RBX);
+    size_t jUnlockReuse = a.jmpPlaceholder();
+
+    a.patchRel32(jNoSplit, a.pos());
+    a.movLoad(A::RCX, A::R9, 8);
+    a.movStore(A::R11, 0, A::RCX);
+
+    a.patchRel32(jUnlockReuse, a.pos());
+    a.movStoreImm64ToMem(A::R12, 24, 0);
+    a.leaMem(A::RAX, A::R9, 16);
+    a.pop(A::R13);
+    a.pop(A::R12);
+    a.pop(A::RBX);
+    a.ret();
+
+    // 2. Bump path with bounds & overflow checks
+    a.patchRel32(jBump, a.pos());
+    a.movLoad(A::R10, A::R12, 0);
+    a.testRR(A::R10, A::R10);
+    size_t jGrowNull = a.jccPlaceholder(A::CC_E);
+    a.movRR(A::R11, A::R10);
+    a.addRR(A::R11, A::RBX);
+    size_t jGrowOv = a.jccPlaceholder(A::CC_B);
+    a.movLoad(A::RAX, A::R12, 16);
+    a.cmpRR(A::R11, A::RAX);
+    size_t jGrowEnd = a.jccPlaceholder(CC_A);
+
+    a.movStore(A::R12, 0, A::R11);
+    a.movStore(A::R10, 0, A::RBX);
+    a.movStoreImm64ToMem(A::R12, 24, 0);
+    a.leaMem(A::RAX, A::R10, 16);
+    a.pop(A::R13);
+    a.pop(A::R12);
+    a.pop(A::RBX);
+    a.ret();
+
+    // 3. Grow path: request a new >=16MB arena from OS via mmapAnonOff
+    a.patchRel32(jGrowNull, a.pos());
+    a.patchRel32(jGrowOv, a.pos());
+    a.patchRel32(jGrowEnd, a.pos());
+    a.movRR(A::R13, A::RBX);
+    a.addRI(A::R13, 4095);
+    a.aluRI(4, A::R13, -4096);
+    a.movImm32(A::RAX, 0x1000000); // 16 MB
+    a.cmpRR(A::R13, A::RAX);
+    size_t jHaveArenaSz = a.jccPlaceholder(A::CC_AE);
+    a.movRR(A::R13, A::RAX);
+    a.patchRel32(jHaveArenaSz, a.pos());
+
+    if (isWin64) {
+        a.movRR(A::RCX, A::R13);
+        a.movImm32(A::RDX, 3); // RW
+        a.subRI(A::RSP, 32);
+        a.e8(0xE8);
+        mmapCallPatchOut = a.pos();
+        a.e32(0);
+        a.addRI(A::RSP, 32);
+    } else {
+        a.movRR(A::RDI, A::R13);
+        a.movImm32(A::RSI, 3); // RW
+        a.e8(0xE8);
+        mmapCallPatchOut = a.pos();
+        a.e32(0);
+    }
+
+    a.testRR(A::RAX, A::RAX);
+    size_t jOomZero = a.jccPlaceholder(A::CC_E);
+    size_t jOomErr = 0;
+    if (!isWin64) {
+        a.movImm64(A::RCX, static_cast<uint64_t>(-4095));
+        a.cmpRR(A::RAX, A::RCX);
+        jOomErr = a.jccPlaceholder(A::CC_AE);
+    }
+
+    a.movStore(A::RAX, 0, A::RBX);
+    a.movRR(A::R11, A::RAX);
+    a.addRR(A::R11, A::RBX);
+    a.movStore(A::R12, 0, A::R11);
+    a.addRR(A::R13, A::RAX);
+    a.movStore(A::R12, 16, A::R13);
+    a.movStoreImm64ToMem(A::R12, 24, 0);
+    a.leaMem(A::RAX, A::RAX, 16);
+    a.pop(A::R13);
+    a.pop(A::R12);
+    a.pop(A::RBX);
+    a.ret();
+
+    a.patchRel32(jOomZero, a.pos());
+    if (!isWin64) a.patchRel32(jOomErr, a.pos());
+    a.movStoreImm64ToMem(A::R12, 24, 0);
+    a.xorRR(A::RAX, A::RAX);
+    a.pop(A::R13);
+    a.pop(A::R12);
+    a.pop(A::RBX);
+    a.ret();
+
+    a.patchRel32(jBadSize, a.pos());
+    a.xorRR(A::RAX, A::RAX);
+    a.ret();
+}
+
+// Thread-safe hosted free: RDI = payload ptr (0 ignored), R8 = 4-qword heap control block.
+inline void emitHostedHeapFree(x64::X64Asm& a) {
+    using A = x64::X64Asm;
+    a.testRR(A::RDI, A::RDI);
+    size_t jDone = a.jccPlaceholder(A::CC_E);
+
+    size_t spinLbl = a.pos();
+    a.movImm32(A::RAX, 1);
+    a.e8(0x41); a.e8(0x87); a.e8(0x40); a.e8(24); // xchg [r8+24], eax
+    a.test32RR(A::RAX, A::RAX);
+    size_t jLocked = a.jccPlaceholder(A::CC_E);
+    a.e8(0xF3); a.e8(0x90); // pause
+    a.jmpTo(spinLbl);
+    a.patchRel32(jLocked, a.pos());
+
+    a.leaMem(A::R10, A::RDI, -16);
+    a.movLoad(A::R9, A::R8, 8);
+    a.movStore(A::R10, 8, A::R9);
+    a.movStore(A::R8, 8, A::R10);
+    a.movStoreImm64ToMem(A::R8, 24, 0);
+
+    a.patchRel32(jDone, a.pos());
+    a.ret();
 }
 
 } // namespace ulang::link

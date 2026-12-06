@@ -259,13 +259,16 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
 
     const uint32_t dataFileOff = alignUp(static_cast<uint32_t>(0x2000 + rodata.size()), 0x1000u);
     const uint64_t dataBase = elfBaseAddr + dataFileOff;
-    // Eight hidden slots at the end: bump pointer, free-list head, argc, argv, 4 async sched slots.
+    // Ten hidden slots at the end: heap_cur, free_head, heap_end, heap_lock, argc, argv, 4 async sched slots.
     const uint64_t heapSlotVa = dataBase + art.globals.size() * 8;
     const uint64_t freeSlotVa = heapSlotVa + 8;
-    const uint64_t argcSlotVa = freeSlotVa + 8;
+    const uint64_t heapEndSlotVa = freeSlotVa + 8;
+    const uint64_t heapLockSlotVa = heapEndSlotVa + 8;
+    const uint64_t argcSlotVa = heapLockSlotVa + 8;
     const uint64_t argvSlotVa = argcSlotVa + 8;
     const uint64_t schedSlotBaseVa = argvSlotVa + 8;
-    const uint64_t dataSize = (art.globals.size() + 8) * 8;
+    const uint64_t dataSize = (art.globals.size() + 10) * 8;
+    (void)heapLockSlotVa;
 
     std::vector<uint8_t> text;
 
@@ -282,9 +285,11 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     text.insert(text.end(), {0x48, 0x89, 0xC7, 0x48, 0x81, 0xC7, 0, 0, 0, 4, 0xB8, 12, 0, 0, 0, 0x0F, 0x05});
     // xor r14, r14
     text.insert(text.end(), {0x4D, 0x31, 0xF6});
-    // heap slot = brk returned above
-    text.insert(text.end(), {0x48, 0xB8}); put64(text, heapSlotVa);
-    text.insert(text.end(), {0x4C, 0x89, 0x38}); // mov [rax], r15
+    // heap_cur = r15 (old brk), heap_end = rax (new brk)
+    text.insert(text.end(), {0x48, 0xB9}); put64(text, heapSlotVa); // movabs rcx, heapSlotVa
+    text.insert(text.end(), {0x4C, 0x89, 0x39}); // mov [rcx], r15
+    text.insert(text.end(), {0x48, 0xB9}); put64(text, heapEndSlotVa); // movabs rcx, heapEndSlotVa
+    text.insert(text.end(), {0x48, 0x89, 0x01}); // mov [rcx], rax
     // call main
     text.push_back(0xE8);
     size_t callMainPatch = text.size();
@@ -330,32 +335,20 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
-    // 4. ulang_alloc(size in RDI) -> RAX (free-list aware)
-    uint32_t allocOff = static_cast<uint32_t>(text.size());
-    auto allocBytes = emitHeapAllocHelper(heapSlotVa, freeSlotVa);
-    text.insert(text.end(), allocBytes.begin(), allocBytes.end());
+    x64::X64Asm a(text, static_cast<uint32_t>(textBase));
 
-    while (text.size() % 16 != 0) text.push_back(0x90);
+    // 4. ulang_alloc(size in RDI) -> RAX (thread-safe, bounds-checked, OS-growable)
+    a.align16();
+    uint32_t allocOff = static_cast<uint32_t>(a.pos());
+    a.movImm64(x64::X64Asm::R8, heapSlotVa);
+    size_t staticHeapGrowPatch = 0;
+    emitHostedHeapAlloc(a, false, staticHeapGrowPatch);
 
     // 4b. ulang_free(ptr in RDI)
-    uint32_t freeOff = static_cast<uint32_t>(text.size());
-    auto freeBytes = emitHeapFreeHelper(freeSlotVa);
-    text.insert(text.end(), freeBytes.begin(), freeBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // 5. ulang_concat_str(s1 in RDI, s2 in RSI) -> RAX
-    uint32_t concatOff = static_cast<uint32_t>(text.size());
-    std::vector<uint8_t> concatBytes = {
-        0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x56, 0x57, 0x48, 0x8B, 0x1F, 0x4C, 0x8B,
-        0x26, 0x4E, 0x8D, 0x2C, 0x23, 0x4C, 0x89, 0xF8, 0x4C, 0x89, 0x28, 0x4C, 0x8D, 0x40, 0x08, 0x48,
-        0x8D, 0x77, 0x08, 0x48, 0x31, 0xC9, 0x48, 0x39, 0xD9, 0x7D, 0x0C, 0x8A, 0x14, 0x0E, 0x41, 0x88,
-        0x14, 0x08, 0x48, 0xFF, 0xC1, 0xEB, 0xEF, 0x5F, 0x5E, 0x56, 0x57, 0x48, 0x8D, 0x76, 0x08, 0x4D,
-        0x8D, 0x0C, 0x18, 0x48, 0x31, 0xC9, 0x4C, 0x39, 0xE1, 0x7D, 0x0C, 0x8A, 0x14, 0x0E, 0x41, 0x88,
-        0x14, 0x09, 0x48, 0xFF, 0xC1, 0xEB, 0xEF, 0x43, 0xC6, 0x04, 0x28, 0x00, 0x49, 0x8D, 0x5D, 0x18,
-        0x48, 0x83, 0xE3, 0xF0, 0x49, 0x01, 0xDF, 0x5F, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3
-    };
-    text.insert(text.end(), concatBytes.begin(), concatBytes.end());
+    a.align16();
+    uint32_t freeOff = static_cast<uint32_t>(a.pos());
+    a.movImm64(x64::X64Asm::R8, heapSlotVa);
+    emitHostedHeapFree(a);
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
@@ -374,29 +367,142 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     auto strToIntBytes = emitStrToIntHelper(rodataBase);
     text.insert(text.end(), strToIntBytes.begin(), strToIntBytes.end());
 
-    while (text.size() % 16 != 0) text.push_back(0x90);
+    // 5. ulang_concat_str(s1 in RDI, s2 in RSI) -> RAX (calls allocOff)
+    a.align16();
+    uint32_t concatOff = static_cast<uint32_t>(a.pos());
+    a.push(x64::X64Asm::RBX);
+    a.push(x64::X64Asm::R12);
+    a.push(x64::X64Asm::R13);
+    a.push(x64::X64Asm::R14);
+    a.push(x64::X64Asm::R15);
+    a.movRR(x64::X64Asm::R12, x64::X64Asm::RSI);
+    a.callTo(strPtrOff);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);
+    a.movRR(x64::X64Asm::RDI, x64::X64Asm::R12);
+    a.callTo(strPtrOff);
+    a.movRR(x64::X64Asm::R12, x64::X64Asm::RAX);
+    a.movLoad(x64::X64Asm::R13, x64::X64Asm::RBX, 0);
+    a.movLoad(x64::X64Asm::R14, x64::X64Asm::R12, 0);
+    a.movRR(x64::X64Asm::RDI, x64::X64Asm::R13);
+    a.addRR(x64::X64Asm::RDI, x64::X64Asm::R14);
+    a.addRI(x64::X64Asm::RDI, 9);
+    a.callTo(allocOff);
+    a.movRR(x64::X64Asm::R15, x64::X64Asm::RAX);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::R13);
+    a.addRR(x64::X64Asm::RAX, x64::X64Asm::R14);
+    a.movStore(x64::X64Asm::R15, 0, x64::X64Asm::RAX);
+    a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
+    size_t scc1 = a.pos();
+    a.cmpRR(x64::X64Asm::RCX, x64::X64Asm::R13);
+    size_t scc1Done = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    a.leaMem(x64::X64Asm::RSI, x64::X64Asm::RBX, 8);
+    a.addRR(x64::X64Asm::RSI, x64::X64Asm::RCX);
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::R15, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.movStoreByte(x64::X64Asm::RDX, 0, x64::X64Asm::RAX);
+    a.addRI(x64::X64Asm::RCX, 1);
+    a.jmpTo(scc1);
+    a.patchRel32(scc1Done, a.pos());
+    a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
+    size_t scc2 = a.pos();
+    a.cmpRR(x64::X64Asm::RCX, x64::X64Asm::R14);
+    size_t scc2Done = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    a.leaMem(x64::X64Asm::RSI, x64::X64Asm::R12, 8);
+    a.addRR(x64::X64Asm::RSI, x64::X64Asm::RCX);
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::R15, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::R13);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.movStoreByte(x64::X64Asm::RDX, 0, x64::X64Asm::RAX);
+    a.addRI(x64::X64Asm::RCX, 1);
+    a.jmpTo(scc2);
+    a.patchRel32(scc2Done, a.pos());
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::R15, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::R13);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::R14);
+    a.movStoreByteImm(x64::X64Asm::RDX, 0, 0);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::R15);
+    a.pop(x64::X64Asm::R15);
+    a.pop(x64::X64Asm::R14);
+    a.pop(x64::X64Asm::R13);
+    a.pop(x64::X64Asm::R12);
+    a.pop(x64::X64Asm::RBX);
+    a.ret();
 
-    // 9. ulang_int_to_str(n in RDI) -> RAX
-    uint32_t intToStrOff = static_cast<uint32_t>(text.size());
-    std::vector<uint8_t> intToStrBytes = {
-        0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xF8,
-        0x48, 0x8D, 0x4D, 0xFF, 0xC6, 0x01, 0x00, 0x49, 0xC7, 0xC4, 0x00, 0x00, 0x00, 0x00, 0x49, 0xC7,
-        0xC5, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xF8, 0x00, 0x7D, 0x0A, 0x48, 0xF7, 0xD8, 0x49, 0xC7,
-        0xC5, 0x01, 0x00, 0x00, 0x00, 0x48, 0x83, 0xF8, 0x00, 0x75, 0x0B, 0x48, 0xFF, 0xC9, 0xC6, 0x01,
-        0x30, 0x49, 0xFF, 0xC4, 0xEB, 0x1D, 0x48, 0x31, 0xD2, 0x48, 0xC7, 0xC3, 0x0A, 0x00, 0x00, 0x00,
-        0x48, 0xF7, 0xF3, 0x80, 0xC2, 0x30, 0x48, 0xFF, 0xC9, 0x88, 0x11, 0x49, 0xFF, 0xC4, 0x48, 0x85,
-        0xC0, 0x75, 0xE3, 0x4D, 0x85, 0xED, 0x74, 0x09, 0x48, 0xFF, 0xC9, 0xC6, 0x01, 0x2D, 0x49, 0xFF,
-        0xC4, 0x4C, 0x89, 0xF8, 0x4C, 0x89, 0x20, 0x4C, 0x8D, 0x40, 0x08, 0x48, 0x31, 0xD2, 0x4C, 0x39,
-        0xE2, 0x7D, 0x0C, 0x8A, 0x1C, 0x11, 0x41, 0x88, 0x1C, 0x10, 0x48, 0xFF, 0xC2, 0xEB, 0xEF, 0x43,
-        0xC6, 0x04, 0x20, 0x00, 0x49, 0x8D, 0x5C, 0x24, 0x18, 0x48, 0x83, 0xE3, 0xF0, 0x49, 0x01, 0xDF,
-        0x48, 0x83, 0xC4, 0x28, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3
-    };
-    text.insert(text.end(), intToStrBytes.begin(), intToStrBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
+    // 9. ulang_int_to_str(n in RDI) -> RAX (calls allocOff)
+    a.align16();
+    uint32_t intToStrOff = static_cast<uint32_t>(a.pos());
+    a.push(x64::X64Asm::RBX);
+    a.push(x64::X64Asm::R12);
+    a.push(x64::X64Asm::R13);
+    a.subRI(x64::X64Asm::RSP, 40);
+    a.leaMem(x64::X64Asm::RSI, x64::X64Asm::RSP, 32);
+    a.movStoreByteImm(x64::X64Asm::RSI, 0, 0);
+    a.xorRR(x64::X64Asm::R13, x64::X64Asm::R13); // isNeg = 0
+    a.xorRR(x64::X64Asm::R12, x64::X64Asm::R12); // len = 0
+    a.cmpRI(x64::X64Asm::RDI, 0);
+    size_t sitsNonNeg = a.jccPlaceholder(x64::X64Asm::CC_GE);
+    a.movImm32(x64::X64Asm::R13, 1);
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.subRR(x64::X64Asm::RAX, x64::X64Asm::RDI);
+    a.movRR(x64::X64Asm::RDI, x64::X64Asm::RAX);
+    a.patchRel32(sitsNonNeg, a.pos());
+    a.testRR(x64::X64Asm::RDI, x64::X64Asm::RDI);
+    size_t sitsNonZero = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.subRI(x64::X64Asm::RSI, 1);
+    a.movStoreByteImm(x64::X64Asm::RSI, 0, 0x30);
+    a.addRI(x64::X64Asm::R12, 1);
+    size_t sitsSign = a.jmpPlaceholder();
+    a.patchRel32(sitsNonZero, a.pos());
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::RDI);
+    a.movImm32(x64::X64Asm::RBX, 10);
+    size_t sitsLoop = a.pos();
+    a.xorRR(x64::X64Asm::RDX, x64::X64Asm::RDX);
+    a.divR(x64::X64Asm::RBX);
+    a.addRI(x64::X64Asm::RDX, 48);
+    a.subRI(x64::X64Asm::RSI, 1);
+    a.movStoreByte(x64::X64Asm::RSI, 0, x64::X64Asm::RDX);
+    a.addRI(x64::X64Asm::R12, 1);
+    a.testRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t sitsNext = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    size_t sitsSignCheck = a.jmpPlaceholder();
+    a.patchRel32(sitsNext, sitsLoop);
+    a.patchRel32(sitsSign, a.pos());
+    a.patchRel32(sitsSignCheck, a.pos());
+    a.testRR(x64::X64Asm::R13, x64::X64Asm::R13);
+    size_t sitsDoneDigits = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.subRI(x64::X64Asm::RSI, 1);
+    a.movStoreByteImm(x64::X64Asm::RSI, 0, 0x2D);
+    a.addRI(x64::X64Asm::R12, 1);
+    a.patchRel32(sitsDoneDigits, a.pos());
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RSI);
+    a.leaMem(x64::X64Asm::RDI, x64::X64Asm::R12, 9);
+    a.callTo(allocOff);
+    a.movStore(x64::X64Asm::RAX, 0, x64::X64Asm::R12);
+    a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
+    size_t sitsCp = a.pos();
+    a.cmpRR(x64::X64Asm::RCX, x64::X64Asm::R12);
+    size_t sitsCpDone = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    a.movRR(x64::X64Asm::RDX, x64::X64Asm::RBX);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.movzxByte(x64::X64Asm::R8, x64::X64Asm::RDX, 0);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RAX, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.movStoreByte(x64::X64Asm::RDX, 0, x64::X64Asm::R8);
+    a.addRI(x64::X64Asm::RCX, 1);
+    a.jmpTo(sitsCp);
+    a.patchRel32(sitsCpDone, a.pos());
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RAX, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::R12);
+    a.movStoreByteImm(x64::X64Asm::RDX, 0, 0);
+    a.addRI(x64::X64Asm::RSP, 40);
+    a.pop(x64::X64Asm::R13);
+    a.pop(x64::X64Asm::R12);
+    a.pop(x64::X64Asm::RBX);
+    a.ret();
 
     // 11. Linux File I/O & CLI arguments (SysV x86-64 syscalls)
-    x64::X64Asm a(text, static_cast<uint32_t>(textBase));
     // ulang_file_exists(rdi = path) -> rax (0/1)
     a.align16();
     uint32_t fileExistsOff = static_cast<uint32_t>(a.pos());
@@ -721,6 +827,7 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     // ulang_mmap_anon(rdi = len, rsi = prot) -> rax
     a.align16();
     uint32_t mmapAnonOff = static_cast<uint32_t>(a.pos());
+    a.patchRel32(staticHeapGrowPatch, mmapAnonOff);
     a.movRR(x64::X64Asm::R8, x64::X64Asm::RSI);
     a.movRR(x64::X64Asm::RSI, x64::X64Asm::RDI); // length
     a.xorRR(x64::X64Asm::RDI, x64::X64Asm::RDI); // addr = NULL
@@ -1003,6 +1110,8 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         for (const auto& g : art.globals) put64(elf, g.initValue);
         put64(elf, 0); // heap slot is initialized from brk in _start
         put64(elf, 0); // free list head
+        put64(elf, 0); // heap_end
+        put64(elf, 0); // heap_lock
         put64(elf, 0); // argc
         put64(elf, 0); // argv
         put64(elf, 0); put64(elf, 0); put64(elf, 0); put64(elf, 0); // async sched slots
@@ -1142,10 +1251,13 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
     const uint64_t dataBase = rwVirtBase;
     const uint64_t heapSlotVa = dataBase + art.globals.size() * 8;
     const uint64_t freeSlotVa = heapSlotVa + 8;
-    const uint64_t argcSlotVa = freeSlotVa + 8;
+    const uint64_t heapEndSlotVa = freeSlotVa + 8;
+    const uint64_t heapLockSlotVa = heapEndSlotVa + 8;
+    const uint64_t argcSlotVa = heapLockSlotVa + 8;
     const uint64_t argvSlotVa = argcSlotVa + 8;
     const uint64_t schedSlotBaseVa = argvSlotVa + 8;
-    const uint32_t dataAreaSize = static_cast<uint32_t>((art.globals.size() + 8) * 8);
+    const uint32_t dataAreaSize = static_cast<uint32_t>((art.globals.size() + 10) * 8);
+    (void)heapLockSlotVa;
 
     const uint32_t gotOffInRW = alignUp(dataAreaSize, 8u);
     const uint64_t gotVA = rwVirtBase + gotOffInRW;
@@ -1227,7 +1339,16 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
         a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9);
         a.movImm32(x64::X64Asm::RAX, 9);
         a.syscall();
+        a.movImm64(x64::X64Asm::RCX, static_cast<uint64_t>(-4095));
+        a.cmpRR(x64::X64Asm::RAX, x64::X64Asm::RCX);
+        size_t mmapOk = a.jccPlaceholder(x64::X64Asm::CC_B);
+        a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+        size_t mmapStore = a.jmpPlaceholder();
+        a.patchRel32(mmapOk, a.pos());
         movStoreRip64(heapSlotVa, x64::X64Asm::RAX);
+        a.addRI(x64::X64Asm::RAX, 0x2000000);
+        movStoreRip64(heapEndSlotVa, x64::X64Asm::RAX);
+        a.patchRel32(mmapStore, a.pos());
         a.xorRR(x64::X64Asm::R14, x64::X64Asm::R14);
         a.e8(0xE8);
         callMainPatch = a.pos();
@@ -1275,34 +1396,14 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
 
     a.align16();
     uint32_t allocOff = static_cast<uint32_t>(a.pos());
-    movLoadRip64(x64::X64Asm::RAX, heapSlotVa);
-    a.testRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
-    size_t hasHeap = a.jccPlaceholder(x64::X64Asm::CC_NE);
-    a.push(x64::X64Asm::RDI);
-    a.xorRR(x64::X64Asm::RDI, x64::X64Asm::RDI);
-    a.movImm32(x64::X64Asm::RSI, 0x1000000);
-    a.movImm32(x64::X64Asm::RDX, 3);
-    a.movImm32(x64::X64Asm::R10, 0x22);
-    a.movImm64(x64::X64Asm::R8, static_cast<uint64_t>(-1));
-    a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9);
-    a.movImm32(x64::X64Asm::RAX, 9);
-    a.syscall();
-    movStoreRip64(heapSlotVa, x64::X64Asm::RAX);
-    a.pop(x64::X64Asm::RDI);
-    a.patchRel32(hasHeap, a.pos());
     leaRip64(x64::X64Asm::R8, heapSlotVa);
-    {
-        auto ab = emitHeapAllocHelperSlotReg();
-        text.insert(text.end(), ab.begin(), ab.end());
-    }
+    size_t dynHeapGrowPatch = 0;
+    emitHostedHeapAlloc(a, false, dynHeapGrowPatch);
 
     a.align16();
     uint32_t freeOff = static_cast<uint32_t>(a.pos());
     leaRip64(x64::X64Asm::R8, heapSlotVa);
-    {
-        auto fb = emitHeapFreeHelperSlotReg();
-        text.insert(text.end(), fb.begin(), fb.end());
-    }
+    emitHostedHeapFree(a);
 
     a.align16();
     uint32_t concatOff = static_cast<uint32_t>(a.pos());
@@ -1844,6 +1945,7 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
 
     a.align16();
     uint32_t mmapAnonOff = static_cast<uint32_t>(a.pos());
+    a.patchRel32(dynHeapGrowPatch, mmapAnonOff);
     a.movRR(x64::X64Asm::R8, x64::X64Asm::RSI);
     a.movRR(x64::X64Asm::RSI, x64::X64Asm::RDI);
     a.xorRR(x64::X64Asm::RDI, x64::X64Asm::RDI);
