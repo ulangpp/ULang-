@@ -601,20 +601,36 @@ int handleRun(const std::vector<std::string>& args) {
     }
 
 #ifdef _WIN32
-    if (auto stdDir = ulang::mod::findStdDllDir(path, ".dll")) {
-        const char* oldPath = std::getenv("PATH");
-        std::string newPath = *stdDir + (oldPath ? (std::string(";") + oldPath) : "");
-        _putenv_s("PATH", newPath.c_str());
+    {
+        auto rtDirs = ulang::mod::findRuntimeDllDirs(path, ".dll");
+        if (!rtDirs.empty()) {
+            const char* oldPath = std::getenv("PATH");
+            std::string newPath;
+            for (const auto& d : rtDirs) {
+                if (!newPath.empty()) newPath += ';';
+                newPath += d;
+            }
+            if (oldPath && *oldPath) newPath += std::string(";") + oldPath;
+            _putenv_s("PATH", newPath.c_str());
+        }
     }
 #else
     {
         std::string chmodCmd = "chmod +x \"" + tmpExe + "\"";
         (void)std::system(chmodCmd.c_str());
     }
-    if (auto stdDir = ulang::mod::findStdDllDir(path, ".so")) {
-        const char* oldLd = std::getenv("LD_LIBRARY_PATH");
-        std::string newLd = *stdDir + (oldLd ? (std::string(":") + oldLd) : "");
-        setenv("LD_LIBRARY_PATH", newLd.c_str(), 1);
+    {
+        auto rtDirs = ulang::mod::findRuntimeDllDirs(path, ".so");
+        if (!rtDirs.empty()) {
+            const char* oldLd = std::getenv("LD_LIBRARY_PATH");
+            std::string newLd;
+            for (const auto& d : rtDirs) {
+                if (!newLd.empty()) newLd += ':';
+                newLd += d;
+            }
+            if (oldLd && *oldLd) newLd += std::string(":") + oldLd;
+            setenv("LD_LIBRARY_PATH", newLd.c_str(), 1);
+        }
     }
 #endif
     int runCode = std::system(tmpExe.c_str());

@@ -55,3 +55,32 @@ jobs:
           }
           UPP
           ./compiler/build/ulang++ run /tmp/ci_linux_smoke.upp
+
+      - name: Build and test Lib Installer (ulang-lib) on Linux
+        run: |
+          ./compiler/build/ulang++ build --target linux -o /tmp/ulang-lib tools/lib_installer.upp
+          mkdir -p /tmp/demo_lib/src
+          cat > /tmp/demo_lib/ulang.pkg <<'PKG'
+          name = demo_pkg
+          version = 1.2.3
+          entry = demo_pkg.upp
+          PKG
+          cat > /tmp/demo_lib/src/demo_pkg.upp <<'UPP'
+          use helper
+          pub func hello() -> string { return helper.hi() }
+          UPP
+          cat > /tmp/demo_lib/src/helper.upp <<'UPP'
+          pub func hi() -> string { return "LIB_INSTALLER_LINUX_OK" }
+          UPP
+          /tmp/ulang-lib install /tmp/demo_lib
+          /tmp/ulang-lib list
+          cat > /tmp/use_demo.upp <<'UPP'
+          use demo_pkg
+          func main() -> int {
+              if demo_pkg.hello() != "LIB_INSTALLER_LINUX_OK" { return 1 }
+              println(demo_pkg.hello())
+              return 0
+          }
+          UPP
+          ./compiler/build/ulang++ run /tmp/use_demo.upp
+          /tmp/ulang-lib uninstall demo_pkg

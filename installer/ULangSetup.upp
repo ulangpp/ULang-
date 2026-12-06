@@ -931,6 +931,8 @@ func perform_install(target: string) -> string {
             copy_single_file(join_path(payloadDir, "ulang++.exe"), join_path(cleanTarget, "ulang++.exe"))
             copy_single_file(join_path(payloadDir, "u++.exe"), join_path(cleanTarget, "u++.exe"))
             copy_single_file(join_path(payloadDir, "upp.exe"), join_path(cleanTarget, "upp.exe"))
+            copy_single_file(join_path(payloadDir, "ulang-lib.exe"), join_path(cleanTarget, "ulang-lib.exe"))
+            copy_single_file(join_path(payloadDir, "ulib.exe"), join_path(cleanTarget, "ulib.exe"))
             copy_dir_recursive(join_path(payloadDir, "std"), join_path(cleanTarget, "std"))
             copy_single_file(join_path(exeDir, "ULang++_FILE-ICO.ico"), join_path(cleanTarget, "ULang++_FILE-ICO.ico"))
             copy_single_file(join_path(exeDir, "LICENSE"), join_path(cleanTarget, "LICENSE"))

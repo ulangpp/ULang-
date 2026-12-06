@@ -27,6 +27,9 @@ std::optional<std::string> resolveDll(const std::string& modulePath,
 std::optional<std::string> findStdDllDir(const std::string& fromFile,
                                          const std::string& ext = ".dll");
 
+std::vector<std::string> findRuntimeDllDirs(const std::string& fromFile,
+                                            const std::string& ext = ".dll");
+
 bool loadDllModule(const std::shared_ptr<ast::Program>& prog,
                    const std::string& dllPath,
                    const std::string& modBind);

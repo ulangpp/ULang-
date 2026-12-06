@@ -18,6 +18,8 @@
 #include "link/pe/efi_arm64_writer.h"
 #include "link/elf/elf_writer.h"
 #include "mod/dll_mod.h"
+#include "mod/mod.h"
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1274,4 +1276,44 @@ MT_TEST(codegen, linux_elf64_so_export_and_dynamic_import) {
     MT_CHECK(appRaw.find("/lib64/ld-linux-x86-64.so.2") != std::string::npos);
     MT_CHECK(appRaw.find("libtest_math.so") != std::string::npos);
     MT_CHECK(appRaw.find("libc.so.6") != std::string::npos);
+}
+
+MT_TEST(codegen, ulang_lib_path_multimodule_and_shared_resolve) {
+    ensureBuildDir();
+    std::filesystem::path libRoot = std::filesystem::absolute("compiler/build_bin/mock_libs");
+    std::filesystem::remove_all(libRoot);
+    std::filesystem::create_directories(libRoot / "awesome_pkg" / "utils");
+    {
+        std::ofstream f(libRoot / "awesome_pkg" / "awesome_pkg.upp");
+        f << "use core\npub func hello() -> string { return core.hi() }\n";
+    }
+    {
+        std::ofstream f(libRoot / "awesome_pkg" / "utils" / "core.upp");
+        f << "pub func hi() -> string { return \"ok\" }\n";
+    }
+    std::filesystem::copy_file("compiler/build_bin/test_mathlib.dll",
+                               libRoot / "awesome_pkg" / "awesome_pkg.dll",
+                               std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file("compiler/build_bin/libtest_math.so",
+                               libRoot / "awesome_pkg" / "awesome_pkg.so",
+                               std::filesystem::copy_options::overwrite_existing);
+
+#ifdef _WIN32
+    _putenv_s("ULANG_LIB_PATH", libRoot.string().c_str());
+#else
+    setenv("ULANG_LIB_PATH", libRoot.string().c_str(), 1);
+#endif
+
+    auto resRoot = mod::resolve("awesome_pkg", "unrelated.upp");
+    MT_CHECK(resRoot.has_value());
+    MT_CHECK(resRoot->sourcePath.find("awesome_pkg.upp") != std::string::npos);
+
+    auto resSub = mod::resolve("awesome_pkg.utils.core", "unrelated.upp");
+    MT_CHECK(resSub.has_value());
+    MT_CHECK(resSub->sourcePath.find("core.upp") != std::string::npos);
+
+    auto dllPkg = mod::resolveDll("awesome_pkg", "unrelated.upp", ".dll");
+    MT_CHECK(dllPkg.has_value());
+    auto soPkg = mod::resolveDll("awesome_pkg", "unrelated.upp", ".so");
+    MT_CHECK(soPkg.has_value());
 }

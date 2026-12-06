@@ -9,6 +9,8 @@ compiler:
 
 std: compiler
 	bash scripts/build_std_so.sh
+	./compiler/build/ulang++ build --target linux -o compiler/build/ulang-lib tools/lib_installer.upp
+	cp -f compiler/build/ulang-lib compiler/build/ulib
 
 test: compiler
 	$(MAKE) -C compiler test

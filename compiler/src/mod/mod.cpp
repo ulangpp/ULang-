@@ -9,6 +9,8 @@
 #include <unordered_set>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <unistd.h>
 #endif
 
 namespace ulang::mod {
@@ -26,8 +28,35 @@ std::filesystem::path getExecutableDir() {
     if (len > 0 && len < MAX_PATH) {
         return std::filesystem::path(buffer).parent_path();
     }
+#elif defined(__linux__)
+    char buffer[4096];
+    ssize_t len = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+    if (len > 0) {
+        buffer[len] = '\0';
+        return std::filesystem::path(buffer).parent_path();
+    }
 #endif
     return std::filesystem::current_path();
+}
+
+static void appendEnvSearchPaths(std::vector<std::filesystem::path>& dirs, const char* envName) {
+    const char* raw = std::getenv(envName);
+    if (!raw || !*raw) return;
+#ifdef _WIN32
+    const char sep = ';';
+#else
+    const char sep = ':';
+#endif
+    std::string cur;
+    for (const char* p = raw; ; ++p) {
+        if (*p == '\0' || *p == sep) {
+            if (!cur.empty()) dirs.emplace_back(cur);
+            cur.clear();
+            if (*p == '\0') break;
+        } else {
+            cur.push_back(*p);
+        }
+    }
 }
 
 std::string trimSpace(std::string_view s) {
@@ -122,13 +151,37 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
     }
     dirs.push_back(std::filesystem::current_path());
 
+    // Custom library path overrides (ULANG_LIB_PATH)
+    appendEnvSearchPaths(dirs, "ULANG_LIB_PATH");
+
     // Check compiler binary adjacent standard library directories:
     auto exeDir = getExecutableDir();
     dirs.push_back(exeDir / "std");
+    dirs.push_back(exeDir / "libs");
     dirs.push_back(exeDir.parent_path() / "std");
     dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "std");
+    dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "libs");
 
-    // Check ProgramData/ULangLibs/libs
+    // Check user-local library directories (no admin/root needed)
+#ifdef _WIN32
+    if (const char* localApp = std::getenv("LOCALAPPDATA"); localApp && *localApp) {
+        dirs.push_back(std::filesystem::path(localApp) / "ULangLibs" / "libs");
+        dirs.push_back(std::filesystem::path(localApp) / "ULangLibs" / "std");
+    }
+    if (const char* userProf = std::getenv("USERPROFILE"); userProf && *userProf) {
+        dirs.push_back(std::filesystem::path(userProf) / ".ulang" / "libs");
+    }
+#else
+    if (const char* xdgData = std::getenv("XDG_DATA_HOME"); xdgData && *xdgData) {
+        dirs.push_back(std::filesystem::path(xdgData) / "ULangLibs" / "libs");
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        dirs.push_back(std::filesystem::path(home) / ".local" / "share" / "ULangLibs" / "libs");
+        dirs.push_back(std::filesystem::path(home) / ".ulang" / "libs");
+    }
+#endif
+
+    // Check system-wide ULangLibs/libs
     const char* progData = std::getenv("ProgramData");
     if (progData && *progData) {
         dirs.push_back(std::filesystem::path(progData) / "ULangLibs" / "libs");
@@ -140,6 +193,7 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
 #else
     dirs.push_back(std::filesystem::path("/usr/local/share/ULangLibs/libs"));
     dirs.push_back(std::filesystem::path("/usr/local/share/ULangLibs/std"));
+    dirs.push_back(std::filesystem::path("/usr/local/lib/ulang/libs"));
     dirs.push_back(std::filesystem::path("/var/lib/ULangLibs/libs"));
     dirs.push_back(std::filesystem::path("/var/lib/ULangLibs/std"));
 #endif
@@ -179,6 +233,25 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
                         res.root = absSub.parent_path().string();
                         return res;
                     }
+                }
+            }
+        }
+
+        // Package directory entry lookup: `use mypkg` -> <dir>/mypkg/{mypkg,lib,init,__init}.upp
+        if (rel.find('/') == std::string::npos && rel.find('\\') == std::string::npos &&
+            rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".upp") == 0) {
+            std::string pkg = rel.substr(0, rel.size() - 4);
+            for (const std::string& entryName : {pkg + ".upp", std::string("lib.upp"), std::string("init.upp"), std::string("__init__.upp")}) {
+                auto pkgEntry = std::filesystem::weakly_canonical(dir / pkg / entryName, ec);
+                if (ec) continue;
+                std::string pkgEntryStr = pkgEntry.string();
+                if (!seen.insert(pkgEntryStr).second) continue;
+                if (std::filesystem::is_regular_file(pkgEntry, ec)) {
+                    Resolved res;
+                    res.modulePath = trimmed;
+                    res.sourcePath = pkgEntryStr;
+                    res.root = pkgEntry.parent_path().string();
+                    return res;
                 }
             }
         }

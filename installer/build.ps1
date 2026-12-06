@@ -111,6 +111,17 @@ Copy-Item $compilerExe (Join-Path $resultDir "upp.exe") -Force
 & powershell -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build_std_dlls.ps1")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$libInstallerSrc = Join-Path $repo "tools\lib_installer.upp"
+if (Test-Path $libInstallerSrc) {
+    $libOut = Join-Path $resultDir "ulang-lib.exe"
+    & $compilerExe build -o $libOut $libInstallerSrc
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Copy-Item $libOut (Join-Path $resultDir "ulib.exe") -Force
+    Copy-Item $libOut (Join-Path $payloadDir "ulang-lib.exe") -Force
+    Copy-Item $libOut (Join-Path $payloadDir "ulib.exe") -Force
+    Write-Host "[+] Built Lib Installer: $libOut (alias: ulib.exe)" -ForegroundColor Green
+}
+
 $stdDllSrc = Join-Path $repo "result\std"
 $stdPayload = Join-Path $payloadDir "std"
 New-Item -ItemType Directory -Force $stdPayload | Out-Null

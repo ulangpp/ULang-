@@ -33,6 +33,8 @@ jobs:
           mkdir -p "${OUTPUT}/std" "${OUTPUT}/installer" "${OUTPUT}/scripts"
           make -C compiler all lib
           ULANG_COMPILER="compiler/build/ulang++" bash scripts/build_std_so.sh
+          compiler/build/ulang++ build --target linux -o "${OUTPUT}/ulang-lib" tools/lib_installer.upp
+          cp -f "${OUTPUT}/ulang-lib" "${OUTPUT}/ulib"
           cp -f compiler/build/ulang++ compiler/build/u++ compiler/build/upp "${OUTPUT}/"
           cp -f compiler/build/libulang.so "${OUTPUT}/"
           cp -f result/std/*.so "${OUTPUT}/std/"

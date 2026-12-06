@@ -40,7 +40,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 if [[ "$UNINSTALL" -eq 1 ]]; then
   echo "[*] Uninstalling ULang++ $VERSION from $PREFIX..."
-  rm -f "$PREFIX/bin/ulang++" "$PREFIX/bin/u++" "$PREFIX/bin/upp"
+  rm -f "$PREFIX/bin/ulang++" "$PREFIX/bin/u++" "$PREFIX/bin/upp" "$PREFIX/bin/ulang-lib" "$PREFIX/bin/ulib"
   rm -rf "$PREFIX/lib/ulang"
   rm -rf "$HOME/.vscode/extensions/ulang.ulang-$VERSION"
   rm -f "$HOME/.local/share/mime/packages/ulang.xml"
@@ -76,6 +76,19 @@ install -d "$PREFIX/bin" "$PREFIX/lib/ulang/std"
 install -m 755 "$BIN_SRC" "$PREFIX/bin/ulang++"
 ln -sf ulang++ "$PREFIX/bin/u++"
 ln -sf ulang++ "$PREFIX/bin/upp"
+
+if [[ -f "$ROOT_DIR/compiler/build/ulang-lib" ]]; then
+  install -m 755 "$ROOT_DIR/compiler/build/ulang-lib" "$PREFIX/bin/ulang-lib"
+  ln -sf ulang-lib "$PREFIX/bin/ulib"
+elif [[ -f "$ROOT_DIR/ulang-lib" ]]; then
+  install -m 755 "$ROOT_DIR/ulang-lib" "$PREFIX/bin/ulang-lib"
+  ln -sf ulang-lib "$PREFIX/bin/ulib"
+elif [[ -f "$ROOT_DIR/tools/lib_installer.upp" ]]; then
+  echo "[*] Building ULang++ Lib Installer (ulang-lib)..."
+  LD_LIBRARY_PATH="$STD_DIR:${LD_LIBRARY_PATH:-}" "$BIN_SRC" build --target linux -o "$PREFIX/bin/ulang-lib" "$ROOT_DIR/tools/lib_installer.upp"
+  chmod 755 "$PREFIX/bin/ulang-lib"
+  ln -sf ulang-lib "$PREFIX/bin/ulib"
+fi
 
 if [[ -f "$ROOT_DIR/compiler/build/libulang.so" ]]; then
   install -m 755 "$ROOT_DIR/compiler/build/libulang.so" "$PREFIX/lib/ulang/libulang.so"

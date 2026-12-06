@@ -281,9 +281,47 @@ static std::vector<std::filesystem::path> dllSearchDirs(const std::string& fromF
 
     auto exeDir = exeDirPath();
     dirs.push_back(exeDir / "std");
+    dirs.push_back(exeDir / "libs");
     dirs.push_back(exeDir.parent_path() / "std");
     dirs.push_back(exeDir.parent_path().parent_path() / "result" / "std");
     dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "std");
+    dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "libs");
+
+    if (const char* libEnv = std::getenv("ULANG_LIB_PATH"); libEnv && *libEnv) {
+#ifdef _WIN32
+        const char sep = ';';
+#else
+        const char sep = ':';
+#endif
+        std::string cur;
+        for (const char* q = libEnv; ; ++q) {
+            if (*q == '\0' || *q == sep) {
+                if (!cur.empty()) dirs.emplace_back(cur);
+                cur.clear();
+                if (*q == '\0') break;
+            } else {
+                cur.push_back(*q);
+            }
+        }
+    }
+
+#ifdef _WIN32
+    if (const char* localApp = std::getenv("LOCALAPPDATA"); localApp && *localApp) {
+        dirs.push_back(std::filesystem::path(localApp) / "ULangLibs" / "libs");
+        dirs.push_back(std::filesystem::path(localApp) / "ULangLibs" / "std");
+    }
+    if (const char* userProf = std::getenv("USERPROFILE"); userProf && *userProf) {
+        dirs.push_back(std::filesystem::path(userProf) / ".ulang" / "libs");
+    }
+#else
+    if (const char* xdgData = std::getenv("XDG_DATA_HOME"); xdgData && *xdgData) {
+        dirs.push_back(std::filesystem::path(xdgData) / "ULangLibs" / "libs");
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        dirs.push_back(std::filesystem::path(home) / ".local" / "share" / "ULangLibs" / "libs");
+        dirs.push_back(std::filesystem::path(home) / ".ulang" / "libs");
+    }
+#endif
 
     const char* progData = std::getenv("ProgramData");
     if (progData && *progData) {
@@ -296,9 +334,12 @@ static std::vector<std::filesystem::path> dllSearchDirs(const std::string& fromF
     dirs.push_back(std::filesystem::path("C:/Program Files/ULang++ 2.4.4/std"));
 #else
     dirs.push_back(std::filesystem::path("/usr/local/lib/ulang/std"));
+    dirs.push_back(std::filesystem::path("/usr/local/lib/ulang/libs"));
     dirs.push_back(std::filesystem::path("/usr/lib/ulang/std"));
     dirs.push_back(std::filesystem::path("/usr/local/share/ULangLibs/std"));
+    dirs.push_back(std::filesystem::path("/usr/local/share/ULangLibs/libs"));
     dirs.push_back(std::filesystem::path("/var/lib/ULangLibs/std"));
+    dirs.push_back(std::filesystem::path("/var/lib/ULangLibs/libs"));
 #endif
     return dirs;
 }
@@ -330,10 +371,19 @@ std::optional<std::string> resolveDll(const std::string& modulePath,
 
     auto dirs = dllSearchDirs(fromFile);
     std::unordered_set<std::string> seen;
+    std::vector<std::string> candidates = {rel, "std/" + rel};
+    if (rel.find('/') == std::string::npos && rel.find('\\') == std::string::npos &&
+        rel.size() > ext.size() && rel.compare(rel.size() - ext.size(), ext.size(), ext) == 0) {
+        std::string pkg = rel.substr(0, rel.size() - ext.size());
+        candidates.push_back(pkg + "/" + pkg + ext);
+        candidates.push_back(pkg + "/lib" + ext);
+        candidates.push_back(pkg + "/init" + ext);
+        candidates.push_back(pkg + "/__init__" + ext);
+    }
     for (const auto& dir : dirs) {
         std::error_code ec;
-        for (const auto& candidate : {dir / rel, dir / ("std/" + rel)}) {
-            auto abs = std::filesystem::weakly_canonical(candidate, ec);
+        for (const auto& relCand : candidates) {
+            auto abs = std::filesystem::weakly_canonical(dir / relCand, ec);
             if (ec) continue;
             std::string s = abs.string();
             if (!seen.insert(s).second) continue;
@@ -358,6 +408,32 @@ std::optional<std::string> findStdDllDir(const std::string& fromFile, const std:
         }
     }
     return std::nullopt;
+}
+
+std::vector<std::string> findRuntimeDllDirs(const std::string& fromFile, const std::string& /*ext*/) {
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    auto pushDir = [&](const std::filesystem::path& p) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(p, ec)) return;
+        auto abs = std::filesystem::weakly_canonical(p, ec);
+        if (ec) return;
+        std::string s = abs.string();
+        if (seen.insert(s).second) out.push_back(s);
+    };
+    auto dirs = dllSearchDirs(fromFile);
+    for (const auto& d : dirs) {
+        pushDir(d);
+        std::error_code ec;
+        if (std::filesystem::is_directory(d, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(d, ec)) {
+                if (entry.is_directory(ec)) {
+                    pushDir(entry.path());
+                }
+            }
+        }
+    }
+    return out;
 }
 
 bool loadDllModule(const std::shared_ptr<ast::Program>& prog,

@@ -1,0 +1,1215 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// tools/lib_installer.upp - Local Offline Library & Multi-Module Package Installer (ulang-lib / ulib)
+// Pip-like local package manager for ULang++ 2.4.4 without any remote servers.
+
+use std.io
+use std.cli
+use std.fs
+use std.env
+use std.string
+use std.json
+use std.datetime
+use std.multiprocessing
+use std.system
+
+VERSION := "2.4.4"
+
+struct PkgMeta {
+    name: string
+    version: string
+    description: string
+    entry: string
+    root_dir: string
+}
+
+struct ModEntry {
+    src_path: string
+    rel_path: string
+    mod_name: string
+    bin_rel: string
+    is_entry: bool
+}
+
+func is_windows() -> bool {
+    return fs.path_sep() != "/"
+}
+
+func shared_ext() -> string {
+    if is_windows() { return ".dll" }
+    return ".so"
+}
+
+func exe_ext() -> string {
+    if is_windows() { return ".exe" }
+    return ""
+}
+
+func normalize_slashes(p: string) -> string {
+    if is_windows() {
+        return string.replace(p, "/", "\\")
+    }
+    return string.replace(p, "\\", "/")
+}
+
+func strip_quotes(s: string) -> string {
+    t := string.trim(s)
+    n := string.length(t)
+    if n >= 2 {
+        a := t[0]
+        b := t[n - 1]
+        if (a == 34 and b == 34) or (a == 39 and b == 39) {
+            return string.substring(t, 1, n - 2)
+        }
+    }
+    return t
+}
+
+func sanitize_pkg_name(raw: string) -> string {
+    s := string.trim(raw)
+    out := ""
+    n := string.length(s)
+    for i in 0..n {
+        c := s[i]
+        isAlphaNum := (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95
+        if isAlphaNum {
+            out = out + string.from_code_point(c)
+        } elif c == 45 or c == 32 or c == 46 {
+            out = out + "_"
+        }
+    }
+    if out == "" { return "pkg" }
+    return out
+}
+
+func path_basename(p: string) -> string {
+    norm := string.replace(string.trim(p), "\\", "/")
+    while string.length(norm) > 1 and string.ends_with(norm, "/") {
+        norm = string.substring(norm, 0, string.length(norm) - 1)
+    }
+    parts := string.split(norm, "/")
+    if len(parts) == 0 { return norm }
+    return parts[len(parts) - 1]
+}
+
+func strip_ext(name: string) -> string {
+    parts := string.split(name, ".")
+    if len(parts) <= 1 { return name }
+    out := ""
+    for i in 0..(len(parts) - 1) {
+        if i > 0 { out = out + "." }
+        out = out + parts[i]
+    }
+    return out
+}
+
+func first_path_entry(raw: string) -> string {
+    if raw == "" { return "" }
+    sep := ":"
+    if is_windows() { sep = ";" }
+    parts := string.split(raw, sep)
+    for i in 0..len(parts) {
+        t := string.trim(parts[i])
+        if t != "" { return t }
+    }
+    return ""
+}
+
+func find_compiler() -> string {
+    args := cli.args()
+    if len(args) > 0 {
+        selfDir := fs.parent_dir(args[0])
+        if selfDir != "" and selfDir != "." {
+            c1 := fs.join_path(selfDir, "ulang++" + exe_ext())
+            if fs.is_file(c1) { return c1 }
+            c2 := fs.join_path(selfDir, "u++" + exe_ext())
+            if fs.is_file(c2) { return c2 }
+        }
+    }
+    local1 := normalize_slashes("compiler/build/ulang++" + exe_ext())
+    if fs.is_file(local1) { return fs.abspath(local1) }
+    local2 := normalize_slashes("result/ulang++" + exe_ext())
+    if fs.is_file(local2) { return fs.abspath(local2) }
+
+    w1 := system.which("ulang++" + exe_ext())
+    if w1 != "" { return w1 }
+    w2 := system.which("u++" + exe_ext())
+    if w2 != "" { return w2 }
+    w3 := system.which("upp" + exe_ext())
+    if w3 != "" { return w3 }
+    return ""
+}
+
+func resolve_libs_dir(useSystem: bool, customPrefix: string, targetOverride: string) -> string {
+    if targetOverride != "" {
+        return normalize_slashes(targetOverride)
+    }
+    if customPrefix != "" {
+        return fs.join_path(normalize_slashes(customPrefix), "libs")
+    }
+    if not useSystem {
+        envPath := first_path_entry(env.get_env("ULANG_LIB_PATH"))
+        if envPath != "" {
+            return normalize_slashes(envPath)
+        }
+    }
+    if is_windows() {
+        if useSystem {
+            pd := env.get_env("ProgramData")
+            if pd == "" { pd = "C:\\ProgramData" }
+            return fs.join_path(fs.join_path(pd, "ULangLibs"), "libs")
+        }
+        la := env.get_env("LOCALAPPDATA")
+        if la != "" {
+            return fs.join_path(fs.join_path(la, "ULangLibs"), "libs")
+        }
+        up := env.get_env("USERPROFILE")
+        if up != "" {
+            return fs.join_path(fs.join_path(up, ".ulang"), "libs")
+        }
+        return "C:\\ProgramData\\ULangLibs\\libs"
+    }
+
+    if useSystem {
+        return "/usr/local/share/ULangLibs/libs"
+    }
+    xdg := env.get_env("XDG_DATA_HOME")
+    if xdg != "" {
+        return fs.join_path(fs.join_path(xdg, "ULangLibs"), "libs")
+    }
+    hm := env.get_env("HOME")
+    if hm != "" {
+        return fs.join_path(fs.join_path(fs.join_path(hm, ".local"), "share"), "ULangLibs/libs")
+    }
+    return "/usr/local/share/ULangLibs/libs"
+}
+
+func registry_dir(libsDir: string) -> string {
+    return fs.join_path(libsDir, ".registry")
+}
+
+func parse_json_string_array(rawJson: string, key: string) -> list[string] {
+    res: list[string] = []
+    needle := "\"" + key + "\""
+    idx := string.index_of(rawJson, needle)
+    if idx < 0 { return res }
+    rest := string.substring(rawJson, idx + string.length(needle), string.length(rawJson) - idx - string.length(needle))
+    bOpen := string.index_of(rest, "[")
+    if bOpen < 0 { return res }
+    n := string.length(rest)
+    p := bOpen + 1
+    while p < n {
+        c := rest[p]
+        if c == 93 { break }
+        if c == 34 {
+            p = p + 1
+            item := ""
+            while p < n {
+                ch := rest[p]
+                if ch == 92 and p + 1 < n {
+                    nx := rest[p + 1]
+                    if nx == 110 { item = item + "\n" }
+                    elif nx == 114 { item = item + "\r" }
+                    elif nx == 116 { item = item + "\t" }
+                    else { item = item + string.from_code_point(nx) }
+                    p = p + 2
+                    continue
+                }
+                if ch == 34 {
+                    p = p + 1
+                    break
+                }
+                item = item + string.from_code_point(ch)
+                p = p + 1
+            }
+            append(res, item)
+            continue
+        }
+        p = p + 1
+    }
+    return res
+}
+
+func read_pkg_meta(projDir: string, nameOverride: string, verOverride: string) -> PkgMeta {
+    meta := PkgMeta(sanitize_pkg_name(path_basename(projDir)), "0.1.0", "", "", projDir)
+
+    pkgIni := fs.join_path(projDir, "ulang.pkg")
+    if fs.is_file(pkgIni) {
+        txt := fs.read_text(pkgIni)
+        lines := string.split(txt, "\n")
+        for i in 0..len(lines) {
+            ln := string.trim(string.replace(lines[i], "\r", ""))
+            if ln == "" or string.starts_with(ln, "#") or string.starts_with(ln, "//") or string.starts_with(ln, "[") {
+                continue
+            }
+            eq := string.index_of(ln, "=")
+            if eq > 0 {
+                k := string.lower(string.trim(string.substring(ln, 0, eq)))
+                v := strip_quotes(string.substring(ln, eq + 1, string.length(ln) - eq - 1))
+                if k == "name" and v != "" { meta.name = sanitize_pkg_name(v) }
+                elif k == "version" and v != "" { meta.version = v }
+                elif k == "description" { meta.description = v }
+                elif k == "entry" { meta.entry = string.replace(v, "\\", "/") }
+            }
+        }
+    } else {
+        pkgJson := fs.join_path(projDir, "ulang.json")
+        if fs.is_file(pkgJson) {
+            raw := fs.read_text(pkgJson)
+            jn := json.get_field(raw, "name")
+            jv := json.get_field(raw, "version")
+            jd := json.get_field(raw, "description")
+            je := json.get_field(raw, "entry")
+            if jn != "" { meta.name = sanitize_pkg_name(jn) }
+            if jv != "" { meta.version = jv }
+            if jd != "" { meta.description = jd }
+            if je != "" { meta.entry = string.replace(je, "\\", "/") }
+        }
+    }
+
+    if nameOverride != "" { meta.name = sanitize_pkg_name(nameOverride) }
+    if verOverride != "" { meta.version = verOverride }
+    return meta
+}
+
+func is_ignored_dir(seg: string) -> bool {
+    l := string.lower(seg)
+    if l == ".git" or l == ".registry" or l == "build" or l == "dist" { return true }
+    if l == "target" or l == "tests" or l == "test" or l == "examples" { return true }
+    if l == "example" or l == ".ulang_libs" or l == "node_modules" or l == "__pycache__" { return true }
+    return false
+}
+
+func should_skip_rel(rel: string) -> bool {
+    parts := string.split(string.replace(rel, "\\", "/"), "/")
+    for i in 0..(len(parts) - 1) {
+        if is_ignored_dir(parts[i]) { return true }
+    }
+    return false
+}
+
+func is_root_candidate(rel: string, pkgName: string) -> bool {
+    l := string.lower(rel)
+    if l == (string.lower(pkgName) + ".upp") { return true }
+    if l == "lib.upp" or l == "init.upp" or l == "__init__.upp" or l == "mod.upp" { return true }
+    return false
+}
+
+func collect_project_modules(meta: PkgMeta) -> list[ModEntry] {
+    entries: list[ModEntry] = []
+    absRoot := fs.abspath(meta.root_dir)
+    srcSub := fs.join_path(absRoot, "src")
+
+    walkBase := absRoot
+    allWalk := fs.walk(absRoot)
+    hasSrcMods := false
+    if fs.is_dir(srcSub) {
+        srcWalk := fs.walk(srcSub)
+        for i in 0..len(srcWalk) {
+            if fs.is_file(srcWalk[i]) and string.ends_with(string.lower(srcWalk[i]), ".upp") {
+                hasSrcMods = true
+                break
+            }
+        }
+    }
+    if hasSrcMods {
+        walkBase = srcSub
+        allWalk = fs.walk(srcSub)
+    }
+
+    baseNorm := string.replace(walkBase, "\\", "/")
+    if not string.ends_with(baseNorm, "/") { baseNorm = baseNorm + "/" }
+    baseLen := string.length(baseNorm)
+
+    rawFiles: list[string] = []
+    rawRels: list[string] = []
+    for i in 0..len(allWalk) {
+        f := allWalk[i]
+        if not fs.is_file(f) { continue }
+        fNorm := string.replace(f, "\\", "/")
+        if not string.ends_with(string.lower(fNorm), ".upp") { continue }
+        rel := fNorm
+        if string.starts_with(fNorm, baseNorm) {
+            rel = string.substring(fNorm, baseLen, string.length(fNorm) - baseLen)
+        } else {
+            rel = path_basename(fNorm)
+        }
+        if should_skip_rel(rel) { continue }
+        append(rawFiles, f)
+        append(rawRels, rel)
+    }
+
+    entryIdx := -1
+    if meta.entry != "" {
+        want := meta.entry
+        if hasSrcMods and string.starts_with(want, "src/") {
+            want = string.substring(want, 4, string.length(want) - 4)
+        }
+        for i in 0..len(rawRels) {
+            if rawRels[i] == want {
+                entryIdx = i
+                break
+            }
+        }
+    }
+    if entryIdx < 0 {
+        for i in 0..len(rawRels) {
+            if string.lower(rawRels[i]) == (string.lower(meta.name) + ".upp") {
+                entryIdx = i
+                break
+            }
+        }
+    }
+    if entryIdx < 0 {
+        for i in 0..len(rawRels) {
+            if is_root_candidate(rawRels[i], meta.name) {
+                entryIdx = i
+                break
+            }
+        }
+    }
+
+    ext := shared_ext()
+    for i in 0..len(rawFiles) {
+        rel := rawRels[i]
+        isEnt := (i == entryIdx)
+        modNoExt := strip_ext(rel)
+        dotted := string.replace(modNoExt, "/", ".")
+        modName := meta.name + "." + dotted
+        if isEnt {
+            modName = meta.name
+        }
+        binRel := strip_ext(rel) + ext
+        append(entries, ModEntry(rawFiles[i], rel, modName, binRel, isEnt))
+    }
+    return entries
+}
+
+func parse_local_uses(srcPath: string) -> list[string] {
+    deps: list[string] = []
+    txt := fs.read_text(srcPath)
+    lines := string.split(txt, "\n")
+    for i in 0..len(lines) {
+        ln := string.trim(string.replace(lines[i], "\r", ""))
+        if string.starts_with(ln, "use ") {
+            rest := string.trim(string.substring(ln, 4, string.length(ln) - 4))
+            asIdx := string.index_of(rest, " as ")
+            if asIdx >= 0 {
+                rest = string.trim(string.substring(rest, 0, asIdx))
+            }
+            if rest != "" and not string.starts_with(rest, "std.") {
+                append(deps, rest)
+            }
+        }
+    }
+    return deps
+}
+
+func topo_sort_modules(mods: list[ModEntry], pkgName: string) -> list[int] {
+    n := len(mods)
+    order: list[int] = []
+    placed: list[bool] = []
+    for i in 0..n { append(placed, false) }
+
+    depMatrix: list[list[int]] = []
+    for i in 0..n {
+        dList: list[int] = []
+        uses := parse_local_uses(mods[i].src_path)
+        for u in 0..len(uses) {
+            uName := uses[u]
+            for j in 0..n {
+                if j == i { continue }
+                mSub := strip_ext(mods[j].rel_path)
+                mDotted := string.replace(mSub, "/", ".")
+                if uName == mods[j].mod_name or uName == mDotted or uName == (pkgName + "." + mDotted) {
+                    append(dList, j)
+                }
+            }
+        }
+        append(depMatrix, dList)
+    }
+
+    for step in 0..n {
+        picked := -1
+        for i in 0..n {
+            if placed[i] { continue }
+            allReady := true
+            deps := depMatrix[i]
+            for k in 0..len(deps) {
+                if not placed[deps[k]] {
+                    allReady = false
+                    break
+                }
+            }
+            if allReady {
+                picked = i
+                break
+            }
+        }
+        if picked < 0 {
+            for i in 0..n {
+                if not placed[i] {
+                    picked = i
+                    break
+                }
+            }
+        }
+        if picked >= 0 {
+            placed[picked] = true
+            append(order, picked)
+        }
+    }
+    return order
+}
+
+func shell_quote(s: string) -> string {
+    return "\"" + s + "\""
+}
+
+func compile_shared_module(compiler: string, srcPath: string, outBinPath: string, verbose: bool) -> bool {
+    outDir := fs.parent_dir(outBinPath)
+    if outDir != "" { fs.mkdir_p(outDir) }
+    flag := "--dll"
+    if not is_windows() {
+        flag = "--target linux --shared"
+    }
+    cmd := shell_quote(compiler) + " build " + flag + " -o " + shell_quote(outBinPath) + " " + shell_quote(srcPath)
+    if verbose {
+        println("    $ " + cmd)
+    }
+    res := multiprocessing.exec_capture(cmd)
+    if not res.ok or res.exit_code != 0 {
+        println("[!] Failed to compile " + srcPath + ":")
+        if res.stderr_data != "" { println(res.stderr_data) }
+        if res.stdout_data != "" { println(res.stdout_data) }
+        return false
+    }
+    return true
+}
+
+func prepend_lib_env(libsDir: string) {
+    sep := ":"
+    if is_windows() { sep = ";" }
+    old := env.get_env("ULANG_LIB_PATH")
+    if old == "" {
+        env.set_env("ULANG_LIB_PATH", libsDir)
+    } else {
+        env.set_env("ULANG_LIB_PATH", libsDir + sep + old)
+    }
+}
+
+func save_registry_record(libsDir: string, pkgName: string, version: string, desc: string, entry: string, mode: string, srcPath: string, modNames: list[string], relFiles: list[string]) -> bool {
+    regDir := registry_dir(libsDir)
+    fs.mkdir_p(regDir)
+
+    modJsonItems: list[string] = []
+    for i in 0..len(modNames) { append(modJsonItems, json.dumps_string(modNames[i])) }
+    fileJsonItems: list[string] = []
+    for i in 0..len(relFiles) { append(fileJsonItems, json.dumps_string(string.replace(relFiles[i], "\\", "/"))) }
+
+    nowIso := datetime.to_iso8601(datetime.now_utc())
+    keys := ["name", "version", "description", "entry", "mode", "source_path", "installed_at", "modules", "files"]
+    vals: list[string] = []
+    append(vals, json.dumps_string(pkgName))
+    append(vals, json.dumps_string(version))
+    append(vals, json.dumps_string(desc))
+    append(vals, json.dumps_string(entry))
+    append(vals, json.dumps_string(mode))
+    append(vals, json.dumps_string(string.replace(srcPath, "\\", "/")))
+    append(vals, json.dumps_string(nowIso))
+    append(vals, json.dumps_list(modJsonItems))
+    append(vals, json.dumps_list(fileJsonItems))
+
+    payload := json.dumps_object(keys, vals) + "\n"
+    regFile := fs.join_path(regDir, pkgName + ".json")
+    return fs.write_text(regFile, payload)
+}
+
+func uninstall_package(pkgNameRaw: string, libsDir: string, quiet: bool) -> bool {
+    pkgName := sanitize_pkg_name(pkgNameRaw)
+    regFile := fs.join_path(registry_dir(libsDir), pkgName + ".json")
+    if not fs.is_file(regFile) {
+        pkgFolder := fs.join_path(libsDir, pkgName)
+        uppFile := fs.join_path(libsDir, pkgName + ".upp")
+        binFile := fs.join_path(libsDir, pkgName + shared_ext())
+        removedAny := false
+        if fs.is_dir(pkgFolder) {
+            fs.remove_all(pkgFolder)
+            removedAny = true
+        }
+        if fs.is_file(uppFile) {
+            fs.remove_file(uppFile)
+            removedAny = true
+        }
+        if fs.is_file(binFile) {
+            fs.remove_file(binFile)
+            removedAny = true
+        }
+        if removedAny {
+            if not quiet { println("[OK] Removed unmanaged package '" + pkgName + "' from " + libsDir) }
+            return true
+        }
+        if not quiet { println("[!] Package '" + pkgName + "' is not installed in " + libsDir) }
+        return false
+    }
+
+    raw := fs.read_text(regFile)
+    files := parse_json_string_array(raw, "files")
+    for i in 0..len(files) {
+        full := normalize_slashes(fs.join_path(libsDir, files[i]))
+        if fs.is_file(full) {
+            fs.remove_file(full)
+        }
+    }
+    pkgFolder := fs.join_path(libsDir, pkgName)
+    if fs.is_dir(pkgFolder) {
+        fs.remove_all(pkgFolder)
+    }
+    fs.remove_file(regFile)
+    if not quiet {
+        println("[OK] Successfully uninstalled " + pkgName + " (" + string(len(files)) + " file(s) removed)")
+    }
+    return true
+}
+
+func install_single_upp(srcFile: string, libsDir: string, nameOverride: string, verOverride: string, noCompile: bool, dllOnly: bool, force: bool, verbose: bool, compiler: string) -> int {
+    absSrc := fs.abspath(srcFile)
+    base := strip_ext(path_basename(absSrc))
+    pkgName := sanitize_pkg_name(base)
+    if nameOverride != "" { pkgName = sanitize_pkg_name(nameOverride) }
+    version := "0.1.0"
+    if verOverride != "" { version = verOverride }
+
+    regFile := fs.join_path(registry_dir(libsDir), pkgName + ".json")
+    if fs.is_file(regFile) and force {
+        uninstall_package(pkgName, libsDir, true)
+    }
+
+    fs.mkdir_p(libsDir)
+    installedFiles: list[string] = []
+    modNames: list[string] = [pkgName]
+
+    dstUpp := fs.join_path(libsDir, pkgName + ".upp")
+    if not dllOnly {
+        if not fs.copy_file(absSrc, dstUpp) {
+            println("[!] Failed to copy " + absSrc + " -> " + dstUpp)
+            return 1
+        }
+        append(installedFiles, pkgName + ".upp")
+    }
+
+    mode := "single-file"
+    if not noCompile or dllOnly {
+        if compiler == "" {
+            println("[!] ulang++ compiler not found; cannot compile " + shared_ext())
+            if dllOnly { return 1 }
+            mode = "source-only"
+        } else {
+            ext := shared_ext()
+            dstBin := fs.join_path(libsDir, pkgName + ext)
+            prepend_lib_env(libsDir)
+            if not compile_shared_module(compiler, absSrc, dstBin, verbose) {
+                return 1
+            }
+            append(installedFiles, pkgName + ext)
+            if dllOnly { mode = "prebuilt-shared" }
+        }
+    } else {
+        mode = "source-only"
+    }
+
+    save_registry_record(libsDir, pkgName, version, "Single-module library", pkgName + ".upp", mode, absSrc, modNames, installedFiles)
+    println("[+] Installed " + pkgName + "==" + version + " (" + mode + ") -> " + libsDir)
+    println("    Import with: use " + pkgName)
+    return 0
+}
+
+func install_prebuilt_shared(srcFile: string, libsDir: string, nameOverride: string, verOverride: string, force: bool) -> int {
+    absSrc := fs.abspath(srcFile)
+    base := strip_ext(path_basename(absSrc))
+    pkgName := sanitize_pkg_name(base)
+    if nameOverride != "" { pkgName = sanitize_pkg_name(nameOverride) }
+    version := "0.1.0"
+    if verOverride != "" { version = verOverride }
+
+    regFile := fs.join_path(registry_dir(libsDir), pkgName + ".json")
+    if fs.is_file(regFile) and force {
+        uninstall_package(pkgName, libsDir, true)
+    }
+
+    fs.mkdir_p(libsDir)
+    ext := shared_ext()
+    if string.ends_with(string.lower(absSrc), ".so") { ext = ".so" }
+    elif string.ends_with(string.lower(absSrc), ".dll") { ext = ".dll" }
+
+    dstBin := fs.join_path(libsDir, pkgName + ext)
+    if not fs.copy_file(absSrc, dstBin) {
+        println("[!] Failed to copy " + absSrc + " -> " + dstBin)
+        return 1
+    }
+    save_registry_record(libsDir, pkgName, version, "Prebuilt shared library", pkgName + ext, "prebuilt-shared", absSrc, [pkgName], [pkgName + ext])
+    println("[+] Installed " + pkgName + "==" + version + " (prebuilt-shared) -> " + libsDir)
+    println("    Import with: use " + pkgName)
+    return 0
+}
+
+func install_directory_project(projDir: string, libsDir: string, nameOverride: string, verOverride: string, noCompile: bool, dllOnly: bool, force: bool, verbose: bool, compiler: string) -> int {
+    absDir := fs.abspath(projDir)
+    meta := read_pkg_meta(absDir, nameOverride, verOverride)
+    mods := collect_project_modules(meta)
+    if len(mods) == 0 {
+        println("[!] No .upp modules found in project: " + absDir)
+        return 1
+    }
+
+    regFile := fs.join_path(registry_dir(libsDir), meta.name + ".json")
+    if fs.is_file(regFile) and force {
+        uninstall_package(meta.name, libsDir, true)
+    }
+
+    pkgRoot := fs.join_path(libsDir, meta.name)
+    fs.mkdir_p(pkgRoot)
+    prepend_lib_env(libsDir)
+
+    println("[*] Installing package " + meta.name + "==" + meta.version + " (" + string(len(mods)) + " module(s))...")
+
+    installedFiles: list[string] = []
+    modNames: list[string] = []
+    entryRel := ""
+
+    for i in 0..len(mods) {
+        m := mods[i]
+        dstUpp := normalize_slashes(fs.join_path(pkgRoot, m.rel_path))
+        fs.mkdir_p(fs.parent_dir(dstUpp))
+        if not fs.copy_file(m.src_path, dstUpp) {
+            println("[!] Failed to copy module " + m.src_path)
+            return 1
+        }
+        append(modNames, m.mod_name)
+        if m.is_entry { entryRel = m.rel_path }
+        if not dllOnly {
+            append(installedFiles, meta.name + "/" + m.rel_path)
+        }
+    }
+
+    if entryRel != "" {
+        lowE := string.lower(entryRel)
+        if lowE != (string.lower(meta.name) + ".upp") and lowE != "lib.upp" and lowE != "init.upp" and lowE != "__init__.upp" {
+            aliasUpp := fs.join_path(pkgRoot, meta.name + ".upp")
+            srcE := fs.join_path(pkgRoot, entryRel)
+            fs.copy_file(srcE, aliasUpp)
+            if not dllOnly {
+                append(installedFiles, meta.name + "/" + meta.name + ".upp")
+            }
+        }
+    }
+
+    mode := "multi-module"
+    if not noCompile or dllOnly {
+        if compiler == "" {
+            println("[!] ulang++ compiler not found; cannot compile native " + shared_ext())
+            if dllOnly { return 1 }
+            mode = "source-only"
+        } else {
+            order := topo_sort_modules(mods, meta.name)
+            for k in 0..len(order) {
+                idx := order[k]
+                m := mods[idx]
+                stagedSrc := normalize_slashes(fs.join_path(pkgRoot, m.rel_path))
+                dstBin := normalize_slashes(fs.join_path(pkgRoot, m.bin_rel))
+                if not compile_shared_module(compiler, stagedSrc, dstBin, verbose) {
+                    return 1
+                }
+                append(installedFiles, meta.name + "/" + m.bin_rel)
+                if m.is_entry {
+                    lowB := string.lower(m.bin_rel)
+                    ext := shared_ext()
+                    if lowB != (string.lower(meta.name) + ext) and lowB != ("lib" + ext) and lowB != ("init" + ext) {
+                        aliasBin := fs.join_path(pkgRoot, meta.name + ext)
+                        fs.copy_file(dstBin, aliasBin)
+                        append(installedFiles, meta.name + "/" + meta.name + ext)
+                    }
+                }
+            }
+            if dllOnly {
+                mode = "prebuilt-shared"
+                for i in 0..len(mods) {
+                    stagedSrc := normalize_slashes(fs.join_path(pkgRoot, mods[i].rel_path))
+                    if fs.is_file(stagedSrc) { fs.remove_file(stagedSrc) }
+                }
+                aliasUpp := fs.join_path(pkgRoot, meta.name + ".upp")
+                if fs.is_file(aliasUpp) { fs.remove_file(aliasUpp) }
+            }
+        }
+    } else {
+        mode = "source-only"
+    }
+
+    save_registry_record(libsDir, meta.name, meta.version, meta.description, entryRel, mode, absDir, modNames, installedFiles)
+    println("[+] Successfully installed " + meta.name + "==" + meta.version + " into " + pkgRoot)
+    for i in 0..len(modNames) {
+        println("    use " + modNames[i])
+    }
+    return 0
+}
+
+func cmd_install(args: list[string], compiler: string) -> int {
+    targets: list[string] = []
+    reqFile := ""
+    nameOv := ""
+    verOv := ""
+    prefix := ""
+    targetDir := ""
+    useSystem := false
+    noCompile := false
+    dllOnly := false
+    force := true
+    verbose := false
+
+    i := 2
+    while i < len(args) {
+        a := args[i]
+        if a == "--system" or a == "-g" {
+            useSystem = true
+        } elif a == "--no-compile" {
+            noCompile = true
+        } elif a == "--dll-only" or a == "--shared" {
+            dllOnly = true
+        } elif a == "--force" or a == "-f" {
+            force = true
+        } elif a == "--verbose" or a == "-v" {
+            verbose = true
+        } elif a == "--name" and i + 1 < len(args) {
+            i = i + 1
+            nameOv = args[i]
+        } elif a == "--version" and i + 1 < len(args) {
+            i = i + 1
+            verOv = args[i]
+        } elif a == "--prefix" and i + 1 < len(args) {
+            i = i + 1
+            prefix = args[i]
+        } elif a == "--target" and i + 1 < len(args) {
+            i = i + 1
+            targetDir = args[i]
+        } elif (a == "-r" or a == "--requirement") and i + 1 < len(args) {
+            i = i + 1
+            reqFile = args[i]
+        } elif string.starts_with(a, "-") {
+            println("[!] Unknown install option: " + a)
+            return 2
+        } else {
+            append(targets, a)
+        }
+        i = i + 1
+    }
+
+    if reqFile != "" {
+        if not fs.is_file(reqFile) {
+            println("[!] Requirements file not found: " + reqFile)
+            return 1
+        }
+        reqParent := fs.parent_dir(fs.abspath(reqFile))
+        lines := fs.read_lines(reqFile)
+        for j in 0..len(lines) {
+            ln := string.trim(string.replace(lines[j], "\r", ""))
+            if ln == "" or string.starts_with(ln, "#") or string.starts_with(ln, "//") { continue }
+            cand := ln
+            if not fs.exists(cand) and reqParent != "" {
+                cand = fs.join_path(reqParent, ln)
+            }
+            append(targets, cand)
+        }
+    }
+
+    if len(targets) == 0 {
+        println("[!] Usage: ulang-lib install <path-to-project-or-file> [options]")
+        return 2
+    }
+
+    libsDir := resolve_libs_dir(useSystem, prefix, targetDir)
+    for k in 0..len(targets) {
+        t := targets[k]
+        if fs.is_dir(t) {
+            rc := install_directory_project(t, libsDir, nameOv, verOv, noCompile, dllOnly, force, verbose, compiler)
+            if rc != 0 { return rc }
+        } elif fs.is_file(t) {
+            low := string.lower(t)
+            if string.ends_with(low, ".upp") {
+                rc := install_single_upp(t, libsDir, nameOv, verOv, noCompile, dllOnly, force, verbose, compiler)
+                if rc != 0 { return rc }
+            } elif string.ends_with(low, ".dll") or string.ends_with(low, ".so") {
+                rc := install_prebuilt_shared(t, libsDir, nameOv, verOv, force)
+                if rc != 0 { return rc }
+            } else {
+                println("[!] Unsupported file type (expected directory, .upp, .dll, or .so): " + t)
+                return 1
+            }
+        } else {
+            println("[!] Local path not found (this tool is 100% offline, no remote registry): " + t)
+            return 1
+        }
+    }
+    return 0
+}
+
+func pad_right(s: string, width: int) -> string {
+    out := s
+    while string.length(out) < width {
+        out = out + " "
+    }
+    return out
+}
+
+func list_installed_in_dir(libsDir: string, label: string, freezeMode: bool) -> int {
+    regDir := registry_dir(libsDir)
+    if not fs.is_dir(regDir) { return 0 }
+    items := fs.list_dir(regDir)
+    count := 0
+    for i in 0..len(items) {
+        nm := items[i]
+        if not string.ends_with(nm, ".json") { continue }
+        raw := fs.read_text(fs.join_path(regDir, nm))
+        pName := json.get_field(raw, "name")
+        pVer := json.get_field(raw, "version")
+        pMode := json.get_field(raw, "mode")
+        mods := parse_json_string_array(raw, "modules")
+        if pName == "" { pName = strip_ext(nm) }
+        if freezeMode {
+            println(pName + "==" + pVer)
+        } else {
+            if count == 0 {
+                println("Location (" + label + "): " + libsDir)
+                println(pad_right("Package", 22) + pad_right("Version", 12) + pad_right("Mode", 18) + "Modules")
+                println(pad_right("-------", 22) + pad_right("-------", 12) + pad_right("----", 18) + "-------")
+            }
+            println(pad_right(pName, 22) + pad_right(pVer, 12) + pad_right(pMode, 18) + string(len(mods)))
+        }
+        count = count + 1
+    }
+    return count
+}
+
+func cmd_list(args: list[string], freezeMode: bool) -> int {
+    useSystem := false
+    prefix := ""
+    targetDir := ""
+    i := 2
+    while i < len(args) {
+        a := args[i]
+        if a == "--system" or a == "-g" {
+            useSystem = true
+        } elif a == "--prefix" and i + 1 < len(args) {
+            i = i + 1
+            prefix = args[i]
+        } elif a == "--target" and i + 1 < len(args) {
+            i = i + 1
+            targetDir = args[i]
+        }
+        i = i + 1
+    }
+
+    if prefix != "" or targetDir != "" {
+        d := resolve_libs_dir(useSystem, prefix, targetDir)
+        cnt := list_installed_in_dir(d, "custom", freezeMode)
+        if cnt == 0 and not freezeMode { println("(no libraries installed in " + d + ")") }
+        return 0
+    }
+
+    total := 0
+    if not useSystem {
+        userDir := resolve_libs_dir(false, "", "")
+        total = total + list_installed_in_dir(userDir, "user", freezeMode)
+    }
+    sysDir := resolve_libs_dir(true, "", "")
+    if sysDir != resolve_libs_dir(false, "", "") {
+        cSys := list_installed_in_dir(sysDir, "system", freezeMode)
+        total = total + cSys
+    }
+    if total == 0 and not freezeMode {
+        println("No user libraries installed yet.")
+        println("Install one with: ulang-lib install <path-to-library-or-project>")
+    }
+    return 0
+}
+
+func cmd_show(args: list[string]) -> int {
+    if len(args) < 3 {
+        println("[!] Usage: ulang-lib show <package-name> [--system]")
+        return 2
+    }
+    pkgName := sanitize_pkg_name(args[2])
+    useSystem := false
+    prefix := ""
+    i := 3
+    while i < len(args) {
+        if args[i] == "--system" or args[i] == "-g" {
+            useSystem = true
+        } elif args[i] == "--prefix" and i + 1 < len(args) {
+            i = i + 1
+            prefix = args[i]
+        }
+        i = i + 1
+    }
+
+    dirsToCheck: list[string] = []
+    if prefix != "" {
+        append(dirsToCheck, resolve_libs_dir(useSystem, prefix, ""))
+    } else {
+        append(dirsToCheck, resolve_libs_dir(false, "", ""))
+        append(dirsToCheck, resolve_libs_dir(true, "", ""))
+    }
+
+    for d in 0..len(dirsToCheck) {
+        libsDir := dirsToCheck[d]
+        regFile := fs.join_path(registry_dir(libsDir), pkgName + ".json")
+        if fs.is_file(regFile) {
+            raw := fs.read_text(regFile)
+            println("Name:        " + json.get_field(raw, "name"))
+            println("Version:     " + json.get_field(raw, "version"))
+            println("Mode:        " + json.get_field(raw, "mode"))
+            println("Description: " + json.get_field(raw, "description"))
+            println("Source:      " + json.get_field(raw, "source_path"))
+            println("Installed:   " + json.get_field(raw, "installed_at"))
+            println("Location:    " + libsDir)
+            mods := parse_json_string_array(raw, "modules")
+            println("Modules (" + string(len(mods)) + "):")
+            for m in 0..len(mods) {
+                println("  - use " + mods[m])
+            }
+            files := parse_json_string_array(raw, "files")
+            println("Files (" + string(len(files)) + "):")
+            for f in 0..len(files) {
+                println("  - " + files[f])
+            }
+            return 0
+        }
+    }
+    println("[!] Package '" + pkgName + "' not found.")
+    return 1
+}
+
+func cmd_uninstall(args: list[string]) -> int {
+    useSystem := false
+    prefix := ""
+    targetDir := ""
+    pkgs: list[string] = []
+    i := 2
+    while i < len(args) {
+        a := args[i]
+        if a == "--system" or a == "-g" {
+            useSystem = true
+        } elif a == "--prefix" and i + 1 < len(args) {
+            i = i + 1
+            prefix = args[i]
+        } elif a == "--target" and i + 1 < len(args) {
+            i = i + 1
+            targetDir = args[i]
+        } elif not string.starts_with(a, "-") {
+            append(pkgs, a)
+        }
+        i = i + 1
+    }
+    if len(pkgs) == 0 {
+        println("[!] Usage: ulang-lib uninstall <package-name> [--system]")
+        return 2
+    }
+    libsDir := resolve_libs_dir(useSystem, prefix, targetDir)
+    okAll := true
+    for k in 0..len(pkgs) {
+        if not uninstall_package(pkgs[k], libsDir, false) {
+            okAll = false
+        }
+    }
+    if okAll { return 0 }
+    return 1
+}
+
+func cmd_init(args: list[string]) -> int {
+    dir := "."
+    nameOv := ""
+    i := 2
+    while i < len(args) {
+        if args[i] == "--name" and i + 1 < len(args) {
+            i = i + 1
+            nameOv = args[i]
+        } elif not string.starts_with(args[i], "-") {
+            dir = args[i]
+        }
+        i = i + 1
+    }
+    fs.mkdir_p(dir)
+    absDir := fs.abspath(dir)
+    pkgName := sanitize_pkg_name(path_basename(absDir))
+    if nameOv != "" { pkgName = sanitize_pkg_name(nameOv) }
+
+    srcDir := fs.join_path(absDir, "src")
+    testsDir := fs.join_path(absDir, "tests")
+    fs.mkdir_p(srcDir)
+    fs.mkdir_p(testsDir)
+
+    pkgFile := fs.join_path(absDir, "ulang.pkg")
+    if not fs.exists(pkgFile) {
+        pkgTxt := "[package]\n"
+        pkgTxt = pkgTxt + "name = \"" + pkgName + "\"\n"
+        pkgTxt = pkgTxt + "version = \"0.1.0\"\n"
+        pkgTxt = pkgTxt + "description = \"A ULang++ multi-module library\"\n"
+        pkgTxt = pkgTxt + "entry = \"" + pkgName + ".upp\"\n"
+        fs.write_text(pkgFile, pkgTxt)
+    }
+
+    rootUpp := fs.join_path(srcDir, pkgName + ".upp")
+    if not fs.exists(rootUpp) {
+        rootTxt := "// Root entry module for " + pkgName + "\n"
+        rootTxt = rootTxt + "use core\n\n"
+        rootTxt = rootTxt + "pub func version() -> string {\n"
+        rootTxt = rootTxt + "    return \"0.1.0\"\n"
+        rootTxt = rootTxt + "}\n\n"
+        rootTxt = rootTxt + "pub func greet(who: string) -> string {\n"
+        rootTxt = rootTxt + "    return core.format_greeting(who)\n"
+        rootTxt = rootTxt + "}\n"
+        fs.write_text(rootUpp, rootTxt)
+    }
+
+    coreUpp := fs.join_path(srcDir, "core.upp")
+    if not fs.exists(coreUpp) {
+        coreTxt := "// Submodule: use " + pkgName + ".core\n"
+        coreTxt = coreTxt + "pub func format_greeting(who: string) -> string {\n"
+        coreTxt = coreTxt + "    return \"Hello from " + pkgName + ", \" + who + \"!\"\n"
+        coreTxt = coreTxt + "}\n\n"
+        coreTxt = coreTxt + "pub func add_scaled(a: int, b: int, k: int) -> int {\n"
+        coreTxt = coreTxt + "    return (a + b) * k\n"
+        coreTxt = coreTxt + "}\n"
+        fs.write_text(coreUpp, coreTxt)
+    }
+
+    testUpp := fs.join_path(testsDir, "smoke.upp")
+    if not fs.exists(testUpp) {
+        testTxt := "use " + pkgName + "\n"
+        testTxt = testTxt + "use " + pkgName + ".core\n\n"
+        testTxt = testTxt + "func main() -> int {\n"
+        testTxt = testTxt + "    println(" + pkgName + ".greet(\"ULang++\"))\n"
+        testTxt = testTxt + "    assert " + pkgName + ".core.add_scaled(2, 3, 4) == 20\n"
+        testTxt = testTxt + "    return 0\n"
+        testTxt = testTxt + "}\n"
+        fs.write_text(testUpp, testTxt)
+    }
+
+    println("[+] Initialized multi-module library project '" + pkgName + "' at " + absDir)
+    println("    Install locally with: ulang-lib install " + shell_quote(dir))
+    return 0
+}
+
+func cmd_build_pkg(args: list[string], compiler: string) -> int {
+    dir := "."
+    verbose := false
+    i := 2
+    while i < len(args) {
+        if args[i] == "-v" or args[i] == "--verbose" {
+            verbose = true
+        } elif not string.starts_with(args[i], "-") {
+            dir = args[i]
+        }
+        i = i + 1
+    }
+    if compiler == "" {
+        println("[!] ulang++ compiler not found.")
+        return 1
+    }
+    absDir := fs.abspath(dir)
+    meta := read_pkg_meta(absDir, "", "")
+    mods := collect_project_modules(meta)
+    if len(mods) == 0 {
+        println("[!] No .upp modules found in " + absDir)
+        return 1
+    }
+    outDir := fs.join_path(fs.join_path(absDir, "build"), meta.name)
+    fs.mkdir_p(outDir)
+
+    for j in 0..len(mods) {
+        m := mods[j]
+        dstUpp := normalize_slashes(fs.join_path(outDir, m.rel_path))
+        fs.mkdir_p(fs.parent_dir(dstUpp))
+        fs.copy_file(m.src_path, dstUpp)
+    }
+    prepend_lib_env(fs.join_path(absDir, "build"))
+    order := topo_sort_modules(mods, meta.name)
+    for k in 0..len(order) {
+        m := mods[order[k]]
+        staged := normalize_slashes(fs.join_path(outDir, m.rel_path))
+        dstBin := normalize_slashes(fs.join_path(outDir, m.bin_rel))
+        if not compile_shared_module(compiler, staged, dstBin, verbose) {
+            return 1
+        }
+    }
+    println("[+] Built " + string(len(mods)) + " module(s) of '" + meta.name + "' into " + outDir)
+    return 0
+}
+
+func print_usage() {
+    println("ULang++ Lib Installer v" + VERSION + " (local offline package manager)")
+    println("")
+    println("Usage:")
+    println("  ulang-lib install <path> [options]     Install local library or multi-module project")
+    println("  ulang-lib install -r <file>            Install all local paths listed in <file>")
+    println("  ulang-lib uninstall <name> [--system]  Remove an installed library")
+    println("  ulang-lib list [--system]              List installed libraries")
+    println("  ulang-lib show <name>                  Show package metadata, modules, and files")
+    println("  ulang-lib freeze                       Output installed packages as name==version")
+    println("  ulang-lib init [dir] [--name PKG]      Scaffold a multi-module library project")
+    println("  ulang-lib build [dir]                  Build library modules into build/<pkg>/*.(dll|so)")
+    println("")
+    println("Install options:")
+    println("  --name <pkg>        Override package name")
+    println("  --version <ver>     Override package version")
+    println("  --system, -g        Install system-wide (ProgramData / /usr/local/share/ULangLibs)")
+    println("  --prefix <dir>      Install into <dir>/libs")
+    println("  --target <dir>      Install directly into <dir>")
+    println("  --no-compile        Install .upp sources only without compiling .dll/.so")
+    println("  --dll-only          Compile and install only native .dll/.so binaries")
+    println("  -v, --verbose       Print compiler commands")
+}
+
+func main() -> int {
+    args := cli.args()
+    compiler := find_compiler()
+    if len(args) < 2 {
+        print_usage()
+        println("")
+        cmd_list(["ulang-lib", "list"], false)
+        return 0
+    }
+    cmd := string.lower(args[1])
+    if cmd == "help" or cmd == "-h" or cmd == "--help" {
+        print_usage()
+        return 0
+    }
+    if cmd == "--version" or cmd == "version" {
+        println("ulang-lib " + VERSION)
+        return 0
+    }
+    if cmd == "install" or cmd == "i" or cmd == "add" {
+        return cmd_install(args, compiler)
+    }
+    if cmd == "uninstall" or cmd == "remove" or cmd == "rm" {
+        return cmd_uninstall(args)
+    }
+    if cmd == "list" or cmd == "ls" {
+        return cmd_list(args, false)
+    }
+    if cmd == "freeze" {
+        return cmd_list(args, true)
+    }
+    if cmd == "show" or cmd == "info" {
+        return cmd_show(args)
+    }
+    if cmd == "init" or cmd == "new" {
+        return cmd_init(args)
+    }
+    if cmd == "build" {
+        return cmd_build_pkg(args, compiler)
+    }
+    println("[!] Unknown command '" + cmd + "'")
+    print_usage()
+    return 2
+}
