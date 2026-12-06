@@ -1,0 +1,29 @@
+// CSE benchmark - same calculation repeated
+fn compute() -> int {
+    // Same calculation done multiple times - CSE should optimize this
+    x := 100 + 200
+    y := x * 3
+    z := y + 50
+    
+    // Repeat same calculations
+    x2 := 100 + 200
+    y2 := x2 * 3
+    z2 := y2 + 50
+    
+    // And again
+    x3 := 100 + 200
+    y3 := x3 * 3
+    z3 := y3 + 50
+    
+    return z + z2 + z3
+}
+
+fn main() -> int {
+    total := 0
+    for i in 0..100000 {
+        total = total + compute()
+    }
+    println("Result: ")
+    println(total)
+    return 0
+}
