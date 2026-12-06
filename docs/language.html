@@ -3,97 +3,106 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Спецификация языка ULang++ 2.4.4</title>
+  <title>Спецификация языка — Документация ULang++ 2.4.4</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <script>(function(){var t=localStorage.getItem("ulang-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);})();</script>
+  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
-  <div class="top-strip">
-    <div class="top-strip-inner">
-      <div class="strip-links">
-        <a href="index.html">ULang++</a>
-        <a href="language.html" class="active">Спецификация языка</a>
-        <a href="stdlib.html">Stdlib (85+ модулей)</a>
-        <a href="examples.html">Примеры программ</a>
-        <a href="cli.html">CLI и компилятор</a>
-        <a href="osdev.html">OS Dev &amp; UEFI</a>
-      </div>
-      <div class="strip-meta">
-        <span class="version-pill">Версия 2.4.4 AOT</span>
-        <a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub</a>
-      </div>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="assets/favicon.svg" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Поиск..."><input type="submit" value="Найти"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Меню">Меню</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Оглавление</h3>
+      <ul>
+        <li><a href="#structure">1. Структура и синтаксис</a></li>
+        <li><a href="#variables">2. Переменные и константы</a></li>
+        <li><a href="#types">3. Система типов</a></li>
+        <li><a href="#operators">4. Операторы и потоки</a></li>
+        <li><a href="#control">5. Управляющие конструкции</a></li>
+        <li><a href="#functions">6. Функции, Generics, TCO</a></li>
+        <li><a href="#oop">7. Структуры и классы</a></li>
+        <li><a href="#errors">8. RAII, defer и ошибки</a></li>
+        <li><a href="#modules">9. Модули и DLL/.so</a></li>
+        <li><a href="#builtins">10. Встроенные функции</a></li>
+        <li><a href="#optimizer">11. Оптимизации IR</a></li>
+      </ul>
+      <label class="theme-selector-label">Тема:
+        <select class="theme-selector">
+          <option value="auto">Авто</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
     </div>
   </div>
 
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="index.html">
-        <img src="assets/favicon.svg" alt="ULang++" width="38" height="38">
-        <span>ULang++<span class="brand-sub">Docs &amp; Stdlib</span></span>
-      </a>
-      <nav class="main-nav" aria-label="Основная навигация">
-        <a href="index.html">Главная</a>
-        <a href="language.html" class="active">Язык</a>
-        <a href="stdlib.html">Библиотеки</a>
-        <a href="examples.html">Примеры</a>
-        <a href="cli.html">CLI</a>
-        <a href="osdev.html">OS Dev</a>
-      </nav>
-      <div class="header-actions">
-        <button class="search-trigger" type="button" data-open-search>
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <span>Поиск</span>
-          <span class="search-kbd">Ctrl+K</span>
-        </button>
-        <button class="theme-toggle" type="button" data-theme-toggle>Тёмная</button>
-        <button class="mobile-menu-btn" type="button" data-mobile-menu aria-label="Меню">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-        </button>
+  <div class="related top-related" role="navigation" aria-label="Навигация">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="stdlib.html">след.</a></li>
+      <li class="right"><a href="index.html">пред.</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="assets/favicon.svg" alt=""> <a href="index.html">Документация ULang++ 2.4.4</a> » <a href="language.html">Спецификация языка</a></li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Быстрый поиск">
+          <input type="submit" value="Искать">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Тема:
+          <select class="theme-selector" aria-label="Выбор темы">
+            <option value="auto">Авто</option>
+            <option value="light">Светлая</option>
+            <option value="dark">Тёмная</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Боковая панель">
+      <div class="sphinxsidebarwrapper">
+        <h3>Оглавление</h3>
+        <ul>
+          <li><a href="#structure">1. Структура и синтаксис блоков</a></li>
+          <li><a href="#variables">2. Переменные, const и constexpr</a></li>
+          <li><a href="#types">3. Система типов и Union types</a></li>
+          <li><a href="#operators">4. Операторы и потоки</a></li>
+          <li><a href="#control">5. Управляющие конструкции</a></li>
+          <li><a href="#functions">6. Функции, Generics и TCO</a></li>
+          <li><a href="#oop">7. Структуры, классы, интерфейсы</a></li>
+          <li><a href="#errors">8. Исключения, defer и RAII</a></li>
+          <li><a href="#modules">9. Модули, пакеты и DLL/.so</a></li>
+          <li><a href="#builtins">10. Встроенные функции и макросы</a></li>
+          <li><a href="#optimizer">11. Оптимизации IR</a></li>
+        </ul>
+        <h3>Предыдущий / Следующий</h3>
+        <p class="topless"><a href="index.html">← Главная</a></p>
+        <p class="topless"><a href="stdlib.html">→ Стандартная библиотека</a></p>
       </div>
+      <div id="sidebarbutton" title="Свернуть боковую панель"><span>«</span></div>
     </div>
-  </header>
 
-  <section class="page-banner">
-    <div class="page-banner-inner">
-      <div class="breadcrumb"><a href="index.html">Главная</a> <span>/</span> <span>Спецификация языка</span></div>
-      <h1>Полное руководство по языку ULang++</h1>
-      <p>Подробное описание синтаксиса, системы типов, функций, дженериков, ООП, управления памятью, обработки ошибок, модулей и проходов оптимизатора компилятора.</p>
-    </div>
-  </section>
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
 
-  <div class="docs-layout">
-    <aside class="docs-sidebar" aria-label="Оглавление раздела">
-      <div class="sidebar-group-title">Основы языка</div>
-      <ul class="sidebar-nav">
-        <li><a href="#structure">1. Структура и синтаксис блоков</a></li>
-        <li><a href="#variables">2. Переменные, const и constexpr</a></li>
-        <li><a href="#types">3. Система типов и Union types</a></li>
-        <li><a href="#operators">4. Операторы и потоки</a></li>
-        <li><a href="#control">5. Управляющие конструкции</a></li>
-      </ul>
-      <div class="sidebar-group-title">Абстракции и память</div>
-      <ul class="sidebar-nav">
-        <li><a href="#functions">6. Функции, Generics и TCO</a></li>
-        <li><a href="#oop">7. Структуры, классы, интерфейсы</a></li>
-        <li><a href="#errors">8. Исключения, defer и RAII</a></li>
-      </ul>
-      <div class="sidebar-group-title">Экосистема и IR</div>
-      <ul class="sidebar-nav">
-        <li><a href="#modules">9. Модули, пакеты и DLL/.so</a></li>
-        <li><a href="#builtins">10. Встроенные функции и макросы</a></li>
-        <li><a href="#optimizer">11. Оптимизации компилятора</a></li>
-      </ul>
-    </aside>
+          <h1>Спецификация языка ULang++ 2.4.4<a class="headerlink" href="#lang-top" title="Ссылка">¶</a></h1>
 
-    <main class="docs-content">
-      <section class="doc-section" id="structure">
-        <h2>1. Структура программы и синтаксис блоков</h2>
-        <p>Исходные файлы ULang++ имеют расширение <code>.upp</code>. Программа может начинаться с функции <code>func main()</code> (или <code>func kernel_main()</code> для bare-metal ядер), либо содержать инструкции верхнего уровня (top-level statements).</p>
-        <p>Блоки кода открываются и закрываются фигурными скобками <code>{ ... }</code>. Точки с запятой для разделения инструкций не используются — концом инструкции служит перевод строки. Для объявления функций можно использовать как <code>func</code>, так и краткий алиас <code>fn</code>.</p>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Структура модуля</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">use std.math
+          <section id="structure">
+            <h2>1. Структура программы и синтаксис блоков<a class="headerlink" href="#structure" title="Ссылка">¶</a></h2>
+            <p>Исходные файлы ULang++ имеют расширение <code>.upp</code>. Точкой входа служит <code>func main()</code> (или <code>func kernel_main()</code> в режиме bare-metal), также допускаются инструкции верхнего уровня (top-level statements).</p>
+            <p>Блоки кода обрамляются фигурными скобками <code>{ ... }</code>. Инструкции завершаются переводом строки без использования точки с запятой <code>;</code>. Для объявления функций поддерживаются ключевые слова <code>func</code> и <code>fn</code>.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Базовый синтаксис модуля</div>
+              <div class="highlight"><pre data-lang="ulang">use std.math
 
 func area(r: float) -> float {
     return math.PI * r * r
@@ -108,76 +117,69 @@ fn greet(name: string) {
 }
 
 /* Многострочные комментарии
-   и однострочные // комментарии */</pre>
-        </div>
-        <div class="callout">
-          <div class="callout-title">Строки, сырые литералы и числовые литералы</div>
-          Лексер поддерживает обычные строки <code>"..."</code>, многострочные строки <code>"""..."""</code>, сырые строки в обратных кавычках <code>`...`</code> (удобны для регулярных выражений), а также десятичные целочисленные и вещественные литералы (включая запись вида <code>.5</code> и суффиксы <code>i32</code>, <code>u64</code>, <code>f64</code> и др.).
-        </div>
-      </section>
+   и однострочные // комментарии */</pre></div>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title">Примечание о литералах</p>
+              <p>Лексер поддерживает строки в двойных кавычках <code>"..."</code>, многострочные строки <code>"""..."""</code>, сырые строки в обратных кавычках <code>`...`</code>, десятичные целые числа и числа с плавающей точкой (включая запись <code>.5</code> и суффиксы <code>i32</code>, <code>u64</code>, <code>f64</code>).</p>
+            </div>
+          </section>
 
-      <section class="doc-section" id="variables">
-        <h2>2. Переменные, <code>const</code> и <code>constexpr</code></h2>
-        <p>Переменные объявляются либо с явной аннотацией типа (<code>x: int = 42</code>), либо с выводом типа через оператор короткого объявления <code>:=</code>. Обычное <code>=</code> изменяет существующую переменную и проверяется статическим тайпчекером.</p>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Переменные и константы</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">// Явный тип и вывод типа
-port: int = 8080
+          <section id="variables">
+            <h2>2. Переменные, <code>const</code> и <code>constexpr</code><a class="headerlink" href="#variables" title="Ссылка">¶</a></h2>
+            <p>Переменные объявляются с явной аннотацией типа (<code>x: int = 42</code>) или выводом типа через <code>:=</code>. Присваивание существующей переменной выполняется через <code>=</code> и контролируется тайпчекером.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Объявление переменных и констант</div>
+              <div class="highlight"><pre data-lang="ulang">port: int = 8080
 host := "127.0.0.1"      // string
 ratios := [0.25, 0.75]   // list[float]
-
-// Изменяемость (обычные переменные изменяемы)
 port = 9090
 
-// Константа времени выполнения (повторное присваивание — ошибка компиляции)
 const MAX_CONN: int = 4096
-
-// Compile-time константа (вычисляется при компиляции и инлайнится в IR)
 constexpr PAGE_SIZE: int = 4096
-constexpr ARENA_BYTES: int = PAGE_SIZE * 16</pre>
-        </div>
-        <p>Глобальные переменные уровня модуля, которым никогда не присваивается новое значение, подставляются как константы; изменяемые глобальные переменные размещаются компилятором в секции <code>.data</code> (8 байт на слот) и доступны из всех функций.</p>
-      </section>
+constexpr ARENA_BYTES: int = PAGE_SIZE * 16</pre></div>
+            </div>
+            <p>Глобальные переменные уровня модуля, не получающие повторного присваивания, подставляются как константы; изменяемые глобальные переменные размещаются компилятором в секции <code>.data</code> (по 8 байт на слот).</p>
+          </section>
 
-      <section class="doc-section" id="types">
-        <h2>3. Система типов и Union types</h2>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Тип</th><th>Описание и представление</th><th>Пример</th></tr></thead>
-            <tbody>
-              <tr><td><code>int</code></td><td>64-битное знаковое целое (<code>i64</code>), также хранит raw-указатели <code>mem.alloc</code></td><td><code>count := 42</code></td></tr>
-              <tr><td><code>float</code></td><td>Число с плавающей точкой двойной точности (IEEE 754)</td><td><code>pi: float = 3.1415</code></td></tr>
-              <tr><td><code>string</code></td><td>Неизменяемая UTF-8 строка с 8-байтным заголовком длины</td><td><code>s := "ULang++"</code></td></tr>
-              <tr><td><code>bool</code></td><td>Логический тип: <code>true</code> / <code>false</code></td><td><code>ok := true</code></td></tr>
-              <tr><td><code>null</code> / <code>void</code></td><td>Отсутствие значения / пустой возврат функции</td><td><code>v: int | null = null</code></td></tr>
-              <tr><td><code>list[T]</code></td><td>Динамический список с проверкой границ индекса в рантайме</td><td><code>xs: list[int] = [1, 2, 3]</code></td></tr>
-              <tr><td><code>map[K, V]</code></td><td>Ассоциативный словарь (хеш-таблица)</td><td><code>m: map[string, int] = {"a": 1}</code></td></tr>
-              <tr><td><code>blob</code> / <code>json</code></td><td>Бинарный буфер и динамический JSON-тип</td><td><code>cfg: json = json_decode(s)</code></td></tr>
-              <tr><td><code>Future[T]</code></td><td>Дескриптор асинхронной задачи <code>asyncio.spawn</code></td><td><code>f: Future[int]</code></td></tr>
-              <tr><td><code>A | B</code></td><td>Объединённый тип (Union) с сужением при проверках <code>!= null</code></td><td><code>res: int | string = "ok"</code></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <section id="types">
+            <h2>3. Система типов и Union types<a class="headerlink" href="#types" title="Ссылка">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Тип</th><th>Описание</th><th>Пример</th></tr></thead>
+                <tbody>
+                  <tr><td><code>int</code></td><td>64-битное знаковое целое (<code>i64</code>), также хранит адреса <code>mem.alloc</code></td><td><code>count := 42</code></td></tr>
+                  <tr><td><code>float</code></td><td>Число с плавающей точкой двойной точности (IEEE 754)</td><td><code>pi: float = 3.1415</code></td></tr>
+                  <tr><td><code>string</code></td><td>Неизменяемая UTF-8 строка с 8-байтным заголовком длины</td><td><code>s := "ULang++"</code></td></tr>
+                  <tr><td><code>bool</code></td><td>Логический тип: <code>true</code> / <code>false</code></td><td><code>ok := true</code></td></tr>
+                  <tr><td><code>null</code> / <code>void</code></td><td>Отсутствие значения / пустой возврат функции</td><td><code>v: int | null = null</code></td></tr>
+                  <tr><td><code>list[T]</code></td><td>Динамический список с проверкой границ индекса в рантайме</td><td><code>xs: list[int] = [1, 2, 3]</code></td></tr>
+                  <tr><td><code>map[K, V]</code></td><td>Ассоциативный словарь</td><td><code>m: map[string, int] = {"a": 1}</code></td></tr>
+                  <tr><td><code>blob</code> / <code>json</code></td><td>Бинарный буфер и динамический JSON-тип</td><td><code>cfg: json = json_decode(s)</code></td></tr>
+                  <tr><td><code>Future[T]</code></td><td>Дескриптор задачи <code>asyncio.spawn</code></td><td><code>f: Future[int]</code></td></tr>
+                  <tr><td><code>A | B</code></td><td>Объединённый тип (Union) с сужением при проверках <code>!= null</code></td><td><code>res: int | string = "ok"</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-      <section class="doc-section" id="operators">
-        <h2>4. Операторы и потоки</h2>
-        <ul>
-          <li><strong>Арифметика:</strong> <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, возведение в степень <code>**</code>.</li>
-          <li><strong>Сравнение:</strong> <code>==</code> (структурное/значенческое равенство — для строк и списков сравнивает содержимое), <code>===</code> (строгая идентичность), <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>.</li>
-          <li><strong>Логика:</strong> <code>and</code>, <code>or</code>, <code>not</code> (с коротким замыканием).</li>
-          <li><strong>Побитовые:</strong> <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code> (а также встроенные <code>__bit_and</code>, <code>__bit_or</code>, <code>__bit_xor</code>, <code>__bit_not</code>).</li>
-          <li><strong>Диапазоны:</strong> <code>a..b</code> — полуоткрытый интервал <code>[a, b)</code>; <code>a..=b</code> — включительный интервал <code>[a, b]</code>.</li>
-          <li><strong>Потоковые операторы:</strong> <code>&gt;&gt;</code> (дозапись/поток вывода), <code>&gt;!</code> (перезапись), <code>&gt;&gt;&gt;</code> (захват в переменную), <code>&lt;&lt;</code> (чтение), <code>?&gt;&gt;</code> и <code>?&gt;&gt;&gt;</code> (потоковый перехват ошибок <code>err()</code>).</li>
-        </ul>
-      </section>
+          <section id="operators">
+            <h2>4. Операторы и потоки<a class="headerlink" href="#operators" title="Ссылка">¶</a></h2>
+            <ul>
+              <li><strong>Арифметические:</strong> <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>**</code> (возведение в степень).</li>
+              <li><strong>Сравнение:</strong> <code>==</code> (структурное равенство), <code>===</code> (строгая идентичность), <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>.</li>
+              <li><strong>Логические:</strong> <code>and</code>, <code>or</code>, <code>not</code>.</li>
+              <li><strong>Побитовые:</strong> <code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code> (и встроенные <code>__bit_and</code>, <code>__bit_or</code>, <code>__bit_xor</code>, <code>__bit_not</code>).</li>
+              <li><strong>Диапазоны:</strong> <code>a..b</code> (полуоткрытый <code>[a, b)</code>), <code>a..=b</code> (включительный <code>[a, b]</code>).</li>
+              <li><strong>Потоковые:</strong> <code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code> (перехват ошибок <code>err()</code>).</li>
+            </ul>
+          </section>
 
-      <section class="doc-section" id="control">
-        <h2>5. Управляющие конструкции</h2>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Ветвления, циклы и match</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">// Условия if / elif / else
-if score >= 90 {
+          <section id="control">
+            <h2>5. Управляющие конструкции<a class="headerlink" href="#control" title="Ссылка">¶</a></h2>
+            <div class="highlight-block">
+              <div class="code-block-caption">Ветвления, циклы и match</div>
+              <div class="highlight"><pre data-lang="ulang">if score >= 90 {
     println("Отлично")
 } elif score >= 75 {
     println("Хорошо")
@@ -185,46 +187,37 @@ if score >= 90 {
     println("Нужна доработка")
 }
 
-// Циклы for по диапазонам и коллекциям
-for i in 0..5 { println(i) }       // 0, 1, 2, 3, 4
-for i in 1..=3 { println(i) }      // 1, 2, 3
+for i in 0..5 { println(i) }
+for i in 1..=3 { println(i) }
 for item in ["x", "y"] { println(item) }
 
-// Циклы while и бесконечный loop
 while n > 0 { n = n - 1 }
 loop {
     if ready { break }
 }
 
-// Сопоставление с образцом match / case
 enum Mode { Fast, Safe, Debug }
 m := Mode.Fast
 match m {
     case Mode.Fast { println("O2") }
     case Mode.Safe { println("Checked") }
     else { println("Debug") }
-}</pre>
-        </div>
-      </section>
+}</pre></div>
+            </div>
+          </section>
 
-      <section class="doc-section" id="functions">
-        <h2>6. Функции, Generics, перегрузка и TCO</h2>
-        <p>Функции объявляются ключевым словом <code>func</code> (или алиасом <code>fn</code>). Поддерживаются параметры по умолчанию, перегрузка по сигнатуре, дженерики с мономорфизацией на этапе понижения в IR и функции как значения первого класса.</p>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Generics, перегрузка и указатели на функции</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">// Обобщённая функция — компилятор сгенерирует identity_int и identity_string
-func identity[T](x: T) -> T {
-    return x
-}
+          <section id="functions">
+            <h2>6. Функции, Generics, перегрузка и TCO<a class="headerlink" href="#functions" title="Ссылка">¶</a></h2>
+            <p>Функции поддерживают значения параметров по умолчанию, статическую перегрузку, дженерики (мономорфизуются в IR по типам аргументов) и передачу по указателю.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Generics, перегрузка и хвостовая рекурсия</div>
+              <div class="highlight"><pre data-lang="ulang">func identity[T](x: T) -> T { return x }
 
-// Перегрузка функций
 func show(v: int) -> string { return "int=" + string(v) }
 func show(v: string) -> string { return "str=" + v }
 
-// Параметры по умолчанию и указатель на функцию
 func step(x: int, delta: int = 1) -> int { return x + delta }
 
-// Хвостовая рекурсия (оптимизируется в цикл без роста стека)
 func gcd(a: int, b: int) -> int {
     if b == 0 { return a }
     return gcd(b, a % b)
@@ -236,16 +229,15 @@ func main() -> int {
     println(show(identity(77)))
     println(string(gcd(1071, 462)))
     return 0
-}</pre>
-        </div>
-      </section>
+}</pre></div>
+            </div>
+          </section>
 
-      <section class="doc-section" id="oop">
-        <h2>7. Структуры, классы, перегрузка операторов и интерфейсы</h2>
-        <p>ULang++ объединяет структуры (<code>struct</code>), классы с одиночным наследованием (<code>class ... extends ...</code>), перегрузку бинарных операторов (<code>func +(a, b)</code>), перечисления (<code>enum</code>), интерфейсы (<code>interface</code>) и декораторы (<code>@deprecated</code>, <code>@version</code>).</p>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Struct, Class, Operator Overloading, Interface</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">struct Vec {
+          <section id="oop">
+            <h2>7. Структуры, классы, перегрузка операторов и интерфейсы<a class="headerlink" href="#oop" title="Ссылка">¶</a></h2>
+            <div class="highlight-block">
+              <div class="code-block-caption">Struct, Class, перегрузка операторов и Interface</div>
+              <div class="highlight"><pre data-lang="ulang">struct Vec {
     x: int
     y: int = 0
 }
@@ -265,22 +257,21 @@ class User {
 
 class Admin extends User {
     pub func dump() -> string { return "Admin:" + self.name }
-}</pre>
-        </div>
-      </section>
+}</pre></div>
+            </div>
+          </section>
 
-      <section class="doc-section" id="errors">
-        <h2>8. Управление ресурсами (<code>defer</code> / RAII) и обработка ошибок</h2>
-        <p>В ULang++ нет непредсказуемого сборщика мусора в нативных бинарниках — очистка ресурсов детерминирована:</p>
-        <ul>
-          <li><code>defer expr</code> — выполняет выражение при любом выходе из функции (включая досрочный <code>return</code> и раскрутку при <code>throw</code>).</li>
-          <li><strong>Деструкторы <code>func ~Type(self: Type)</code></strong> — вызываются автоматически в конце лексического блока или функции в порядке, обратном конструированию.</li>
-          <li><strong>Исключения <code>try / catch / finally / throw</code></strong> — поддерживают как общий <code>catch (e)</code> (тип <code>any</code>), так и типизированный <code>catch (e: string)</code> с фильтром по compile-time хешу типа и раскруткой деструкторов. Выход за границы списка (<code>xs[i]</code>) также генерирует исключение <code>"index out of bounds"</code>.</li>
-          <li><strong>Ошибки-значения <code>err(...)</code> и <code>?&gt;&gt;&gt;</code></strong> — лёгкий способ вернуть ошибку без раскрутки стека.</li>
-        </ul>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — RAII и обработка ошибок</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">use std.mem
+          <section id="errors">
+            <h2>8. Исключения, <code>defer</code> и деструкторы (RAII)<a class="headerlink" href="#errors" title="Ссылка">¶</a></h2>
+            <ul>
+              <li><code>defer expr</code> — планирует выполнение выражения при каждом выходе из текущей функции.</li>
+              <li><code>func ~Type(self: Type)</code> — деструктор, автоматически вызываемый при выходе из лексического блока или раскрутке стека.</li>
+              <li><code>try / catch / finally / throw</code> — поддерживают как общий <code>catch (e)</code> (<code>any</code>), так и типизированный <code>catch (e: string)</code>.</li>
+              <li>Индексация за пределами <code>list[T]</code> генерирует исключение <code>"index out of bounds"</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">RAII-деструктор и типизированный catch</div>
+              <div class="highlight"><pre data-lang="ulang">use std.mem
 
 struct Buf { ptr: int }
 func ~Buf(self: Buf) {
@@ -301,103 +292,49 @@ func main() -> int {
         println("Cleanup complete")
     }
     return 0
-}</pre>
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="modules">
+            <h2>9. Модули, пакеты и DLL/<code>.so</code><a class="headerlink" href="#modules" title="Ссылка">¶</a></h2>
+            <p>Директива <code>use</code> подключает модули стандартной библиотеки (<code>use std.crypto</code>), локальные файлы (<code>use "./utils.upp"</code>), пакеты <code>ulang-lib</code> и разделяемые библиотеки. Ключевое слово <code>pub</code> экспортирует символы наружу.</p>
+          </section>
+
+          <section id="builtins">
+            <h2>10. Встроенные функции и системные константы<a class="headerlink" href="#builtins" title="Ссылка">¶</a></h2>
+            <p><strong>Глобальные функции:</strong> <code>print</code>, <code>println</code>, <code>input</code>, <code>len</code>, <code>push</code>, <code>pop</code>, <code>append</code>, <code>keys</code>, <code>values</code>, <code>string</code>, <code>int</code>, <code>float</code>, <code>bool</code>, <code>blob</code>, <code>abs</code>, <code>min</code>, <code>max</code>, <code>sleep</code>, <code>exit</code>, <code>type</code>, <code>typeof</code>, <code>exec</code>, <code>json_encode</code>, <code>json_decode</code>, <code>json_query</code>.</p>
+            <p><strong>Системные константы:</strong> <code>__version__</code>, <code>__os__</code>, <code>__arch__</code>, <code>__compiled__</code>, <code>__file__</code>, <code>__line__</code>, <code>__column__</code>, <code>__dir__</code>, <code>__dirname__</code>, <code>__exe__</code>, <code>__name__</code>, <code>__argv__</code>.</p>
+          </section>
+
+          <section id="optimizer">
+            <h2>11. Проходы оптимизатора IR<a class="headerlink" href="#optimizer" title="Ссылка">¶</a></h2>
+            <ul>
+              <li>Copy &amp; Alias Propagation — распространение копий и алиасов регистров.</li>
+              <li>Constant Folding &amp; Branch Folding — вычисление константных выражений и переходов на этапе компиляции.</li>
+              <li>Algebraic Identities — упрощение тождеств (<code>x + 0</code>, <code>x * 0</code>, <code>x * 1</code>, <code>x - x</code>, <code>x ^ x</code>).</li>
+              <li>Strength Reduction — замена умножения на степень двойки сдвигом влево (<code>x &lt;&lt; n</code>).</li>
+              <li>Dead Code &amp; Unreachable Block Elimination — удаление недостижимых блоков и неиспользуемых инструкций.</li>
+              <li>Local CSE — локальное устранение общих подвыражений в базовых блоках с инвалидацией переопределённых регистров.</li>
+              <li>Tail Call Optimization (TCO) — преобразование хвостовых саморекурсивных вызовов в цикл с параллельной перестановкой аргументов.</li>
+            </ul>
+          </section>
         </div>
-      </section>
-
-      <section class="doc-section" id="modules">
-        <h2>9. Модули, пакеты и разделяемые библиотеки</h2>
-        <p>Импорт осуществляется через <code>use</code>. Публичные символы экспортируются ключевым словом <code>pub</code>; функции без <code>pub</code> видны только внутри своего модуля.</p>
-        <div class="code-block">
-          <div class="code-header"><span class="code-lang">ULang++ — Импорты и экспорт</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
-          <pre data-lang="ulang">use std.crypto                // стандартная библиотека
-use std.path as p             // импорт с псевдонимом
-use "./helpers/utils.upp"     // относительный путь
-use my_installed_pkg          // пакет из ULangLibs (ulang-lib)
-
-pub func exported_api(x: int) -> int {
-    return helper(x) * 2
-}
-
-func helper(x: int) -> int { return x + 1 }</pre>
-        </div>
-        <p>На Windows stdlib модули компилируются и подключаются в том числе как нативные PE32+ DLL (<code>--dll</code>), а на Linux — как ELF64 <code>.so</code> библиотеки.</p>
-      </section>
-
-      <section class="doc-section" id="builtins">
-        <h2>10. Встроенные функции и системные константы</h2>
-        <div class="grid-2">
-          <div class="card">
-            <h3 class="card-title">Глобальные функции</h3>
-            <p>Доступны без <code>use</code>: <code>print</code>, <code>println</code>, <code>input</code>, <code>len</code>, <code>push</code>, <code>pop</code>, <code>append</code>, <code>keys</code>, <code>values</code>, <code>string</code>, <code>int</code>, <code>float</code>, <code>bool</code>, <code>blob</code>, <code>abs</code>, <code>min</code>, <code>max</code>, <code>sleep</code>, <code>exit</code>, <code>type</code>, <code>typeof</code>, <code>exec</code>, <code>json_encode</code>, <code>json_decode</code>, <code>json_query</code>.</p>
-          </div>
-          <div class="card">
-            <h3 class="card-title">Магические константы сборки</h3>
-            <p>Подставляются компилятором: <code>__version__</code>, <code>__os__</code>, <code>__arch__</code>, <code>__compiled__</code>, <code>__file__</code>, <code>__line__</code>, <code>__column__</code>, <code>__dir__</code>, <code>__dirname__</code>, <code>__exe__</code>, <code>__name__</code>, <code>__argv__</code>.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="doc-section" id="optimizer">
-        <h2>11. Проходы оптимизатора IR</h2>
-        <p>Перед генерацией машинного кода (x86-64, x86-32, ARM64) функция в IR проходит многопроходную оптимизацию в <code>ir::optimize</code>:</p>
-        <ul>
-          <li><strong>Copy &amp; Alias Propagation</strong> — устранение лишних копирований регистров.</li>
-          <li><strong>Constant Folding &amp; Branch Folding</strong> — вычисление константных выражений и сворачивание статически известных переходов <code>branch</code> в безусловный <code>jmp</code>.</li>
-          <li><strong>Algebraic Identities</strong> — упрощение тождеств (<code>x + 0 = x</code>, <code>x * 0 = 0</code>, <code>x * 1 = x</code>, <code>x - x = 0</code>, <code>x ^ x = 0</code>).</li>
-          <li><strong>Strength Reduction</strong> — замена умножения на степень двойки (<code>x * 2^n</code>) побитовым сдвигом влево (<code>x &lt;&lt; n</code>).</li>
-          <li><strong>Dead Code &amp; Unreachable Block Elimination</strong> — удаление недостижимых блоков и неиспользуемых чистых инструкций.</li>
-          <li><strong>Local CSE</strong> — устранение повторного вычисления одинаковых выражений внутри базового блока с корректной инвалидацией при переопределении регистров.</li>
-          <li><strong>Tail Call Optimization (TCO)</strong> — преобразование хвостовых саморекурсивных вызовов в цикл с параллельным присваиванием параметров.</li>
-        </ul>
-      </section>
-    </main>
-  </div>
-
-  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Поиск по документации">
-    <div class="modal">
-      <div class="modal-search-head">
-        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="global-search-input" type="search" placeholder="Поиск по языку, stdlib модулям, функциям и примерам...">
-        <span class="search-kbd">Esc</span>
       </div>
-      <div id="global-search-results" class="modal-results"></div>
     </div>
   </div>
 
-  <footer class="site-footer">
-    <div class="footer-grid">
-      <div class="footer-col">
-        <h4>ULang++ 2.4.4</h4>
-        <p style="font-size:14px;margin:0;line-height:1.6">Спецификация языка соответствует актуальному нативному AOT-компилятору ULang++ 2.4.4.</p>
-      </div>
-      <div class="footer-col">
-        <h4>Документация</h4>
-        <ul>
-          <li><a href="language.html">Спецификация языка</a></li>
-          <li><a href="stdlib.html">Стандартная библиотека</a></li>
-          <li><a href="examples.html">Примеры программ</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
-        <h4>Инструменты</h4>
-        <ul>
-          <li><a href="cli.html">CLI и флаги сборки</a></li>
-          <li><a href="osdev.html">Bare-metal и UEFI</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
-        <h4>Репозиторий</h4>
-        <ul>
-          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub ULang++</a></li>
-        </ul>
-      </div>
-    </div>
-    <div class="footer-bottom">
-      <span>Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
-      <span><a href="stdlib.html" style="color:var(--py-gold)">Далее: Стандартная библиотека</a></span>
-    </div>
-  </footer>
+  <div class="related bottom-related" role="navigation" aria-label="Нижняя навигация">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="stdlib.html">след.</a></li>
+      <li class="right"><a href="index.html">пред.</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="assets/favicon.svg" alt=""> <a href="index.html">Документация ULang++ 2.4.4</a> » <a href="language.html">Спецификация языка</a></li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    © Copyright 2026 ULang++ Programming Language. Apache-2.0 License.
+  </div>
 
   <script src="assets/js/stdlib-data.js"></script>
   <script src="assets/js/examples-data.js"></script>
