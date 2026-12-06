@@ -1350,17 +1350,27 @@ TypePtr Checker::evalIndex(const std::shared_ptr<ast::IndexExpression>& idx, con
         return getInt();
     }
     if (auto fut = std::dynamic_pointer_cast<FutureType>(lt)) {
-        if (dot->field == "is_done" || dot->field == "is_cancelled" || dot->field == "cancel") {
+        std::string methodName;
+        if (auto strLit = std::dynamic_pointer_cast<ast::StringLiteral>(idx->index)) {
+            methodName = strLit->value;
+        } else if (auto idLit = std::dynamic_pointer_cast<ast::Identifier>(idx->index)) {
+            methodName = idLit->value;
+        } else {
+            addError(idx->token, "Future index must be a string literal or identifier",
+                    "use fut[\"is_done\"], fut[\"cancel\"], fut[\"is_cancelled\"], or fut[\"await\"]");
+            return getInvalid();
+        }
+        if (methodName == "is_done" || methodName == "is_cancelled" || methodName == "cancel") {
             auto ft = std::make_shared<FuncType>();
             ft->ret = getBool();
             return ft;
         }
-        if (dot->field == "await") {
+        if (methodName == "await") {
             auto ft = std::make_shared<FuncType>();
             ft->ret = fut->elem() ? fut->elem() : getVoid();
             return ft;
         }
-        addError(dot->token, "Future has no member \"" + dot->field + "\"",
+        addError(idx->token, "Future has no member \"" + methodName + "\"",
                  "available methods: is_done(), cancel(), is_cancelled(), await()");
         return getInvalid();
     }
