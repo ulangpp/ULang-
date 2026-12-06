@@ -197,7 +197,7 @@ public:
                 return cached->second;
             }
 
-            declareFunc(mangled, decl->params, decl->returnType.get());
+            declareFunc(mangled, decl->params, decl->returnType.get(), decl->isAsync);
             Function* fn = functions[mangled];
             specializations[mangled] = fn;
 
@@ -318,7 +318,7 @@ public:
         }
     }
 
-    void declareFunc(const std::string& name, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const ast::TypeAnnotation* retAnn) {
+    void declareFunc(const std::string& name, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const ast::TypeAnnotation* retAnn, bool isAsync = false) {
         Type retType = Type::Void;
         if (retAnn && !retAnn->types.empty()) {
             retType = annotationToIR(retAnn->types[0]);
@@ -326,6 +326,7 @@ public:
         auto fn = std::make_unique<Function>();
         fn->name = name;
         fn->returnType = retType;
+        fn->isAsync = isAsync;
         for (size_t i = 0; i < params.size(); ++i) {
             Type pType = Type::I64;
             if (params[i]->typeAnnotation && !params[i]->typeAnnotation->types.empty()) {
@@ -4936,6 +4937,16 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::SetErr, {}, errObj});
         return errObj;
     }
+    if (auto* expr = dynamic_cast<const ast::AwaitExpression*>(&e)) {
+        VReg awaitable = lowerExpression(*expr->expression);
+        VReg result = currentFn->newVReg(awaitable.type);
+        Instruction awaitInst;
+        awaitInst.op = Op::AsyncAwait;
+        awaitInst.dst = result;
+        awaitInst.src1 = awaitable;
+        emit(std::move(awaitInst));
+        return result;
+    }
 
     throw std::runtime_error("expression not supported in native backend yet");
 }
@@ -4967,7 +4978,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
                     std::string qName = s->moduleName + "." + s->name;
                     auto itQ = ctx.funcDecls.find(qName);
                     if (itQ != ctx.funcDecls.end() && itQ->second.size() == 1 && s->typeParams.empty()) {
-                        ctx.declareFunc(qName, s->params, s->returnType.get());
+                        ctx.declareFunc(qName, s->params, s->returnType.get(), s->isAsync);
                         Function* declared = ctx.functions[qName];
                         if (s->isExternDll && declared) {
                             declared->isExtern = true;
@@ -4992,7 +5003,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
                         }
                     }
                     if (rootCount == 1 && s->typeParams.empty()) {
-                        ctx.declareFunc(s->name, s->params, s->returnType.get());
+                        ctx.declareFunc(s->name, s->params, s->returnType.get(), s->isAsync);
                     }
                 }
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {

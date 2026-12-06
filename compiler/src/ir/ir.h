@@ -123,7 +123,11 @@ enum class Op {
     ClearErr,
     GetErrValue,
     SetErrType,
-    GetErrType
+    GetErrType,
+    // Async operations
+    AsyncSpawn,
+    AsyncYield,
+    AsyncAwait
 };
 
 std::string_view opToString(Op op);
@@ -158,6 +162,7 @@ struct Function {
     std::vector<std::unique_ptr<Block>> blocks;
     int nextVRegId{0};
     bool isExtern{false};
+    bool isAsync{false};
 
     VReg newVReg(Type t) {
         return VReg{nextVRegId++, t};
