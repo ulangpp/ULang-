@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CLI, Build &amp; Cross-Compilation — ULang++ 2.4.4 Documentation</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="../assets/icon.png" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Search..."><input type="submit" value="Go"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Menu">Menu</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Navigation</h3>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="language.html">Language Reference</a></li>
+        <li><a href="stdlib.html">Standard Library</a></li>
+        <li><a href="examples.html">Code Examples</a></li>
+        <li><a href="cli.html">CLI &amp; Compilation</a></li>
+        <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+      </ul>
+      <label class="theme-selector-label">Theme:
+        <select class="theme-selector">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="theme-selector-label">Language:
+        <select class="lang-selector" aria-label="Language selector">
+          <option value="ru">Русский</option>
+          <option value="en" selected>English</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="related top-related" role="navigation" aria-label="Related navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="osdev.html">next</a></li>
+      <li class="right"><a href="examples.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="cli.html">CLI &amp; Compilation</a></li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Quick search">
+          <input type="submit" value="Go">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Language:
+          <select class="lang-selector" aria-label="Language selector">
+            <option value="ru">Русский</option>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+        <div>Theme:
+          <select class="theme-selector" aria-label="Theme selector">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Main navigation">
+      <div class="sphinxsidebarwrapper">
+        <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
+        <h3>Table of Contents</h3>
+        <ul>
+          <li><a href="#install">1. Building from Source</a></li>
+          <li><a href="#commands">2. CLI Commands Reference</a>
+            <ul>
+              <li><a href="#cmd-build">build — native compilation</a></li>
+              <li><a href="#cmd-run">run — compile and execute</a></li>
+              <li><a href="#cmd-check">check — type &amp; syntax check</a></li>
+              <li><a href="#cmd-ir">ir — dump IR</a></li>
+              <li><a href="#cmd-parse">parse — dump AST</a></li>
+              <li><a href="#cmd-lex">lex — tokenizer dump</a></li>
+              <li><a href="#cmd-help">version / --help / --help-all</a></li>
+            </ul>
+          </li>
+          <li><a href="#targets">3. Targets &amp; Architectures</a></li>
+          <li><a href="#dll">4. Building DLL / .so</a></li>
+          <li><a href="#pkg">5. ulang-lib Packages</a></li>
+          <li><a href="#pipeline">6. Compilation Pipeline</a></li>
+        </ul>
+        <h3>Previous / Next</h3>
+        <p class="topless"><a href="examples.html">← Code Examples</a></p>
+        <p class="topless"><a href="osdev.html">→ Bare-metal &amp; UEFI</a></p>
+      </div>
+      <div id="sidebarbutton" title="Collapse sidebar"><span>«</span></div>
+    </div>
+
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
+
+          <h1 id="cli-top">CLI, Build &amp; Cross-Compilation<a class="headerlink" href="#cli-top" title="Permalink">¶</a></h1>
+          <p>The ULang++ compiler is invoked via the single executable <code>ulang++</code> (or its full aliases <code>u++</code> and <code>upp</code>). Invocation syntax: <code>ulang++ &lt;command&gt; [options] &lt;file.upp&gt;</code>.</p>
+
+          <section id="install">
+            <h2>1. Building the Compiler from Source<a class="headerlink" href="#install" title="Permalink">¶</a></h2>
+            <p>The compiler is written in dependency-free C++17 (only <code>g++</code> is required). The build script compiles <code>ulang++</code>, its aliases <code>u++</code>/<code>upp</code>, and the test suite <code>ulang_tests</code>.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Windows (PowerShell)</div>
+              <div class="highlight"><pre data-lang="powershell">powershell -ExecutionPolicy Bypass -File compiler/build.ps1
+.\compiler\build\ulang_tests.exe</pre></div>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Linux (Make)</div>
+              <div class="highlight"><pre data-lang="bash">make -C compiler all lib test
+bash scripts/build_std_so.sh</pre></div>
+            </div>
+          </section>
+
+          <section id="commands">
+            <h2>2. Detailed CLI Commands Reference<a class="headerlink" href="#commands" title="Permalink">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Command</th><th>Syntax</th><th>Exit codes</th><th>Summary</th></tr></thead>
+                <tbody>
+                  <tr><td><a href="#cmd-build"><code>build</code></a></td><td><code>ulang++ build [options] &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Full AOT compilation to native binary</td></tr>
+                  <tr><td><a href="#cmd-run"><code>run</code></a></td><td><code>ulang++ run &lt;file.upp&gt;</code></td><td>program exit code</td><td>Compile to temp binary, run, and auto-cleanup</td></tr>
+                  <tr><td><a href="#cmd-check"><code>check</code></a></td><td><code>ulang++ check &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Lexical, syntactic, and semantic check without codegen</td></tr>
+                  <tr><td><a href="#cmd-ir"><code>ir</code></a></td><td><code>ulang++ ir &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Print three-address Intermediate Representation (IR)</td></tr>
+                  <tr><td><a href="#cmd-parse"><code>parse</code></a></td><td><code>ulang++ parse &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Print Abstract Syntax Tree (AST)</td></tr>
+                  <tr><td><a href="#cmd-lex"><code>lex</code></a></td><td><code>ulang++ lex [--dump] &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Print source token stream</td></tr>
+                  <tr><td><a href="#cmd-help"><code>version</code> / <code>--help-all</code></a></td><td><code>ulang++ version</code>, <code>--help</code>, <code>--help-all</code></td><td><code>0</code> / <code>2</code></td><td>Show compiler version and built-in help</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p><strong>Standard exit codes:</strong> <code>0</code> — success; <code>1</code> — file read error, syntax/type error, or linker failure; <code>2</code> — invalid arguments or unknown CLI option.</p>
+
+            <h3 id="cmd-build">Command <code>build</code> — compile to native binary<a class="headerlink" href="#cmd-build" title="Permalink">¶</a></h3>
+            <p>Runs the full compilation pipeline: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Resolves all <code>use</code> imports, substitutes dunder variables (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code>, etc.) for the chosen target, and writes the final binary directly without any external linker.</p>
+            <ul>
+              <li><code>-o &lt;output&gt;</code> — output file path. Defaults to <code>&lt;name&gt;.exe</code> (Windows), <code>&lt;name&gt;</code> (Linux), or <code>.dll</code>/<code>.so</code> with <code>--dll</code>. Specifying a <code>.dll</code> or <code>.so</code> extension enables shared-library mode automatically.</li>
+              <li><code>--target &lt;target&gt;</code> — target platform (defaults to host: <code>windows/amd64</code> or <code>linux/amd64</code>).</li>
+              <li><code>--arch &lt;arch&gt;</code> — target architecture: <code>x86_64</code> (default), <code>x86_32</code> (or <code>i386</code>), <code>arm64</code> (or <code>aarch64</code>).</li>
+              <li><code>--gui</code> / <code>--no-console</code> — build Windows PE32+ GUI executable (<code>IMAGE_SUBSYSTEM_WINDOWS_GUI</code>, no console window).</li>
+              <li><code>--dll</code> / <code>--shared</code> — build shared library (exports <code>pub</code> symbols, emits <code>.reloc</code> relocation table and <code>DllMain</code>).</li>
+              <li><code>--efi</code> — build bootable UEFI application (<code>EFI_APPLICATION</code>).</li>
+              <li><code>--multiboot</code> — build bootable ELF32 kernel image with Multiboot 1+2 headers for QEMU/GRUB.</li>
+              <li><code>--freestanding</code> — standalone binary with no standard library or CRT runtime.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Examples of ulang++ build</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build app.upp
+ulang++ build -o server.exe app.upp
+ulang++ build --gui -o notepad.exe gui.upp
+ulang++ build --target linux/amd64 -o server_linux app.upp
+ulang++ build --arch arm64 --target linux/arm64 -o server_arm64 app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-run">Command <code>run</code> — compile and run immediately<a class="headerlink" href="#cmd-run" title="Permalink">¶</a></h3>
+            <p>Provides a fast compile-and-run cycle: builds the file into a temporary executable <code>temp_ulang_run.exe</code> (Windows) or <code>./temp_ulang_run</code> (Linux), automatically adds stdlib DLL directories (<code>result/std/</code>, etc.) to <code>PATH</code> / <code>LD_LIBRARY_PATH</code>, executes it, returns its exit code, and deletes the temporary executable afterwards.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Run a script in one step</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ run examples/hello.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-check">Command <code>check</code> — fast syntax &amp; type check<a class="headerlink" href="#cmd-check" title="Permalink">¶</a></h3>
+            <p>Performs tokenization, AST parsing, <code>use</code> import resolution, and full static typechecking (<code>typecheck::Checker</code>) without IR lowering or machine code generation. Ideal for fast editor diagnostics, CI scripts, and refactoring large projects.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Example output of check</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ check app.upp
+# Output on success:
+# OK: app.upp passed typecheck</pre></div>
+            </div>
+
+            <h3 id="cmd-ir">Command <code>ir</code> — inspect Intermediate Representation<a class="headerlink" href="#cmd-ir" title="Permalink">¶</a></h3>
+            <p>Runs parsing, typechecking, and AST-to-IR lowering (<code>ir::lower</code>), then prints a human-readable dump of every function, basic block, and virtual register (<code>v0:i64</code>, <code>const_int</code>, <code>const_str</code>, <code>call</code>, <code>branch</code>, <code>ret</code>). Essential for compiler debugging, verifying dunder substitutions, and inspecting generated operations.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Example output of ulang++ ir</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ ir app.upp
+# Sample output:
+# fn @main() -> i64 {
+# entry_0:
+#   v0:ptr = const_str "2.4.4"
+#   call @ulang_println(v0:ptr)
+#   v1:i64 = const_int 0
+#   ret v1:i64
+# }</pre></div>
+            </div>
+
+            <h3 id="cmd-parse">Command <code>parse</code> — print Abstract Syntax Tree (AST)<a class="headerlink" href="#cmd-parse" title="Permalink">¶</a></h3>
+            <p>Tokenizes and parses the source file without resolving imports or running typechecking, printing the constructed AST via <code>prog-&gt;toString()</code>. Reports syntax diagnostics with line, column, and recovery hints on malformed input.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Debugging the parser</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ parse app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-lex">Command <code>lex</code> — tokenize source file<a class="headerlink" href="#cmd-lex" title="Permalink">¶</a></h3>
+            <p>Runs only the lexical analyzer (<code>lexer::Lexer</code>) and outputs every recognized token with line/column coordinates and literal text. Supports <code>--dump</code>, which emits a tab-separated table <code>KIND\tLINE\tCOL\tHEX_BYTES</code> (useful for automated tests and spotting invisible characters/BOM).</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Modes of lex command</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ lex app.upp
+ulang++ lex --dump app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-help">Commands <code>version</code>, <code>--help</code> &amp; <code>--help-all</code><a class="headerlink" href="#cmd-help" title="Permalink">¶</a></h3>
+            <ul>
+              <li><code>ulang++ version</code> or <code>ulang++ --version</code> — prints the exact compiler version (<code>ULang++ 2.4.4</code>) and exits with code <code>0</code>.</li>
+              <li><code>ulang++ help</code> / <code>-h</code> / <code>--help</code> — concise command summary.</li>
+              <li><code>ulang++ --help-all</code> — full built-in help covering every command, flag, 12 targets, architectures, optimization passes, and usage examples.</li>
+            </ul>
+          </section>
+
+          <section id="targets">
+            <h2>3. Target Platforms &amp; Architectures<a class="headerlink" href="#targets" title="Permalink">¶</a></h2>
+            <p>Built-in linkers (<code>pe_writer</code>, <code>pe_arm64_writer</code>, <code>efi_writer</code>, <code>elf_writer</code>, <code>elf32_writer</code>, <code>elf64_arm64_writer</code>) emit binary formats directly with no external toolchain needed.</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th><code>--target</code></th><th>Format</th><th>Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td><code>windows/amd64</code></td><td>PE32+ (x86-64)</td><td>Windows 64-bit <code>.exe</code> / <code>.dll</code></td></tr>
+                  <tr><td><code>windows/arm64</code></td><td>PE32+ (ARM64)</td><td>Windows on ARM64</td></tr>
+                  <tr><td><code>linux/amd64</code></td><td>ELF64 (x86-64)</td><td>Linux x86-64 binaries and <code>.so</code></td></tr>
+                  <tr><td><code>linux/arm64</code></td><td>ELF64 (AArch64)</td><td>Linux ARM64</td></tr>
+                  <tr><td><code>windows/amd64/efi</code></td><td>PE32+ EFI</td><td>UEFI application x86-64</td></tr>
+                  <tr><td><code>windows/arm64/efi</code></td><td>PE32+ EFI ARM64</td><td>UEFI application ARM64</td></tr>
+                  <tr><td><code>linux/amd64/multiboot</code></td><td>ELF32 + Multiboot 1+2</td><td>x86-64 OS kernel for QEMU/GRUB</td></tr>
+                  <tr><td><code>linux/arm64/multiboot</code></td><td>ELF64 Kernel</td><td>ARM64 kernel image</td></tr>
+                  <tr><td><code>linux/amd64/freestanding</code></td><td>Freestanding ELF</td><td>Standalone binary without stdlib/CRT</td></tr>
+                  <tr><td><code>linux/arm64/freestanding</code></td><td>Freestanding ELF</td><td>Standalone ARM64 binary without stdlib/CRT</td></tr>
+                  <tr><td><code>windows/amd64/freestanding</code></td><td>Freestanding PE</td><td>Standalone x86-64 PE without stdlib/CRT</td></tr>
+                  <tr><td><code>windows/arm64/freestanding</code></td><td>Freestanding PE</td><td>Standalone ARM64 PE without stdlib/CRT</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="dll">
+            <h2>4. Building Shared Libraries (<code>--dll</code>)<a class="headerlink" href="#dll" title="Permalink">¶</a></h2>
+            <p>The <code>--dll</code> flag (or <code>.dll</code>/<code>.so</code> extension on <code>-o</code>) exports all module functions marked with <code>pub</code>. On Windows it builds a full PE32+ DLL with an Export Address Table (EAT), <code>.reloc</code> section, and <code>DllMain</code> entry point.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Exporting functions into DLL / .so</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build --dll -o math_ext.dll math_ext.upp
+ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></div>
+            </div>
+          </section>
+
+          <section id="pkg">
+            <h2>5. Package Manager <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Permalink">¶</a></h2>
+            <p>Local offline library installer from <code>tools/lib_installer.upp</code> (no remote servers required). Installs multi-module packages into <code>ProgramData/ULangLibs/libs/</code> (Windows) or <code>/var/lib/ULangLibs/libs/</code> (Linux), automatically compiling native <code>.dll</code>/<code>.so</code> modules.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Building and running ulang-lib</div>
+              <div class="highlight"><pre data-lang="bash"># Build the ulang-lib CLI tool
+ulang++ build -o ulang-lib tools/lib_installer.upp
+
+# Install, list, and uninstall a local package with ulang.pkg manifest
+ulang-lib install ./my_pkg_dir
+ulang-lib list
+ulang-lib uninstall my_pkg</pre></div>
+            </div>
+          </section>
+
+          <section id="pipeline">
+            <h2>6. Compilation Pipeline<a class="headerlink" href="#pipeline" title="Permalink">¶</a></h2>
+            <ol>
+              <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — tokenization, unit suffixes, strings, and quotes.</li>
+              <li><strong>Parser</strong> (<code>compiler/src/parser/</code>) — AST construction.</li>
+              <li><strong>Module Resolver</strong> (<code>compiler/src/mod/</code>) — loads <code>std.*</code>, local modules, <code>ULangLibs</code>, and DLL/SO binaries.</li>
+              <li><strong>Typechecker</strong> (<code>compiler/src/typecheck/</code>) — type inference, union narrowing, dunder constants, and overload resolution.</li>
+              <li><strong>IR Lowering &amp; Optimizer</strong> (<code>compiler/src/ir/</code>) — SSA-like IR generation, generic monomorphization, bounds checks, and 9 optimization passes.</li>
+              <li><strong>Codegen &amp; Native Linker</strong> (<code>compiler/src/codegen/</code>, <code>compiler/src/link/</code>) — x64/x86/ARM64 machine code emission and PE/ELF/EFI/Multiboot linking.</li>
+            </ol>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="related bottom-related" role="navigation" aria-label="Bottom navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="osdev.html">next</a></li>
+      <li class="right"><a href="examples.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="cli.html">CLI &amp; Compilation</a></li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    <a class="footer-github" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <span>GitHub: ulangpp/ULang-</span>
+    </a>
+    <span>© Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+  </div>
+
+  <script src="../assets/js/stdlib-data.js"></script>
+  <script src="../assets/js/examples-data.js"></script>
+  <script src="../assets/js/i18n-en.js"></script>
+  <script src="../assets/js/app.js"></script>
+</body>
+</html>

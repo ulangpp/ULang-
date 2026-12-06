@@ -2,6 +2,89 @@
 (function () {
   "use strict";
 
+  const LANG = document.documentElement.lang === "en" ? "en" : "ru";
+  const IS_EN = LANG === "en";
+
+  const UI = IS_EN
+    ? {
+        copy: "Copy",
+        searchResults: "Search results",
+        close: "Close",
+        noMatches: "No matches found.",
+        stdlibSuffix: "standard library module",
+        examplePrefix: "Example",
+        modulesCount: function (a, b) { return "Modules: " + a + " of " + b; },
+        programsCount: function (a, b) { return "Programs: " + a + " of " + b; },
+        noteTitle: "Note",
+        noModulesFound: "No modules matched the filter.",
+        noProgramsFound: "No programs matched the filter.",
+        colSig: "Function / Constant",
+        colDoc: "Description",
+        typesLabel: "Structs & types:",
+        exampleUsage: "Usage example",
+        linkToSection: "Link to this section",
+        linkTitle: "Permalink",
+        expectedOutput: "Expected output",
+        expandSidebar: "Expand sidebar",
+        collapseSidebar: "Collapse sidebar"
+      }
+    : {
+        copy: "Копировать",
+        searchResults: "Результаты поиска",
+        close: "Закрыть",
+        noMatches: "Совпадений не найдено.",
+        stdlibSuffix: "модуль стандартной библиотеки",
+        examplePrefix: "Пример",
+        modulesCount: function (a, b) { return "Модулей: " + a + " из " + b; },
+        programsCount: function (a, b) { return "Программ: " + a + " из " + b; },
+        noteTitle: "Примечание",
+        noModulesFound: "Модули по заданному фильтру не найдены.",
+        noProgramsFound: "Программы не найдены.",
+        colSig: "Функция / Константа",
+        colDoc: "Описание",
+        typesLabel: "Структуры и типы:",
+        exampleUsage: "Пример использования",
+        linkToSection: "Ссылка на этот раздел",
+        linkTitle: "Ссылка",
+        expectedOutput: "Ожидаемый вывод",
+        expandSidebar: "Развернуть боковую панель",
+        collapseSidebar: "Свернуть боковую панель"
+      };
+
+  function applyEnglishDataOverlay() {
+    if (!IS_EN || !window.ULANG_I18N_EN) return;
+    const en = window.ULANG_I18N_EN;
+    if (Array.isArray(window.ULANG_STDLIB) && en.stdlib) {
+      window.ULANG_STDLIB.forEach(function (m) {
+        const t = en.stdlib[m.name];
+        if (!t) return;
+        if (t.desc) m.desc = t.desc;
+        if (t.notes) m.notes = t.notes;
+        if (Array.isArray(t.docs) && Array.isArray(m.funcs)) {
+          m.funcs.forEach(function (fn, idx) {
+            if (typeof fn === "object" && fn !== null && t.docs[idx]) {
+              fn.doc = t.docs[idx];
+            }
+          });
+        }
+      });
+    }
+    if (Array.isArray(window.ULANG_EXAMPLES) && en.examples) {
+      window.ULANG_EXAMPLES.forEach(function (ex) {
+        const t = en.examples[ex.id];
+        if (!t) return;
+        if (t.title) ex.title = t.title;
+        if (t.desc) ex.desc = t.desc;
+      });
+    }
+    if (window.ULANG_STDLIB_EXAMPLES && en.stdlibExamples) {
+      Object.keys(en.stdlibExamples).forEach(function (k) {
+        window.ULANG_STDLIB_EXAMPLES[k] = en.stdlibExamples[k];
+      });
+    }
+  }
+  applyEnglishDataOverlay();
+
   const SVG = {
     copy: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     check: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>'
@@ -200,7 +283,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "copybutton";
-        btn.title = "Копировать";
+        btn.title = UI.copy;
         btn.innerHTML = SVG.copy;
         btn.addEventListener("click", function () {
           navigator.clipboard.writeText(pre.dataset.raw || pre.textContent).then(function () {
@@ -219,34 +302,63 @@
 
   // === Inline Sphinx Search ===
   function buildIndex() {
-    const items = [
-      { title: "Язык: Структура и синтаксис блоков", sub: "language.html#structure", url: "language.html#structure" },
-      { title: "Язык: Переменные, const и constexpr", sub: "language.html#variables", url: "language.html#variables" },
-      { title: "Язык: Строки, кавычки (\", ', ''', \"\"\", `, r, f)", sub: "language.html#strings-quotes", url: "language.html#strings-quotes" },
-      { title: "Язык: Числа и суффиксы (ms, s, KB, MB, GB)", sub: "language.html#numbers-suffixes", url: "language.html#numbers-suffixes" },
-      { title: "Язык: Скобки ({}, (), [], <>) и пунктуация", sub: "language.html#brackets-syntax", url: "language.html#brackets-syntax" },
-      { title: "Язык: Dunder-переменные (__version__, __os__, __line__, ...)", sub: "language.html#dunder", url: "language.html#dunder" },
-      { title: "Язык: Система типов и Union types", sub: "language.html#types", url: "language.html#types" },
-      { title: "Язык: Операторы и потоки (?>>>, >>, ..=)", sub: "language.html#operators", url: "language.html#operators" },
-      { title: "Язык: Условия (if, elif, else, match)", sub: "language.html#conditions", url: "language.html#conditions" },
-      { title: "Язык: Циклы (for, foreach, while, loop, break, continue)", sub: "language.html#loops", url: "language.html#loops" },
-      { title: "Язык: Функции, Generics [T], перегрузка и TCO", sub: "language.html#functions", url: "language.html#functions" },
-      { title: "Язык: Структуры, классы, интерфейсы и операторы", sub: "language.html#oop", url: "language.html#oop" },
-      { title: "Язык: Ресурсы (defer/RAII) и try/catch/finally", sub: "language.html#errors", url: "language.html#errors" },
-      { title: "Язык: Модули, пакеты и DLL/.so", sub: "language.html#modules", url: "language.html#modules" },
-      { title: "Язык: Встроенные функции и __макросы__", sub: "language.html#builtins", url: "language.html#builtins" },
-      { title: "Язык: Оптимизации IR", sub: "language.html#optimizer", url: "language.html#optimizer" },
-      { title: "CLI: Установка, команды build/run/check/ir/parse/lex", sub: "cli.html#commands", url: "cli.html#commands" },
-      { title: "CLI: Целевые платформы и архитектуры", sub: "cli.html#targets", url: "cli.html#targets" },
-      { title: "CLI: Сборка DLL и пакетный менеджер ulang-lib", sub: "cli.html#pkg", url: "cli.html#pkg" },
-      { title: "OS Dev: Multiboot 1+2, VGA 0xB8000, COM1 0x3F8", sub: "osdev.html#boot", url: "osdev.html#boot" },
-      { title: "OS Dev: Ring-0 интринсики std.cpu и MMIO", sub: "osdev.html#intrinsics", url: "osdev.html#intrinsics" },
-      { title: "OS Dev: UEFI приложения (--efi) и QEMU", sub: "osdev.html#uefi", url: "osdev.html#uefi" }
-    ];
+    const items = IS_EN
+      ? [
+          { title: "Language: Program structure & block syntax", sub: "language.html#structure", url: "language.html#structure" },
+          { title: "Language: Variables, const & constexpr", sub: "language.html#variables", url: "language.html#variables" },
+          { title: "Language: Strings, quotes (\", ', ''', \"\"\", `, r, f)", sub: "language.html#strings-quotes", url: "language.html#strings-quotes" },
+          { title: "Language: Numbers & suffixes (ms, s, KB, MB, GB)", sub: "language.html#numbers-suffixes", url: "language.html#numbers-suffixes" },
+          { title: "Language: Brackets ({}, (), [], <>) & delimiters", sub: "language.html#brackets-syntax", url: "language.html#brackets-syntax" },
+          { title: "Language: Dunder variables (__version__, __os__, __line__, ...)", sub: "language.html#dunder", url: "language.html#dunder" },
+          { title: "Language: Type system & Union types", sub: "language.html#types", url: "language.html#types" },
+          { title: "Language: Operators & streams (?>>>, >>, ..=)", sub: "language.html#operators", url: "language.html#operators" },
+          { title: "Language: Conditions (if, elif, else, match)", sub: "language.html#conditions", url: "language.html#conditions" },
+          { title: "Language: Loops (for, foreach, while, loop, break, continue)", sub: "language.html#loops", url: "language.html#loops" },
+          { title: "Language: Functions, Generics [T], overloading & TCO", sub: "language.html#functions", url: "language.html#functions" },
+          { title: "Language: Structs, classes, interfaces & operators", sub: "language.html#oop", url: "language.html#oop" },
+          { title: "Language: Pipelines, background tasks & async/await", sub: "language.html#concurrency", url: "language.html#concurrency" },
+          { title: "Language: Exception handling (try / catch / finally / throw)", sub: "language.html#async-try-catch", url: "language.html#async-try-catch" },
+          { title: "Language: Memory (std.mem), defer & RAII destructors", sub: "language.html#errors", url: "language.html#errors" },
+          { title: "Language: Modules, packages & DLL/.so", sub: "language.html#modules", url: "language.html#modules" },
+          { title: "Language: Builtin functions", sub: "language.html#builtins", url: "language.html#builtins" },
+          { title: "Language: IR Optimizer passes", sub: "language.html#optimizer", url: "language.html#optimizer" },
+          { title: "CLI: Build, commands (build/run/check/ir/parse/lex)", sub: "cli.html#commands", url: "cli.html#commands" },
+          { title: "CLI: Target platforms & architectures", sub: "cli.html#targets", url: "cli.html#targets" },
+          { title: "CLI: Shared libraries (--dll) & ulang-lib packages", sub: "cli.html#pkg", url: "cli.html#pkg" },
+          { title: "OS Dev: Multiboot 1+2, VGA 0xB8000, COM1 0x3F8", sub: "osdev.html#boot", url: "osdev.html#boot" },
+          { title: "OS Dev: Ring-0 intrinsics std.cpu (incl. ud2) & MMIO", sub: "osdev.html#intrinsics", url: "osdev.html#intrinsics" },
+          { title: "OS Dev: UEFI applications (--efi) & QEMU", sub: "osdev.html#uefi", url: "osdev.html#uefi" }
+        ]
+      : [
+          { title: "Язык: Структура и синтаксис блоков", sub: "language.html#structure", url: "language.html#structure" },
+          { title: "Язык: Переменные, const и constexpr", sub: "language.html#variables", url: "language.html#variables" },
+          { title: "Язык: Строки, кавычки (\", ', ''', \"\"\", `, r, f)", sub: "language.html#strings-quotes", url: "language.html#strings-quotes" },
+          { title: "Язык: Числа и суффиксы (ms, s, KB, MB, GB)", sub: "language.html#numbers-suffixes", url: "language.html#numbers-suffixes" },
+          { title: "Язык: Скобки ({}, (), [], <>) и пунктуация", sub: "language.html#brackets-syntax", url: "language.html#brackets-syntax" },
+          { title: "Язык: Dunder-переменные (__version__, __os__, __line__, ...)", sub: "language.html#dunder", url: "language.html#dunder" },
+          { title: "Язык: Система типов и Union types", sub: "language.html#types", url: "language.html#types" },
+          { title: "Язык: Операторы и потоки (?>>>, >>, ..=)", sub: "language.html#operators", url: "language.html#operators" },
+          { title: "Язык: Условия (if, elif, else, match)", sub: "language.html#conditions", url: "language.html#conditions" },
+          { title: "Язык: Циклы (for, foreach, while, loop, break, continue)", sub: "language.html#loops", url: "language.html#loops" },
+          { title: "Язык: Функции, Generics [T], перегрузка и TCO", sub: "language.html#functions", url: "language.html#functions" },
+          { title: "Язык: Структуры, классы, интерфейсы и операторы", sub: "language.html#oop", url: "language.html#oop" },
+          { title: "Язык: Конвейеры, ba/wait и асинхронность", sub: "language.html#concurrency", url: "language.html#concurrency" },
+          { title: "Язык: Обработка ошибок (try / catch / finally / throw)", sub: "language.html#async-try-catch", url: "language.html#async-try-catch" },
+          { title: "Язык: Ресурсы (defer/RAII) и память", sub: "language.html#errors", url: "language.html#errors" },
+          { title: "Язык: Модули, пакеты и DLL/.so", sub: "language.html#modules", url: "language.html#modules" },
+          { title: "Язык: Встроенные функции", sub: "language.html#builtins", url: "language.html#builtins" },
+          { title: "Язык: Оптимизации IR", sub: "language.html#optimizer", url: "language.html#optimizer" },
+          { title: "CLI: Установка, команды build/run/check/ir/parse/lex", sub: "cli.html#commands", url: "cli.html#commands" },
+          { title: "CLI: Целевые платформы и архитектуры", sub: "cli.html#targets", url: "cli.html#targets" },
+          { title: "CLI: Сборка DLL и пакетный менеджер ulang-lib", sub: "cli.html#pkg", url: "cli.html#pkg" },
+          { title: "OS Dev: Multiboot 1+2, VGA 0xB8000, COM1 0x3F8", sub: "osdev.html#boot", url: "osdev.html#boot" },
+          { title: "OS Dev: Ring-0 интринсики std.cpu (вкл. ud2) и MMIO", sub: "osdev.html#intrinsics", url: "osdev.html#intrinsics" },
+          { title: "OS Dev: UEFI приложения (--efi) и QEMU", sub: "osdev.html#uefi", url: "osdev.html#uefi" }
+        ];
     if (Array.isArray(window.ULANG_STDLIB)) {
       window.ULANG_STDLIB.forEach(function (m) {
         items.push({
-          title: m.name + " — модуль стандартной библиотеки",
+          title: m.name + " — " + UI.stdlibSuffix,
           sub: m.desc.slice(0, 100),
           url: "stdlib.html?q=" + encodeURIComponent(m.name)
         });
@@ -255,7 +367,7 @@
     if (Array.isArray(window.ULANG_EXAMPLES)) {
       window.ULANG_EXAMPLES.forEach(function (ex) {
         items.push({
-          title: "Пример: " + ex.title,
+          title: UI.examplePrefix + ": " + ex.title,
           sub: ex.cmd,
           url: "examples.html#" + ex.id
         });
@@ -282,10 +394,10 @@
       }).slice(0, 20);
 
       let html = '<div style="display:flex;justify-content:space-between;align-items:center">' +
-        '<strong>Результаты поиска: «' + escHtml(qRaw) + '» (' + hits.length + ')</strong>' +
-        '<button type="button" class="classic-tab" id="close-search-box">Закрыть</button></div>';
+        '<strong>' + UI.searchResults + ': "' + escHtml(qRaw) + '" (' + hits.length + ')</strong>' +
+        '<button type="button" class="classic-tab" id="close-search-box">' + UI.close + '</button></div>';
       if (!hits.length) {
-        html += "<p>Совпадений не найдено.</p>";
+        html += "<p>" + UI.noMatches + "</p>";
       } else {
         html += '<ul class="search">' + hits.map(function (h) {
           return '<li><a href="' + h.url + '">' + escHtml(h.title) + '</a> — <span>' + escHtml(h.sub) + "</span></li>";
@@ -335,9 +447,9 @@
           });
       });
 
-      if (countEl) countEl.textContent = "Модулей: " + list.length + " из " + window.ULANG_STDLIB.length;
+      if (countEl) countEl.textContent = UI.modulesCount(list.length, window.ULANG_STDLIB.length);
       if (!list.length) {
-        container.innerHTML = '<div class="admonition note"><p class="admonition-title">Примечание</p><p>Модули по заданному фильтру не найдены.</p></div>';
+        container.innerHTML = '<div class="admonition note"><p class="admonition-title">' + UI.noteTitle + '</p><p>' + UI.noModulesFound + '</p></div>';
         return;
       }
 
@@ -350,24 +462,24 @@
             escHtml(fn.doc || "") + "</td></tr>";
         }).join("");
         const sigTable = '<div class="responsive-table__container"><table class="docutils stdlib-table">' +
-          '<thead><tr><th>Функция / Константа</th><th>Описание</th></tr></thead>' +
+          '<thead><tr><th>' + UI.colSig + '</th><th>' + UI.colDoc + '</th></tr></thead>' +
           "<tbody>" + sigRows + "</tbody></table></div>";
         const structsHtml = Array.isArray(m.structs) && m.structs.length
-          ? '<p style="margin:6px 0 8px"><strong>Структуры и типы:</strong> ' +
+          ? '<p style="margin:6px 0 8px"><strong>' + UI.typesLabel + '</strong> ' +
             m.structs.map(function (st) { return "<code>" + escHtml(st) + "</code>"; }).join(", ") + "</p>"
           : "";
         const notesHtml = m.notes
-          ? '<div class="admonition note"><p class="admonition-title">Примечание</p><p>' + escHtml(m.notes) + "</p></div>"
+          ? '<div class="admonition note"><p class="admonition-title">' + UI.noteTitle + '</p><p>' + escHtml(m.notes) + "</p></div>"
           : "";
         const exCode = m.example || (window.ULANG_STDLIB_EXAMPLES && window.ULANG_STDLIB_EXAMPLES[m.name]) || "";
         const ex = exCode
-          ? '<div class="highlight-block"><div class="code-block-caption">Пример использования: ' + escHtml(m.name) + '</div>' +
+          ? '<div class="highlight-block"><div class="code-block-caption">' + UI.exampleUsage + ': ' + escHtml(m.name) + '</div>' +
             '<div class="highlight"><pre data-lang="ulang">' + escHtml(exCode) + "</pre></div></div>"
           : "";
         const slug = "mod-" + m.name.replace(/[^a-zA-Z0-9]/g, "-");
         return '<dl class="py module" id="' + escHtml(slug) + '">' +
           '<dt><code>' + escHtml(m.name) + '</code> <span class="mod-meta">[' + escHtml(m.source) + ', ' + m.funcs.length + ' API]</span>' +
-          '<a class="headerlink" href="#' + escHtml(slug) + '" title="Ссылка на этот раздел">¶</a></dt>' +
+          '<a class="headerlink" href="#' + escHtml(slug) + '" title="' + UI.linkToSection + '">¶</a></dt>' +
           '<dd><p class="mod-desc">' + escHtml(m.desc) + "</p>" + structsHtml + sigTable + notesHtml + ex + "</dd></dl>";
       }).join("");
 
@@ -414,22 +526,22 @@
           ex.tags.some(function (t) { return t.toLowerCase().includes(q); });
       });
 
-      if (countEl) countEl.textContent = "Программ: " + list.length + " из " + window.ULANG_EXAMPLES.length;
+      if (countEl) countEl.textContent = UI.programsCount(list.length, window.ULANG_EXAMPLES.length);
       if (!list.length) {
-        container.innerHTML = '<div class="admonition note"><p class="admonition-title">Примечание</p><p>Программы не найдены.</p></div>';
+        container.innerHTML = '<div class="admonition note"><p class="admonition-title">' + UI.noteTitle + '</p><p>' + UI.noProgramsFound + '</p></div>';
         return;
       }
 
       container.innerHTML = list.map(function (ex) {
         return '<section id="' + escHtml(ex.id) + '" style="margin-bottom:24px">' +
-          '<h2>' + escHtml(ex.title) + '<a class="headerlink" href="#' + escHtml(ex.id) + '" title="Ссылка">¶</a></h2>' +
+          '<h2>' + escHtml(ex.title) + '<a class="headerlink" href="#' + escHtml(ex.id) + '" title="' + UI.linkTitle + '">¶</a></h2>' +
           '<p>' + escHtml(ex.desc) + ' <code>[' + escHtml(ex.tags.join(", ")) + ']</code></p>' +
           '<div class="highlight-block">' +
             '<div class="code-block-caption">' + escHtml(ex.cmd) + '</div>' +
             '<div class="highlight"><pre data-lang="ulang">' + escHtml(ex.code) + '</pre></div>' +
           '</div>' +
           '<div class="highlight-block">' +
-            '<div class="code-block-caption">Ожидаемый вывод</div>' +
+            '<div class="code-block-caption">' + UI.expectedOutput + '</div>' +
             '<div class="highlight"><pre>' + escHtml(ex.output) + '</pre></div>' +
           '</div>' +
         '</section>';
@@ -553,13 +665,32 @@
       });
     });
 
+    document.querySelectorAll(".lang-selector").forEach(function (sel) {
+      sel.value = LANG;
+      sel.addEventListener("change", function () {
+        const targetLang = sel.value === "en" ? "en" : "ru";
+        localStorage.setItem("ulang-docs-lang", targetLang);
+        if (targetLang === LANG) return;
+        const path = window.location.pathname;
+        let file = path.substring(path.lastIndexOf("/") + 1);
+        if (!file || !file.endsWith(".html")) file = "index.html";
+        const search = window.location.search || "";
+        const hash = window.location.hash || "";
+        if (targetLang === "en") {
+          window.location.href = (IS_EN ? "" : "en/") + file + search + hash;
+        } else {
+          window.location.href = (IS_EN ? "../" : "") + file + search + hash;
+        }
+      });
+    });
+
     const sidebar = document.querySelector("div.sphinxsidebar");
     const sbBtn = document.getElementById("sidebarbutton");
     if (sidebar && sbBtn) {
       sbBtn.addEventListener("click", function () {
         const collapsed = sidebar.classList.toggle("collapsed");
         sbBtn.querySelector("span").textContent = collapsed ? "»" : "«";
-        sbBtn.title = collapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+        sbBtn.title = collapsed ? UI.expandSidebar : UI.collapseSidebar;
       });
     }
 

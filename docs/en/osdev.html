@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bare-metal, OS Dev &amp; UEFI — ULang++ 2.4.4 Documentation</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="../assets/icon.png" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Search..."><input type="submit" value="Go"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Menu">Menu</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Navigation</h3>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="language.html">Language Reference</a></li>
+        <li><a href="stdlib.html">Standard Library</a></li>
+        <li><a href="examples.html">Code Examples</a></li>
+        <li><a href="cli.html">CLI &amp; Compilation</a></li>
+        <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+      </ul>
+      <label class="theme-selector-label">Theme:
+        <select class="theme-selector">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="theme-selector-label">Language:
+        <select class="lang-selector" aria-label="Language selector">
+          <option value="ru">Русский</option>
+          <option value="en" selected>English</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="related top-related" role="navigation" aria-label="Related navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="cli.html">previous</a></li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Quick search">
+          <input type="submit" value="Go">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Language:
+          <select class="lang-selector" aria-label="Language selector">
+            <option value="ru">Русский</option>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+        <div>Theme:
+          <select class="theme-selector" aria-label="Theme selector">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Main navigation">
+      <div class="sphinxsidebarwrapper">
+        <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
+        <h3>Table of Contents</h3>
+        <ul>
+          <li><a href="#boot">1. Multiboot 1+2 Boot Path</a></li>
+          <li><a href="#intrinsics">2. Ring-0 Intrinsics (std.cpu &amp; ud2)</a></li>
+          <li><a href="#drivers">3. Hardware Drivers &amp; Interrupts</a></li>
+          <li><a href="#uefi">4. UEFI Applications (--efi)</a></li>
+          <li><a href="#qemu">5. Testing in QEMU</a></li>
+        </ul>
+        <h3>Previous topic</h3>
+        <p class="topless"><a href="cli.html">← CLI &amp; Compilation</a></p>
+      </div>
+      <div id="sidebarbutton" title="Collapse sidebar"><span>«</span></div>
+    </div>
+
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
+
+          <h1 id="osdev-top">Bare-metal, OS Dev &amp; UEFI<a class="headerlink" href="#osdev-top" title="Permalink">¶</a></h1>
+
+          <section id="boot">
+            <h2>1. Multiboot 1+2 Boot Path<a class="headerlink" href="#boot" title="Permalink">¶</a></h2>
+            <p>The <code>--target linux/amd64/multiboot</code> (or <code>--target freestanding-elf</code>) flag emits an ELF32 (<code>EM_386</code>) image containing Multiboot 1 (<code>0x1BADB002</code>) and Multiboot 2 headers, a flat 64-bit GDT, a 32-bit to 64-bit Long Mode trampoline (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping of the first 8 MB, a free-list heap allocator, and <code>println()</code> output routed to both VGA (<code>0xB8000</code>) and COM1 (<code>0x3F8</code>).</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">kernel.upp</div>
+              <div class="highlight"><pre data-lang="ulang">use std.cpu
+use std.vga
+
+func kernel_main() {
+    cpu.cli()
+    attr := vga.make_color(14, 1)
+    vga.clear_screen(attr)
+    println("Hello from ULang++ Ring-0 Kernel!")
+
+    loop {
+        cpu.hlt()
+    }
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="intrinsics">
+            <h2>2. Ring-0 Intrinsics: <code>std.cpu</code> and <code>std.mem</code><a class="headerlink" href="#intrinsics" title="Permalink">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Category</th><th>Intrinsics</th><th>Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td>CPU Control</td><td><code>cli()</code>, <code>sti()</code>, <code>hlt()</code>, <code>pause()</code>, <code>ud2()</code></td><td>Direct CPU instructions (<code>ud2</code>: emits <code>0x0F 0x0B</code> #UD trap on x86-64, <code>nop</code> on ARM64)</td></tr>
+                  <tr><td>I/O Ports</td><td><code>in8/16/32(port)</code>, <code>out8/16/32(port, val)</code></td><td>x86 Port-mapped I/O (<code>DX</code>)</td></tr>
+                  <tr><td>Control Registers &amp; MSR</td><td><code>read/write_cr0/cr3/cr4</code>, <code>read_cr2</code>, <code>invlpg</code>, <code>rdmsr/wrmsr</code></td><td>Paging, TLB flush, and Model-Specific Registers</td></tr>
+                  <tr><td>Tables &amp; Ring-3</td><td><code>lgdt</code>, <code>lidt</code>, <code>ltr</code>, <code>cpuid</code>, <code>iret</code>, <code>swapgs</code>, <code>sysretq</code>, <code>enter_userspace</code></td><td>Descriptor tables and transition to user mode</td></tr>
+                  <tr><td>ARM64 EL1</td><td><code>dsb</code>, <code>dmb</code>, <code>isb</code>, <code>wfi</code>, <code>read/write_vbar_el1</code>, <code>ttbr0/1_el1</code></td><td>AArch64 kernel system registers and barriers</td></tr>
+                  <tr><td>MMIO</td><td><code>mem.read_u8/16/32/64(addr, off)</code>, <code>mem.write_u8/16/32/64</code></td><td>Direct reads and writes at linear/MMIO addresses</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title">Hardware Fault Trap: <code>cpu.ud2()</code></p>
+              <p><code>std.cpu.ud2() -> null</code> lowers to IR opcode <code>cpu_ud2</code> (<code>Op::CpuUD2</code>). On <code>x86_64</code> it emits the 2-byte undefined instruction <code>0x0F 0x0B</code> (<code>ud2</code>), triggering an Invalid Opcode (<code>#UD</code>, vector 6) exception — useful for kernel panic paths, unreachable assertions, or IDT fault handler testing. On <code>arm64</code> it emits <code>nop</code>.</p>
+            </div>
+          </section>
+
+          <section id="drivers">
+            <h2>3. Hardware Modules &amp; Interrupts<a class="headerlink" href="#drivers" title="Permalink">¶</a></h2>
+            <ul>
+              <li><code>std.vga</code>, <code>std.serial</code>, <code>std.keyboard</code> — 80x25 VGA text buffer, UART serial port, and PS/2 Set-1 scancodes.</li>
+              <li><code>std.idt</code>, <code>std.pic</code>, <code>std.pit</code> — IDT gate descriptors, 8259 PIC remapping, and PIT timer configuration.</li>
+              <li><code>std.pci</code>, <code>std.bitmap</code>, <code>std.fat32</code>, <code>std.iso9660</code>, <code>std.elf_loader</code> — PCI config probing, PMM bitmaps, and FS/ELF header parsers.</li>
+            </ul>
+          </section>
+
+          <section id="uefi">
+            <h2>4. UEFI Applications (<code>--efi</code>)<a class="headerlink" href="#uefi" title="Permalink">¶</a></h2>
+            <div class="highlight-block">
+              <div class="code-block-caption">Building an EFI_APPLICATION</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build --efi -o bootx64.efi uefi_app.upp
+ulang++ build --target windows/arm64/efi -o bootaa64.efi uefi_app.upp</pre></div>
+            </div>
+          </section>
+
+          <section id="qemu">
+            <h2>5. Building &amp; Running in QEMU<a class="headerlink" href="#qemu" title="Permalink">¶</a></h2>
+            <div class="highlight-block">
+              <div class="code-block-caption">Booting a Multiboot kernel in QEMU</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
+
+# Smoke test from the repository:
+bash scripts/test_boot.sh</pre></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="related bottom-related" role="navigation" aria-label="Bottom navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="cli.html">previous</a></li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    <a class="footer-github" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <span>GitHub: ulangpp/ULang-</span>
+    </a>
+    <span>© Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+  </div>
+
+  <script src="../assets/js/stdlib-data.js"></script>
+  <script src="../assets/js/examples-data.js"></script>
+  <script src="../assets/js/i18n-en.js"></script>
+  <script src="../assets/js/app.js"></script>
+</body>
+</html>

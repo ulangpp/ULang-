@@ -132,6 +132,12 @@ func main() -> int {
 }`,
   "std.cpu": `use std.cpu
 
+func kernel_panic(halt_now: bool) {
+    if halt_now {
+        cpu.ud2() // Raises #UD (0x0F 0x0B) on x86-64, nop on ARM64
+    }
+}
+
 func kernel_main() {
     cpu.cli()
     eax := cpu.cpuid_eax(0, 0)

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ULang++ 2.4.4 Documentation</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="../assets/icon.png" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Search..."><input type="submit" value="Go"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Menu">Menu</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Documentation</h3>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="language.html">Language Reference</a></li>
+        <li><a href="stdlib.html">Standard Library</a></li>
+        <li><a href="examples.html">Code Examples (33)</a></li>
+        <li><a href="cli.html">CLI &amp; Cross-Compilation</a></li>
+        <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+      </ul>
+      <label class="theme-selector-label">Theme:
+        <select class="theme-selector">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="theme-selector-label">Language:
+        <select class="lang-selector" aria-label="Language selector">
+          <option value="ru">Русский</option>
+          <option value="en" selected>English</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="related top-related" role="navigation" aria-label="Related navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="examples.html">examples</a></li>
+      <li class="right"><a href="stdlib.html">modules</a> |</li>
+      <li class="right"><a href="language.html">next</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> »</li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Quick search">
+          <input type="submit" value="Go">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Language:
+          <select class="lang-selector" aria-label="Language selector">
+            <option value="ru">Русский</option>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+        <div>Theme:
+          <select class="theme-selector" aria-label="Theme selector">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Main navigation">
+      <div class="sphinxsidebarwrapper">
+        <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
+        <h3>Sections</h3>
+        <ul>
+          <li><a href="index.html" class="active">Overview</a></li>
+          <li><a href="language.html">Language Reference</a></li>
+          <li><a href="stdlib.html">Standard Library</a></li>
+          <li><a href="examples.html">Code Examples</a></li>
+          <li><a href="cli.html">CLI &amp; Compilation</a></li>
+          <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+        </ul>
+        <h3>Next topic</h3>
+        <p class="topless"><a href="language.html">ULang++ Language Reference</a></p>
+        <h3>Repository</h3>
+        <ul>
+          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub: ulangpp/ULang-</a></li>
+          <li><a href="https://github.com/ulangpp/ULang-/blob/master/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a></li>
+          <li><a href="https://github.com/ulangpp/ULang-/blob/master/LICENSE" target="_blank" rel="noopener">Apache-2.0 License</a></li>
+        </ul>
+      </div>
+      <div id="sidebarbutton" title="Collapse sidebar"><span>«</span></div>
+    </div>
+
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
+
+          <h1 id="top">ULang++ 2.4.4 Documentation<a class="headerlink" href="#top" title="Permalink">¶</a></h1>
+          <p>Welcome! This is the official documentation for the <strong>ULang++ 2.4.4</strong> systems programming language — a statically typed language featuring a native C++17 AOT compiler, custom machine-code backends (<code>x86_64</code>, <code>x86_32</code>, <code>arm64</code>), built-in linkers (PE32+, DLL, ELF32/ELF64, <code>.so</code>, UEFI, Multiboot 1+2), and a standard library of 85+ modules with zero external libc dependency.</p>
+
+          <p><strong>Documentation Sections:</strong></p>
+          <table class="contentstable">
+            <tr>
+              <td>
+                <p class="biglink"><a class="biglink" href="language.html">Language Reference</a><br><span class="linkdescr">syntax, types, dunder, control flow, generics, OOP, pipelines, async, RAII, IR optimizer</span></p>
+                <p class="biglink"><a class="biglink" href="stdlib.html">Standard Library Reference</a><br><span class="linkdescr">complete catalog of 85+ std.* modules and builtin symbols with code examples</span></p>
+                <p class="biglink"><a class="biglink" href="examples.html">Code Examples (33 Programs)</a><br><span class="linkdescr">algorithms, data structures, cryptography, networking, SQLite3, async, OS Dev</span></p>
+              </td>
+              <td>
+                <p class="biglink"><a class="biglink" href="cli.html">CLI, Build &amp; Cross-Compilation</a><br><span class="linkdescr">ulang++ build/run/check/ir, 12 targets, DLL/.so, ulang-lib packages</span></p>
+                <p class="biglink"><a class="biglink" href="osdev.html">Bare-metal, OS Dev &amp; UEFI</a><br><span class="linkdescr">Multiboot 1+2 kernels, Ring-0 std.cpu intrinsics (incl. ud2), VGA, COM1, IDT/PIC/PIT</span></p>
+                <p class="biglink"><a class="biglink" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">Source Code on GitHub</a><br><span class="linkdescr">compiler, tests, and standard library under the Apache-2.0 License</span></p>
+              </td>
+            </tr>
+          </table>
+
+          <h2 id="quickstart">Quick Start<a class="headerlink" href="#quickstart" title="Permalink">¶</a></h2>
+          <div class="highlight-block">
+            <div class="code-block-caption">hello.upp — minimal program</div>
+            <div class="highlight"><pre data-lang="ulang">func main() -> int {
+    println("Hello, ULang++ " + __version__ + "!")
+    println("Target: " + __os__ + "/" + __arch__)
+    return 0
+}</pre></div>
+          </div>
+
+          <div class="highlight-block">
+            <div class="code-block-caption">Building and running from the command line</div>
+            <div class="highlight"><pre data-lang="bash"># Typecheck and run
+ulang++ check hello.upp
+ulang++ run hello.upp
+
+# Build native binary for Linux or Windows
+ulang++ build --target linux/amd64 -o hello hello.upp
+ulang++ build -o hello.exe hello.upp</pre></div>
+          </div>
+
+          <h2 id="overview">Compiler Highlights<a class="headerlink" href="#overview" title="Permalink">¶</a></h2>
+          <div class="responsive-table__container">
+            <table class="docutils">
+              <thead><tr><th>Component</th><th>Implementation in ULang++ 2.4.4</th></tr></thead>
+              <tbody>
+                <tr><td>Frontend</td><td>Lexer, recursive-descent parser, module resolver, static typechecker with <code>:=</code> inference</td></tr>
+                <tr><td>IR Optimizer</td><td>9 passes: Constant Folding, Algebraic Identities, Strength Reduction, Copy Propagation, Local CSE, TCO, DCE</td></tr>
+                <tr><td>Code Generators</td><td>Native backends for <code>x86_64</code> (Win64 &amp; SysV ABI), <code>x86_32</code>, and <code>arm64</code></td></tr>
+                <tr><td>Output Formats</td><td>PE32+ <code>.exe</code> / <code>.dll</code> (with <code>.reloc</code>), ELF64 / <code>.so</code>, ELF32, UEFI <code>.efi</code>, Multiboot 1+2</td></tr>
+                <tr><td>Memory &amp; Errors</td><td>Thread-safe free-list allocator with arena growth, <code>defer</code>, destructors <code>~T</code>, <code>try/catch/finally</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="related bottom-related" role="navigation" aria-label="Bottom navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="examples.html">examples</a></li>
+      <li class="right"><a href="stdlib.html">modules</a> |</li>
+      <li class="right"><a href="language.html">next</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> »</li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    <a class="footer-github" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <span>GitHub: ulangpp/ULang-</span>
+    </a>
+    <span>© Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+  </div>
+
+  <script src="../assets/js/stdlib-data.js"></script>
+  <script src="../assets/js/examples-data.js"></script>
+  <script src="../assets/js/i18n-en.js"></script>
+  <script src="../assets/js/app.js"></script>
+</body>
+</html>

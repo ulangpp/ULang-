@@ -332,9 +332,9 @@ func main() -> int {
     name: "std.cpu",
     category: "baremetal",
     source: "builtin",
-    desc: "Ring-0 процессорные интринсики для x86-64 и ARM64: управление прерываниями, портовый ввод-вывод, управляющие регистры CR0-CR4 и EL1, MSR, CPUID, таблицы GDT/IDT/TSS, системные вызовы и атомарные операции.",
+    desc: "Ring-0 процессорные интринсики для x86-64 и ARM64: управление прерываниями, портовый ввод-вывод, управляющие регистры CR0-CR4 и EL1, MSR, CPUID, таблицы GDT/IDT/TSS, системные вызовы, ловушка ud2 и атомарные операции.",
     funcs: [
-      { sig: "cpu.cli() / cpu.sti() / cpu.hlt() / cpu.pause()", doc: "Запретить/разрешить прерывания, остановить ядро, подсказка spinlock" },
+      { sig: "cpu.cli() / cpu.sti() / cpu.hlt() / cpu.pause() / cpu.ud2()", doc: "Запретить/разрешить прерывания, остановить ядро, подсказка spinlock, инструкция ud2 (0x0F 0x0B #UD на x86-64, nop на ARM64)" },
       { sig: "cpu.in8(port) / in16(port) / in32(port) -> int", doc: "Чтение 8/16/32-битного порта ввода-вывода" },
       { sig: "cpu.out8(port, val) / out16(port, val) / out32(port, val)", doc: "Запись в порт ввода-вывода" },
       { sig: "cpu.read_cr0() / read_cr2() / read_cr3() / read_cr4() -> int", doc: "Чтение управляющих регистров x86-64" },

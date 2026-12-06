@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Language Reference — ULang++ 2.4.4 Documentation</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="../assets/icon.png" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Search..."><input type="submit" value="Go"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Menu">Menu</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Table of Contents</h3>
+      <ul>
+        <li><a href="#structure">1. Program Structure</a></li>
+        <li><a href="#literals">2. Strings, Quotes &amp; Literals</a></li>
+        <li><a href="#variables">3. Variables &amp; Constants</a></li>
+        <li><a href="#dunder">4. Dunder Variables</a></li>
+        <li><a href="#types">5. Type System &amp; Unions</a></li>
+        <li><a href="#operators">6. Operators &amp; Streams</a></li>
+        <li><a href="#conditions">7. Conditions &amp; match</a></li>
+        <li><a href="#loops">8. Loops &amp; Control Flow</a></li>
+        <li><a href="#functions">9. Functions, Generics, TCO</a></li>
+        <li><a href="#oop">10. Structs &amp; Classes</a></li>
+        <li><a href="#concurrency">11. Pipelines &amp; Async</a></li>
+        <li><a href="#errors">12. Memory, RAII &amp; Errors</a></li>
+        <li><a href="#modules">13. Modules &amp; DLL/.so</a></li>
+        <li><a href="#builtins">14. Builtin Functions</a></li>
+        <li><a href="#optimizer">15. IR Optimizer</a></li>
+      </ul>
+      <label class="theme-selector-label">Theme:
+        <select class="theme-selector">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="theme-selector-label">Language:
+        <select class="lang-selector" aria-label="Language selector">
+          <option value="ru">Русский</option>
+          <option value="en" selected>English</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="related top-related" role="navigation" aria-label="Related navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="stdlib.html">next</a></li>
+      <li class="right"><a href="index.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="language.html">Language Reference</a></li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Quick search">
+          <input type="submit" value="Go">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Language:
+          <select class="lang-selector" aria-label="Language selector">
+            <option value="ru">Русский</option>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+        <div>Theme:
+          <select class="theme-selector" aria-label="Theme selector">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Main navigation">
+      <div class="sphinxsidebarwrapper">
+        <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
+        <h3>Table of Contents</h3>
+        <ul>
+          <li><a href="#structure">1. Program Structure</a>
+            <ul>
+              <li><a href="#entry-points">Entry Points &amp; Blocks</a></li>
+            </ul>
+          </li>
+          <li><a href="#literals">2. Strings, Quotes, Brackets &amp; Numbers</a>
+            <ul>
+              <li><a href="#strings-quotes">Quotes &amp; String Literals</a></li>
+              <li><a href="#numbers-suffixes">Numbers &amp; Suffixes</a></li>
+              <li><a href="#brackets-syntax">Brackets &amp; Delimiters</a></li>
+            </ul>
+          </li>
+          <li><a href="#variables">3. Variables &amp; Constants</a>
+            <ul>
+              <li><a href="#vars-globals">const, constexpr &amp; .data</a></li>
+            </ul>
+          </li>
+          <li><a href="#dunder">4. Dunder Variables</a>
+            <ul>
+              <li><a href="#dunder-table">All Dunder Variables</a></li>
+              <li><a href="#dunder-example">Example &amp; constexpr</a></li>
+            </ul>
+          </li>
+          <li><a href="#types">5. Type System &amp; Unions</a></li>
+          <li><a href="#operators">6. Operators &amp; Streams</a></li>
+          <li><a href="#conditions">7. Conditions &amp; match</a>
+            <ul>
+              <li><a href="#cond-if">if / elif / else</a></li>
+              <li><a href="#cond-match">match / case</a></li>
+            </ul>
+          </li>
+          <li><a href="#loops">8. Loops</a>
+            <ul>
+              <li><a href="#loop-for">for &amp; Ranges</a></li>
+              <li><a href="#loop-while">while, loop, break, continue</a></li>
+            </ul>
+          </li>
+          <li><a href="#functions">9. Functions, Generics, TCO</a></li>
+          <li><a href="#oop">10. Structs, Classes, Interfaces</a></li>
+          <li><a href="#concurrency">11. Pipelines &amp; Async</a>
+            <ul>
+              <li><a href="#pipelines">Stream Operators &amp; |></a></li>
+              <li><a href="#async-await">async func, await &amp; Future</a></li>
+              <li><a href="#ba-wait">Background ba &amp; wait</a></li>
+              <li><a href="#asyncio-channels">std.asyncio &amp; Channels</a></li>
+              <li><a href="#async-try-catch">try / catch / throw &amp; ?>>></a></li>
+            </ul>
+          </li>
+          <li><a href="#errors">12. Memory, RAII &amp; Errors</a></li>
+          <li><a href="#modules">13. Modules &amp; DLL/.so</a></li>
+          <li><a href="#builtins">14. Builtin Functions</a></li>
+          <li><a href="#optimizer">15. IR Optimizer Passes</a></li>
+        </ul>
+        <h3>Previous / Next</h3>
+        <p class="topless"><a href="index.html">← Home</a></p>
+        <p class="topless"><a href="stdlib.html">→ Standard Library</a></p>
+      </div>
+      <div id="sidebarbutton" title="Collapse sidebar"><span>«</span></div>
+    </div>
+
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
+
+          <h1 id="lang-top">ULang++ 2.4.4 Language Reference<a class="headerlink" href="#lang-top" title="Permalink">¶</a></h1>
+          <p>Complete reference manual covering syntax, types, control flow, dunder variables, OOP, concurrency, pipelines, memory management, and IR optimization passes of the ULang++ 2.4.4 native AOT compiler.</p>
+
+          <section id="structure">
+            <h2>1. Program Structure &amp; Block Syntax<a class="headerlink" href="#structure" title="Permalink">¶</a></h2>
+            <p id="entry-points">Source files use the <code>.upp</code> extension. Top-level ordering typically places module imports (<code>use</code>), module constants and globals, type declarations (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>), and functions (<code>func</code> / <code>fn</code>).</p>
+            <ul>
+              <li><strong>Entry point:</strong> <code>func main() -&gt; int</code> (or <code>func main()</code>), or <code>func kernel_main()</code> for OS kernels (<code>--multiboot</code> / <code>--freestanding</code>). Top-level loose statements are also supported and gathered into the generated startup function.</li>
+              <li><strong>Blocks:</strong> delimited with curly braces <code>{ ... }</code>.</li>
+              <li><strong>Statement terminators:</strong> statements end with a newline. Trailing semicolons <code>;</code> are rejected as a syntax error.</li>
+              <li><strong>Comments:</strong> single-line <code>// ...</code> and multi-line <code>/* ... */</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">ULang++ Program Skeleton</div>
+              <div class="highlight"><pre data-lang="ulang">use std.math
+
+const APP_TAG: string = "demo"
+
+func area(r: float) -> float {
+    return math.PI * r * r
+}
+
+fn greet(name: string) {
+    println("Hello, " + name + "!")
+}
+
+func main() -> int {
+    greet("ULang++")
+    println("Area r=2: " + string(area(2.0)))
+    return 0
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="literals">
+            <h2>2. Strings, Quotes, Numbers &amp; Brackets<a class="headerlink" href="#literals" title="Permalink">¶</a></h2>
+
+            <h3 id="strings-quotes">Quotes &amp; String Literal Forms<a class="headerlink" href="#strings-quotes" title="Permalink">¶</a></h3>
+            <p>In ULang++, <code>string</code> is an immutable UTF-8 byte slice backed by an 8-byte length header and a trailing null terminator in memory (<code>[len: u64][bytes...][0]</code>). The lexer recognizes several quote styles and prefixes:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Syntax</th><th>Name</th><th>Escape processing (<code>\</code>)</th><th>Multiline / Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td><code>"..."</code></td><td>Double quotes</td><td>Yes</td><td>Standard string literal (line breaks allowed inside)</td></tr>
+                  <tr><td><code>'...'</code></td><td>Single quotes</td><td>Yes</td><td>Alternative quotes (identical to <code>"..."</code>; handy around <code>"</code>)</td></tr>
+                  <tr><td><code>"""..."""</code> / <code>'''...'''</code></td><td>Triple quotes</td><td>Yes</td><td>Multi-line text blocks, SQL queries, templates</td></tr>
+                  <tr><td><code>`...`</code></td><td>Backticks</td><td>No (raw)</td><td>Raw backtick string: all backslashes are preserved verbatim</td></tr>
+                  <tr><td><code>r"..."</code> / <code>R'...'</code> / <code>r"""..."""</code></td><td>Raw string (<code>r</code>/<code>R</code> prefix)</td><td>No (raw)</td><td>Raw strings with standard or triple quotes (regex patterns, Windows paths)</td></tr>
+                  <tr><td><code>f"..."</code> / <code>F'...'</code> / <code>f"""..."""</code></td><td>Formatted string (f-string)</td><td>Yes</td><td>Interpolates <code>{expr}</code> expressions into the string</td></tr>
+                  <tr><td><code>rf"..."</code> / <code>fr"..."</code> (+ <code>"""</code>)</td><td>Raw f-string</td><td>No (raw)</td><td>Interpolates <code>{expr}</code> without processing escape sequences</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p><strong>Supported escape sequences</strong> (in non-raw and f-strings):</p>
+            <ul>
+              <li><code>\n</code> — newline (LF), <code>\r</code> — carriage return (CR), <code>\t</code> — horizontal tab;</li>
+              <li><code>\"</code> — double quote, <code>\'</code> — single quote, <code>\\</code> — backslash, <code>\$</code> — dollar sign;</li>
+              <li>any other character following <code>\</code> keeps both the backslash and the character.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Examples of all quote forms and string operations</div>
+              <div class="highlight"><pre data-lang="ulang">s1 := "Normal string\nSecond line"
+s2 := 'String with "quotes" inside'
+s3 := """Multi-line
+text"""
+path_win := r"C:\Users\Admin\Documents\config.ini"
+regex_pat := `\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`
+
+name := "ULang++"
+msg := f"Language: {name}, length={len(name)}"
+println(s1)
+println(s2 + " | " + s3)
+println(path_win + " | " + regex_pat)
+println(msg)</pre></div>
+            </div>
+
+            <h3 id="numbers-suffixes">Numeric Literals &amp; Unit Suffixes<a class="headerlink" href="#numbers-suffixes" title="Permalink">¶</a></h3>
+            <ul>
+              <li><strong>Integers (<code>int</code>):</strong> decimal integers (<code>0</code>, <code>42</code>, <code>1048576</code>; negative numbers via unary <code>-</code>).</li>
+              <li><strong>Floating-point (<code>float</code>):</strong> dotted numbers (<code>3.1415</code>, <code>0.5</code>) and leading-dot shorthand (<code>.5</code>, <code>.25</code>).</li>
+              <li><strong>Unit suffixes:</strong> the lexer recognizes numeric time suffixes (<code>ms</code>, <code>s</code>, <code>m</code>, <code>h</code> — e.g., <code>500ms</code>, <code>10s</code>) and memory size suffixes (case-insensitive <code>KB</code>, <code>MB</code>, <code>GB</code> — e.g., <code>64KB</code>, <code>16MB</code>).</li>
+            </ul>
+
+            <h3 id="brackets-syntax">Brackets &amp; Punctuation<a class="headerlink" href="#brackets-syntax" title="Permalink">¶</a></h3>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Symbol / Pair</th><th>Usage in ULang++</th><th>Key rules &amp; examples</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><code>{ ... }</code><br>Curly braces</td>
+                    <td>1. Code block bodies.<br>2. Map literals <code>map[K, V]</code>.<br>3. Expression holes inside f-strings.</td>
+                    <td>Required for bodies of <code>func</code>, <code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>, <code>if/elif/else</code>, <code>for</code>, <code>while</code>, <code>loop</code>, <code>match/case</code>, <code>try/catch/finally</code>.<br>Map literal: <code>m := {"host": "127.0.0.1", "port": 8080}</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>( ... )</code><br>Parentheses</td>
+                    <td>1. Grouping &amp; operator precedence.<br>2. Parameter lists and function/constructor calls.<br>3. Exception parameter in <code>catch</code>.</td>
+                    <td>Calls: <code>add(1, 2)</code>, <code>Vec2(10, 20)</code>.<br>Exception binding: <code>catch (e: string)</code> or <code>catch (e)</code>.<br>Optional around <code>if</code>/<code>while</code> conditions.</td>
+                  </tr>
+                  <tr>
+                    <td><code>[ ... ]</code><br>Square brackets</td>
+                    <td>1. List literals <code>list[T]</code>.<br>2. List, map, and string indexing.<br>3. Type arguments and generics.</td>
+                    <td>List: <code>xs := [10, 20, 30]</code> (write multi-element literals on one line).<br>Indexing: <code>xs[0]</code>, <code>m["key"]</code>.<br>Generics: <code>func id[T](x: T) -&gt; T</code>, <code>list[int]</code>, <code>map[string, int]</code>, <code>Future[int]</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>&lt; &gt;</code><br>Angle brackets</td>
+                    <td>Comparisons, bit shifts, and stream operators only.</td>
+                    <td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, bit shifts <code>&lt;&lt;</code> / <code>&gt;&gt;</code>, stream ops <code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>.<br><strong>NOT used for generics</strong> (ULang++ uses <code>[T]</code> instead of <code>&lt;T&gt;</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><code>:</code>, <code>:=</code>, <code>-&gt;</code></td>
+                    <td>Type annotations, declarations, return types.</td>
+                    <td><code>x: int = 5</code> (explicit type), <code>x := 5</code> (inferred), <code>func f() -&gt; int</code> (return type).</td>
+                  </tr>
+                  <tr>
+                    <td><code>.</code>, <code>,</code>, <code>@</code>, <code>_</code></td>
+                    <td>Member access, separators, decorators, discard.</td>
+                    <td><code>mod.fn()</code>, <code>obj.field</code>, <code>Color.Red</code>; decorators <code>@deprecated</code>, <code>@version("1.0")</code>; discard <code>_ := xs[1]</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title">Newlines &amp; No Semicolons</p>
+              <p>Every statement is terminated by a newline, and semicolons <code>;</code> are disallowed. Keep list literals <code>[...]</code> and map literals <code>{...}</code> without spurious indented line breaks inside them because the lexer tracks newlines as statement delimiters.</p>
+            </div>
+          </section>
+
+          <section id="variables">
+            <h2>3. Variables, <code>const</code>, <code>constexpr</code> &amp; Global Slots<a class="headerlink" href="#variables" title="Permalink">¶</a></h2>
+            <p>ULang++ distinguishes declaring a new variable from reassigning an existing one at the syntax level:</p>
+            <ul>
+              <li><code>x: int = 42</code> — explicit type annotation.</li>
+              <li><code>x := 42</code> — declaration with automatic type inference from the right-hand side.</li>
+              <li><code>x = 100</code> — reassignment to an already declared variable (no <code>:=</code>; type cannot change).</li>
+              <li><code>_ := expr</code> — discards the expression result while preserving side effects and bounds checks.</li>
+            </ul>
+            <div class="highlight-block" id="vars-globals">
+              <div class="code-block-caption">const, constexpr, and module globals</div>
+              <div class="highlight"><pre data-lang="ulang">// Mutable module-level global variable -> 8-byte slot in .data
+g_counter := 0
+
+// Immutable constant: reassignment is rejected by the typechecker
+const MAX_RETRIES: int = 5
+
+// Compile-time constant: evaluated during compilation and inlined into IR
+// with zero .data storage and zero runtime computation
+constexpr PAGE_SIZE: int = 4096
+constexpr ARENA_SIZE: int = PAGE_SIZE * 16
+
+func inc() -> int {
+    g_counter = g_counter + 1
+    return g_counter
+}</pre></div>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title">Module Constant Inlining</p>
+              <p>If a top-level variable is initialized with a literal constant and is never assigned anywhere in the program, the compiler automatically inlines its value directly without allocating a slot in <code>.data</code>.</p>
+            </div>
+          </section>
+
+          <section id="dunder">
+            <h2>4. Dunder Variables (<code>__*__</code>)<a class="headerlink" href="#dunder" title="Permalink">¶</a></h2>
+            <p>Dunder variables (short for <em>double underscore</em>) are reserved compile-time built-in constants available in every <code>.upp</code> file without imports. All <code>__*__</code> identifiers are reserved: attempting to assign to them is rejected by the typechecker.</p>
+            <p id="dunder-table">Complete list of all 12 dunder variables supported by the typechecker and IR lowering:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Variable</th><th>Type</th><th>Value in AOT Compiler</th><th>Allowed in <code>constexpr</code></th></tr></thead>
+                <tbody>
+                  <tr><td><code>__version__</code></td><td><code>string</code></td><td>Compiler version string (<code>"2.4.4"</code>)</td><td>No (string)</td></tr>
+                  <tr><td><code>__os__</code></td><td><code>string</code></td><td>Target OS: <code>"windows"</code>, <code>"linux"</code>, <code>"uefi"</code>, or <code>"freestanding"</code> (respects <code>--target</code>)</td><td>No</td></tr>
+                  <tr><td><code>__arch__</code></td><td><code>string</code></td><td>Target arch: <code>"x86_64"</code>, <code>"x86_32"</code>, or <code>"arm64"</code> (respects <code>--arch</code>/<code>--target</code>)</td><td>No</td></tr>
+                  <tr><td><code>__file__</code></td><td><code>string</code></td><td>Path of the source file <code>.upp</code> being compiled</td><td>No</td></tr>
+                  <tr><td><code>__dir__</code></td><td><code>string</code></td><td>Parent directory of the source file (or <code>"."</code> if none)</td><td>No</td></tr>
+                  <tr><td><code>__dirname__</code></td><td><code>string</code></td><td>Exact alias of <code>__dir__</code></td><td>No</td></tr>
+                  <tr><td><code>__name__</code></td><td><code>string</code></td><td><code>"__main__"</code> for the primary entry program</td><td>No</td></tr>
+                  <tr><td><code>__exe__</code></td><td><code>string</code></td><td>Output binary path (from <code>-o</code> or computed target output path)</td><td>No</td></tr>
+                  <tr><td><code>__line__</code></td><td><code>int</code></td><td>1-based source line number where <code>__line__</code> appears</td><td>Yes (<code>ConstInt</code>)</td></tr>
+                  <tr><td><code>__column__</code></td><td><code>int</code></td><td>1-based source column number where <code>__column__</code> appears</td><td>Yes (<code>ConstInt</code>)</td></tr>
+                  <tr><td><code>__compiled__</code></td><td><code>bool</code></td><td><code>true</code> (1) in AOT-compiled binaries</td><td>Yes (<code>true</code>)</td></tr>
+                  <tr><td><code>__argv__</code></td><td><code>list[string]</code></td><td>Command-line arguments list (via runtime helper <code>ulang_get_args</code>)</td><td>No (runtime)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="highlight-block" id="dunder-example">
+              <div class="code-block-caption">Using all dunder variables</div>
+              <div class="highlight"><pre data-lang="ulang">constexpr BUILD_LINE: int = __line__
+
+func main() -> int {
+    println("ULang++ version: " + __version__)
+    println("Target: " + __os__ + "/" + __arch__)
+    println("Source: " + __file__ + " (dir=" + __dir__ + ")")
+    println("Binary: " + __exe__ + ", module=" + __name__)
+    println("Pos: line=" + string(__line__) + ", col=" + string(__column__))
+    println("Compiled: " + string(__compiled__) + ", argc=" + string(len(__argv__)))
+    println("Constexpr line: " + string(BUILD_LINE))
+    return 0
+}</pre></div>
+            </div>
+            <div class="admonition tip">
+              <p class="admonition-title">Cross-Compilation</p>
+              <p>When compiling with <code>ulang++ build --target linux/amd64 --arch arm64 app.upp</code>, <code>__os__</code> and <code>__arch__</code> automatically reflect the target platform (<code>"linux"</code> and <code>"arm64"</code>) rather than the host OS.</p>
+            </div>
+          </section>
+
+          <section id="types">
+            <h2>5. Type System, Casting &amp; Union Types<a class="headerlink" href="#types" title="Permalink">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Type</th><th>Description &amp; Memory Representation</th><th>Example</th></tr></thead>
+                <tbody>
+                  <tr><td><code>int</code></td><td>64-bit signed integer (<code>i64</code>); also stores linear <code>mem.alloc</code> pointers</td><td><code>count := 42</code></td></tr>
+                  <tr><td><code>float</code></td><td>Double-precision IEEE 754 float (<code>f64</code>)</td><td><code>pi: float = 3.1415</code></td></tr>
+                  <tr><td><code>string</code></td><td>Immutable UTF-8 string: <code>[len: u64][bytes...][0]</code></td><td><code>s := "ULang++"</code></td></tr>
+                  <tr><td><code>bool</code></td><td>Boolean (<code>i8</code>): <code>true</code> (1) / <code>false</code> (0)</td><td><code>ok := true</code></td></tr>
+                  <tr><td><code>null</code> / <code>void</code></td><td>Absence of value / empty return type</td><td><code>v: int | null = null</code></td></tr>
+                  <tr><td><code>list[T]</code></td><td>Dynamic array (24-byte header: ptr, len, cap) with bounds checking</td><td><code>xs: list[int] = [1, 2, 3]</code></td></tr>
+                  <tr><td><code>map[K, V]</code></td><td>Open-addressing hash map</td><td><code>m: map[string, int] = {"a": 1}</code></td></tr>
+                  <tr><td><code>blob</code> / <code>json</code></td><td>Binary byte slice and dynamic JSON value</td><td><code>cfg: json = json_decode(s)</code></td></tr>
+                  <tr><td><code>Future[T]</code></td><td>Background task handle from <code>async func</code> / <code>asyncio.spawn</code></td><td><code>f: Future[int]</code></td></tr>
+                  <tr><td><code>A | B</code></td><td>Union type. Narrowed automatically inside <code>if x != null</code></td><td><code>res: int | string = "ok"</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p><strong>Explicit conversions:</strong> <code>int(x)</code>, <code>float(x)</code>, <code>string(x)</code>, <code>bool(x)</code>, and <code>blob(x)</code> convert between primitive types. Use <code>type(x)</code> / <code>typeof(x)</code> to inspect runtime type names.</p>
+          </section>
+
+          <section id="operators">
+            <h2>6. Operators &amp; Streams<a class="headerlink" href="#operators" title="Permalink">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Group</th><th>Operators</th><th>Notes</th></tr></thead>
+                <tbody>
+                  <tr><td>Arithmetic</td><td><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, <code>**</code></td><td><code>+</code> also concatenates strings and lists; <code>**</code> raises to a power</td></tr>
+                  <tr><td>Compound assignment</td><td><code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code></td><td>In-place update shorthands</td></tr>
+                  <tr><td>Comparisons</td><td><code>==</code>, <code>===</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td><td><code>==</code> compares string/list contents; <code>===</code> checks strict identity</td></tr>
+                  <tr><td>Logical</td><td><code>and</code>, <code>or</code>, <code>not</code></td><td>Short-circuit evaluation for <code>and</code> and <code>or</code></td></tr>
+                  <tr><td>Bitwise</td><td><code>&amp;</code>, <code>|</code>, <code>^</code>, <code>~</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>When both operands are <code>int</code>, <code>&lt;&lt;</code> and <code>&gt;&gt;</code> compile to register shifts</td></tr>
+                  <tr><td>Ranges</td><td><code>a..b</code>, <code>a..=b</code></td><td>Half-open <code>[a, b)</code> and inclusive <code>[a, b]</code></td></tr>
+                  <tr><td>Stream operators</td><td><code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code></td><td>Stream capture to variables (<code>&gt;&gt;&gt;</code>) and <code>err()</code> error capture (<code>?&gt;&gt;&gt;</code>)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="conditions">
+            <h2>7. Conditions &amp; Pattern Matching<a class="headerlink" href="#conditions" title="Permalink">¶</a></h2>
+            <h3 id="cond-if"><code>if / elif / else</code><a class="headerlink" href="#cond-if" title="Permalink">¶</a></h3>
+            <p>Parentheses around conditions are optional, and <code>else if</code> works identically to <code>elif</code>. Complex predicates can combine <code>and</code>, <code>or</code>, and <code>not</code>. When testing a nullable variable <code>T | null</code> with <code>if x != null { ... }</code>, its type is automatically narrowed to <code>T</code> inside the branch.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Conditionals and nullable type narrowing</div>
+              <div class="highlight"><pre data-lang="ulang">func classify(score: int, bonus: bool) -> string {
+    if score >= 90 and bonus {
+        return "Excellent+"
+    } elif score >= 90 {
+        return "Excellent"
+    } elif score >= 75 {
+        return "Good"
+    } else {
+        return "Needs work"
+    }
+}
+
+func print_len(maybe: string | null) {
+    if maybe != null {
+        // maybe is narrowed to string here
+        println("len=" + string(len(maybe)))
+    }
+}</pre></div>
+            </div>
+
+            <h3 id="cond-match"><code>match / case / else</code><a class="headerlink" href="#cond-match" title="Permalink">¶</a></h3>
+            <p>Used for multi-branch dispatch on enums (<code>enum</code>), integers, and strings. An <code>else</code> (or <code>default</code>) arm catches unmatched values; there is no implicit C-style fallthrough.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Matching an enum</div>
+              <div class="highlight"><pre data-lang="ulang">enum Mode { Fast, Safe, Debug }
+
+func describe_mode(m: Mode) -> string {
+    match m {
+        case Mode.Fast { return "O2" }
+        case Mode.Safe { return "Bounds+Checked" }
+        case Mode.Debug { return "Symbols" }
+        else { return "Unknown" }
+    }
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="loops">
+            <h2>8. Loops &amp; Flow Control<a class="headerlink" href="#loops" title="Permalink">¶</a></h2>
+            <p>ULang++ provides three loop constructs along with <code>break</code> (exits the innermost loop) and <code>continue</code> (jumps to the next iteration).</p>
+
+            <h3 id="loop-for"><code>for</code> Loops Over Ranges &amp; Collections<a class="headerlink" href="#loop-for" title="Permalink">¶</a></h3>
+            <ul>
+              <li><code>for i in start..end { ... }</code> — iterates integers from <code>start</code> up to <code>end - 1</code> (half-open range). Runs zero times if <code>start &gt;= end</code>.</li>
+              <li><code>for i in start..=end { ... }</code> — iterates integers from <code>start</code> through <code>end</code> inclusive.</li>
+              <li><code>for item in list_expr { ... }</code> (or <code>foreach item in list_expr</code>) — iterates elements of a <code>list[T]</code> in order.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">for loops over ranges and lists</div>
+              <div class="highlight"><pre data-lang="ulang">// Half-open range: 0, 1, 2, 3, 4
+sum := 0
+for i in 0..5 {
+    sum = sum + i
+}
+
+// Inclusive range: 1, 2, 3
+for k in 1..=3 {
+    println("step=" + string(k))
+}
+
+// Iterating over a list
+names := ["alpha", "beta", "gamma"]
+for name in names {
+    println(name)
+}</pre></div>
+            </div>
+
+            <h3 id="loop-while"><code>while</code>, Infinite <code>loop</code>, <code>break</code> &amp; <code>continue</code><a class="headerlink" href="#loop-while" title="Permalink">¶</a></h3>
+            <ul>
+              <li><code>while cond { ... }</code> — pre-test loop evaluating <code>cond</code> before each iteration.</li>
+              <li><code>loop { ... }</code> — unconditional infinite loop exited with <code>break</code> or <code>return</code> (widely used in kernels and event loops).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">while, loop, break, and continue</div>
+              <div class="highlight"><pre data-lang="ulang">// Skip evens and stop early
+for i in 0..20 {
+    if i % 2 == 0 {
+        continue
+    }
+    if i > 9 {
+        break
+    }
+    println(i) // 1, 3, 5, 7, 9
+}
+
+// Infinite loop with explicit break
+attempts := 0
+loop {
+    attempts = attempts + 1
+    if attempts >= 3 {
+        break
+    }
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="functions">
+            <h2>9. Functions, Generics, Overloading &amp; TCO<a class="headerlink" href="#functions" title="Permalink">¶</a></h2>
+            <p>Functions are declared with <code>func</code> (or <code>fn</code>), supporting default parameter values, static overloading, generics (monomorphized in IR per unique call-site type combination), and first-class function pointers (<code>fp := my_func; fp(x)</code>).</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Generics, overloading, default parameters, and TCO</div>
+              <div class="highlight"><pre data-lang="ulang">func identity[T](x: T) -> T { return x }
+
+func show(v: int) -> string { return "int=" + string(v) }
+func show(v: string) -> string { return "str=" + v }
+
+func step(x: int, delta: int = 1) -> int { return x + delta }
+
+// Tail recursion is rewritten into a loop by the IR optimizer (zero stack growth)
+func gcd(a: int, b: int) -> int {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+
+func main() -> int {
+    f := step
+    println(string(f(10, 5)))
+    println(show(identity(77)))
+    println(string(gcd(1071, 462)))
+    return 0
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="oop">
+            <h2>10. Structs, Classes, Operator Overloading &amp; Interfaces<a class="headerlink" href="#oop" title="Permalink">¶</a></h2>
+            <p>Structs (<code>struct</code>) define field layouts with optional default values and are instantiated via <code>Name(args...)</code>. Classes (<code>class</code>) support inheritance via <code>extends</code>, <code>pub</code> fields/methods, and implicit <code>self</code>. Free functions named after operators (<code>func +</code>, <code>func -</code>, <code>func *</code>) overload infix operators for custom types.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Struct, Class, operator overloading, and Interface</div>
+              <div class="highlight"><pre data-lang="ulang">struct Vec {
+    x: int
+    y: int = 0
+}
+
+func +(a: Vec, b: Vec) -> Vec {
+    return Vec(a.x + b.x, a.y + b.y)
+}
+
+interface Serializer {
+    func dump() -> string
+}
+
+class User {
+    pub name: string
+    pub func dump() -> string { return "User:" + self.name }
+}
+
+class Admin extends User {
+    pub func dump() -> string { return "Admin:" + self.name }
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="concurrency">
+            <h2>11. Pipelines, Background Tasks &amp; Async/Await<a class="headerlink" href="#concurrency" title="Permalink">¶</a></h2>
+            <p>ULang++ combines stream capture operators, cooperative <code>async / await</code> fibers, structured background blocks <code>ba ... wait</code>, the <code>std.asyncio</code> module (channels and mutexes), and <code>try / catch / finally / throw</code> exception handling.</p>
+
+            <h3 id="pipelines">Stream Operators &amp; Functional Pipeline (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>|&gt;</code>)<a class="headerlink" href="#pipelines" title="Permalink">¶</a></h3>
+            <p>At the lexer and parser level (<code>token.h</code>, <code>parser.cpp</code>), ULang++ recognizes several stream and pipeline operators. Below is their exact behavior in compiler version <strong>2.4.4</strong>:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Operator</th><th>Syntax &amp; Semantics</th><th>Status in AOT 2.4.4</th></tr></thead>
+                <tbody>
+                  <tr><td><code>&gt;&gt;&gt;</code></td><td><strong>Value capture (<code>StreamVar</code>):</strong> <code>res := expr &gt;&gt;&gt; cap</code> evaluates <code>expr</code>, copies the result into pre-declared variable <code>cap</code>, and returns the value.</td><td>Natively lowered (<code>lowerStreamCapture</code>)</td></tr>
+                  <tr><td><code>?&gt;&gt;&gt;</code></td><td><strong>Error value capture (<code>StreamErrVar</code>):</strong> clears the error slot before evaluating <code>expr</code>, then records error state from <code>err()</code> into <code>err_var</code>.</td><td>Lowers to <code>Op::GetErr</code> (returns error flag); prefer <code>try / catch</code> for structured error strings and typed traps</td></tr>
+                  <tr><td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>When both operands are <code>int</code>, lowered to bitwise shifts; otherwise lexed as <code>StreamIn</code> / <code>StreamOut</code>.</td><td>Integer shifts compile natively</td></tr>
+                  <tr><td><code>|&gt;</code></td><td><strong>Functional pipe (<code>PipeExpression</code>):</strong> <code>x |&gt; f |&gt; g(k)</code> passes the left value as the first argument (<code>g(f(x), k)</code>) during typechecking.</td><td>Parser + typechecker (not yet lowered in AOT IR backend)</td></tr>
+                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code></td><td>Overwrite stream, error log stream, async/threaded streams, and timeout operator <code>expr ~ ms</code>.</td><td>Parser + typechecker (reserved for future backend lowering)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Stream value capture with &gt;&gt;&gt;</div>
+              <div class="highlight"><pre data-lang="ulang">func main() -> int {
+    captured := 0
+    val := (21 * 2) >>> captured
+    println("captured=" + string(captured) + ", val=" + string(val))
+    // Output: captured=42, val=42
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="async-await">Cooperative Async: <code>async func</code>, <code>await</code> &amp; <code>Future[T]</code><a class="headerlink" href="#async-await" title="Permalink">¶</a></h3>
+            <p>Calling a function declared with <code>async func name(args) -&gt; T</code> does not block the caller: the compiler generates a wrapper spawner that packs arguments into a heap buffer and spawns a cooperative fiber (<code>Op::AsyncSpawn</code>) with its own <strong>64 KB</strong> stack and a 128-byte <code>Task</code> descriptor, returning a <code>Future[T]</code> handle.</p>
+            <ul>
+              <li><strong><code>await future</code>:</strong> allowed inside any <code>async func</code> or at top-level script scope. Suspends the current fiber via <code>Op::AsyncAwait</code> until the target completes and yields a value of type <code>T</code>.</li>
+              <li><strong><code>async func main()</code>:</strong> if the entry function is marked <code>async</code>, startup code automatically awaits it and invokes <code>Op::AsyncWaitAll</code> before process exit.</li>
+              <li><strong>Awaiting from synchronous functions:</strong> inside a plain <code>func</code>, use <code>asyncio.await_task(f)</code> or <code>asyncio.gather(list)</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Concurrent async functions and await</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+async func compute(x: int) -> int {
+    asyncio.yield_now()
+    return x * 3
+}
+
+async func main() -> int {
+    // Launch both fibers concurrently, then await their results
+    f1 := compute(14)
+    f2 := compute(10)
+    r1 := await f1
+    r2 := await f2
+    println("async_res=" + string(r1) + "+" + string(r2))
+    // Output: async_res=42+30
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="ba-wait">Background Blocks: <code>ba</code>, <code>wait</code>, <code>ba for</code>, <code>threads</code> &amp; <code>tx</code><a class="headerlink" href="#ba-wait" title="Permalink">¶</a></h3>
+            <ul>
+              <li><strong><code>ba { ... }</code>:</strong> spawns a background fiber (<code>__ba_task_N</code>). The compiler analyzes mutations: if the body does <em>not</em> mutate any outer local variable, read outer locals are captured by value into an argument buffer and executed asynchronously; if the body writes to an outer local variable, it executes synchronously to avoid data races.</li>
+              <li><strong><code>wait</code>:</strong> synchronization barrier (<code>Op::AsyncWaitAll</code>) pausing execution until all active background fibers finish.</li>
+              <li><strong><code>ba for</code>, <code>threads { ... }</code>, <code>tx { ... }</code>:</strong> parsed structurally; in version 2.4.4 <code>threads</code> and <code>tx</code> run sequentially (use <code>std.threading</code> for real OS threads).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Launching background tasks with ba and wait</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+func main() -> int {
+    ba {
+        asyncio.sleep_ms(10)
+        println("bg_1")
+    }
+    ba {
+        println("bg_2")
+    }
+    wait
+    println("all_waited")
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="asyncio-channels"><code>std.asyncio</code> Scheduler: Channels, Mutexes &amp; Task Pool<a class="headerlink" href="#asyncio-channels" title="Permalink">¶</a></h3>
+            <p>The <code>std.asyncio</code> module provides a high-level API on top of the linker's native cooperative fiber runtime and supports offloading blocking work onto OS threads via <code>std.threading</code>:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th><code>std.asyncio</code> API</th><th>Description</th></tr></thead>
+                <tbody>
+                  <tr><td><code>spawn(fn, arg) -&gt; Future[int]</code> / <code>await_task(t) -&gt; int</code></td><td>Spawns <code>func(int) -&gt; int</code> on a fiber and awaits its return value</td></tr>
+                  <tr><td><code>gather(tasks) -&gt; list[any]</code> / <code>wait_all()</code></td><td>Awaits a list of tasks in sequence or all active fibers</td></tr>
+                  <tr><td><code>yield_now()</code> / <code>sleep_ms(ms)</code> / <code>is_done(t)</code> / <code>cancel(t)</code> / <code>current_task_id()</code></td><td>Cooperative yielding, sleeping, status polling, and cancellation</td></tr>
+                  <tr><td><code>new_channel(cap)</code> / <code>send(ch, val)</code> / <code>recv(ch)</code> / <code>try_recv(ch)</code> / <code>close_channel(ch)</code></td><td>Bounded FIFO channel (<code>AsyncChannel</code>) using cooperative yielding</td></tr>
+                  <tr><td><code>new_mutex()</code> / <code>lock(m)</code> / <code>unlock(m)</code></td><td>Cooperative mutex (<code>AsyncMutex</code>) for critical sections across fibers</td></tr>
+                  <tr><td><code>to_thread(fn, arg) -&gt; int</code></td><td>Offloads function execution to a real OS thread (<code>threading.spawn</code>)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Communicating across fibers via AsyncChannel</div>
+              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+
+ch := asyncio.new_channel(4)
+
+func worker(id: int) -> int {
+    asyncio.send(ch, id * 10)
+    asyncio.yield_now()
+    return id + 100
+}
+
+func main() -> int {
+    t1 := asyncio.spawn(worker, 1)
+    t2 := asyncio.spawn(worker, 2)
+    r1 := asyncio.await_task(t1)
+    r2 := asyncio.await_task(t2)
+    v1 := asyncio.recv(ch)
+    v2 := asyncio.recv(ch)
+    println("ch=" + string(v1) + "," + string(v2) + " tasks=" + string(r1) + "," + string(r2))
+    // Output: ch=10,20 tasks=101,102
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="async-try-catch">Exception Handling (like Python <code>try / except</code>): <code>try / catch / finally / throw</code> &amp; <code>?&gt;&gt;&gt;</code><a class="headerlink" href="#async-try-catch" title="Permalink">¶</a></h3>
+            <p>In ULang++, Python-style <code>try / except / finally</code> (and <code>raise</code>) corresponds to <strong><code>try / catch / finally</code></strong> paired with <strong><code>throw</code></strong> (there is no <code>except</code> keyword — ULang++ uses <code>catch</code>).</p>
+            <ul>
+              <li><strong><code>catch</code> forms:</strong> parameterless <code>catch { ... }</code>, untyped <code>catch (e)</code> (where <code>e</code> has type <code>any</code>), and typed <code>catch (e: string)</code> (checked via type tag hashes <code>Op::SetErrType</code> / <code>Op::GetErrType</code>). Supported concrete catch types include <code>string</code>, <code>int</code>, <code>float</code>, <code>bool</code>, <code>blob</code>, <code>json</code>, and <code>any</code>.</li>
+              <li><strong>Unwinding mechanics:</strong> inside a <code>try</code> block, the compiler inserts an error slot check (<code>Op::GetErr</code>) after every call instruction (<code>Call</code> / <code>CallPtr</code>). On <code>throw val</code>, active destructors (<code>func ~Type</code>) in the scope are executed first before branching to the matching <code>catch</code> and clearing the error slot (<code>Op::ClearErr</code>).</li>
+              <li><strong>Async &amp; fiber behavior (<code>async</code> / <code>ba</code>):</strong> while each runtime <code>Task</code> saves/restores its own error slots (<code>err_val</code>, <code>err_flag</code>, <code>err_type</code>), the compiler's handler stack <code>catchTargets</code> is scoped per function and reset at the start of every <code>async func</code> body or <code>ba</code> task. Consequently, <strong><code>throw</code> inside a fiber does not propagate across <code>await</code></strong> — wrap risky work inside a <code>try / catch</code> <em>inside the async function itself</em>, or communicate failures via return values / channels.</li>
+              <li><strong>Note on <code>finally</code> vs <code>defer</code>:</strong> <code>finally</code> runs whenever execution finishes <code>try</code> or falls out of <code>catch</code>. An early <code>return</code> directly inside <code>try</code> or <code>catch</code> emits <code>Op::Ret</code> immediately; use <code>defer expr</code> for cleanup that must execute on every early <code>return</code> as well.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">try / catch / finally inside an async function</div>
+              <div class="highlight"><pre data-lang="ulang">func risky_task(ok: bool) -> int {
+    if not ok {
+        throw "task failed"
+    }
+    return 77
+}
+
+async func safe_fiber(ok: bool) -> int {
+    out := 0
+    try {
+        out = risky_task(ok)
+    } catch (e: string) {
+        println("caught in fiber: " + e)
+        out = -1
+    } finally {
+        println("fiber cleanup")
+    }
+    return out
+}
+
+async func main() -> int {
+    a := await safe_fiber(true)
+    b := await safe_fiber(false)
+    println("safe_fiber=" + string(a) + "," + string(b))
+    // Output:
+    // fiber cleanup
+    // caught in fiber: task failed
+    // fiber cleanup
+    // safe_fiber=77,-1
+    return 0
+}</pre></div>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title"><code>throw</code> vs <code>err("msg", code=...)</code></p>
+              <p>Value-based errors can also be raised with <code>err("msg", code=400)</code> alongside stream capture <code>res := fn() ?&gt;&gt;&gt; err_slot</code>, and deterministic cleanup across any return path is handled by <code>defer expr</code>.</p>
+            </div>
+          </section>
+
+          <section id="errors">
+            <h2>12. Memory, <code>defer</code>, RAII Destructors &amp; Errors<a class="headerlink" href="#errors" title="Permalink">¶</a></h2>
+            <ul>
+              <li><strong>Heap (<code>std.mem</code>):</strong> <code>mem.alloc(n)</code> / <code>mem.free(ptr)</code> use a thread-safe free-list allocator with OS arena growth (<code>VirtualAlloc</code> with <code>MEM_TOP_DOWN</code> on Windows and <code>mmap</code> on Linux).</li>
+              <li><strong><code>defer expr</code>:</strong> schedules execution of <code>expr</code> on function exit across every <code>return</code> or exception unwind path.</li>
+              <li><strong>Destructors <code>func ~Type(self: Type)</code>:</strong> invoked automatically at lexical block or function exit in reverse construction order.</li>
+              <li><strong>Exceptions <code>try / catch / finally / throw</code>:</strong> supports untyped <code>catch (e)</code> and typed <code>catch (e: string)</code> with type tag verification and destructor unwinding.</li>
+              <li><strong>Bounds checking on <code>list[T]</code>:</strong> negative indices or <code>idx &gt;= len(list)</code> throw the string exception <code>"index out of bounds"</code>, catchable via <code>catch (e: string)</code>.</li>
+              <li><strong>Error values:</strong> <code>err("msg", code=1)</code> paired with stream capture <code>fn() ?&gt;&gt;&gt; e</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">RAII destructor, defer, and exception catching</div>
+              <div class="highlight"><pre data-lang="ulang">use std.mem
+
+struct Buf { ptr: int }
+func ~Buf(self: Buf) {
+    if self.ptr != 0 { mem.free(self.ptr) }
+}
+
+func risky(flag: bool) {
+    b := Buf(mem.alloc(64))
+    if flag { throw "abort" }
+}
+
+func main() -> int {
+    try {
+        risky(true)
+    } catch (e: string) {
+        println("Caught: " + e)
+    } finally {
+        println("Cleanup complete")
+    }
+    return 0
+}</pre></div>
+            </div>
+          </section>
+
+          <section id="modules">
+            <h2>13. Modules, Packages &amp; DLL/<code>.so</code><a class="headerlink" href="#modules" title="Permalink">¶</a></h2>
+            <ul>
+              <li><code>use std.crypto</code> — import a standard library module.</li>
+              <li><code>use std.path as p</code> — import with an alias.</li>
+              <li><code>use "./helpers/utils.upp"</code> — local relative module import.</li>
+              <li><code>use my_pkg</code> — import a package installed with <code>ulang-lib</code> (<code>ProgramData/ULangLibs/libs/</code> or <code>/var/lib/ULangLibs/libs/</code>).</li>
+              <li><code>pub func ...</code> — export a function beyond the module (including into PE32+ DLL and ELF64 <code>.so</code> export tables under <code>--dll</code>).</li>
+            </ul>
+          </section>
+
+          <section id="builtins">
+            <h2>14. Builtin Functions (No Import Required)<a class="headerlink" href="#builtins" title="Permalink">¶</a></h2>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Category</th><th>Functions</th><th>Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td>I/O</td><td><code>print(...)</code>, <code>println(...)</code>, <code>input(prompt?)</code></td><td>Stdout output (or VGA+COM1 in bare-metal) and console line input</td></tr>
+                  <tr><td>Collections &amp; Strings</td><td><code>len(x)</code>, <code>push(lst, v)</code>, <code>append(lst, v)</code>, <code>pop(lst)</code>, <code>keys(m)</code>, <code>values(m)</code></td><td>Length of string/list/map, list append/pop, map keys and values</td></tr>
+                  <tr><td>Conversions &amp; Reflection</td><td><code>string(x)</code>, <code>int(x)</code>, <code>float(x)</code>, <code>bool(x)</code>, <code>blob(x)</code>, <code>type(x)</code>, <code>typeof(x)</code></td><td>Type conversions and runtime type name inspection</td></tr>
+                  <tr><td>Math</td><td><code>abs(x)</code>, <code>min(a, b)</code>, <code>max(a, b)</code></td><td>Absolute value, minimum, and maximum (<code>int</code> and <code>float</code>)</td></tr>
+                  <tr><td>JSON &amp; System</td><td><code>json_encode(v)</code>, <code>json_decode(s)</code>, <code>json_query(doc, q)</code>, <code>exec(cmd)</code>, <code>sleep(ms)</code>, <code>exit(code?)</code></td><td>JSON helpers, command execution, sleep, and process termination</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="optimizer">
+            <h2>15. IR Optimizer Passes<a class="headerlink" href="#optimizer" title="Permalink">¶</a></h2>
+            <p>Before native code generation, <code>ir::optimize</code> iterates through a fixed-point pass pipeline:</p>
+            <ol>
+              <li><strong>Copy &amp; Alias Propagation</strong> — replaces redundant copy chains <code>v2 = copy v1</code> with source registers.</li>
+              <li><strong>Constant Folding &amp; Branch Folding</strong> — evaluates constant expressions at compile time and replaces constant-condition <code>branch</code> ops with direct jumps.</li>
+              <li><strong>Algebraic Identities</strong> — simplifies <code>x + 0 → x</code>, <code>x * 0 → 0</code>, <code>x * 1 → x</code>, <code>x - x → 0</code>, <code>x ^ x → 0</code>.</li>
+              <li><strong>Strength Reduction</strong> — rewrites <code>x * 2^n</code> as bitwise shift <code>x &lt;&lt; n</code>.</li>
+              <li><strong>Unreachable Block &amp; Dead Code Elimination</strong> — removes unreachable basic blocks and unused pure instructions.</li>
+              <li><strong>Local CSE</strong> — eliminates duplicate pure subexpressions within a basic block, invalidating on register writes.</li>
+              <li><strong>Tail Call Optimization (TCO)</strong> — lowers tail-recursive calls (such as <code>return gcd(b, a % b)</code>) into in-place argument updates and loop back-edges.</li>
+            </ol>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="related bottom-related" role="navigation" aria-label="Bottom navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="stdlib.html">next</a></li>
+      <li class="right"><a href="index.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="language.html">Language Reference</a></li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    <a class="footer-github" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <span>GitHub: ulangpp/ULang-</span>
+    </a>
+    <span>© Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+  </div>
+
+  <script src="../assets/js/stdlib-data.js"></script>
+  <script src="../assets/js/examples-data.js"></script>
+  <script src="../assets/js/i18n-en.js"></script>
+  <script src="../assets/js/app.js"></script>
+</body>
+</html>

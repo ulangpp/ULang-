@@ -34,6 +34,12 @@
           <option value="dark">Тёмная</option>
         </select>
       </label>
+      <label class="theme-selector-label">Язык:
+        <select class="lang-selector" aria-label="Выбор языка">
+          <option value="ru" selected>Русский</option>
+          <option value="en">English</option>
+        </select>
+      </label>
     </div>
   </div>
 
@@ -48,6 +54,12 @@
         </form>
       </li>
       <li class="right switchers">
+        <div>Язык:
+          <select class="lang-selector" aria-label="Выбор языка">
+            <option value="ru" selected>Русский</option>
+            <option value="en">English</option>
+          </select>
+        </div>
         <div>Тема:
           <select class="theme-selector" aria-label="Выбор темы">
             <option value="auto">Авто</option>
@@ -111,7 +123,7 @@ func kernel_main() {
               <table class="docutils">
                 <thead><tr><th>Категория</th><th>Интринсики</th><th>Назначение</th></tr></thead>
                 <tbody>
-                  <tr><td>CPU</td><td><code>cli()</code>, <code>sti()</code>, <code>hlt()</code>, <code>pause()</code></td><td>Прямые инструкции процессора</td></tr>
+                  <tr><td>CPU</td><td><code>cli()</code>, <code>sti()</code>, <code>hlt()</code>, <code>pause()</code>, <code>ud2()</code></td><td>Прямые инструкции процессора (<code>ud2</code>: ловушка <code>0x0F 0x0B</code> #UD на x64, <code>nop</code> на ARM64)</td></tr>
                   <tr><td>Порты</td><td><code>in8/16/32(port)</code>, <code>out8/16/32(port, val)</code></td><td>Портовый ввод-вывод (DX)</td></tr>
                   <tr><td>Регистры и MSR</td><td><code>read/write_cr0/cr3/cr4</code>, <code>read_cr2</code>, <code>invlpg</code>, <code>rdmsr/wrmsr</code></td><td>Страничная адресация и MSR</td></tr>
                   <tr><td>Таблицы и Ring-3</td><td><code>lgdt</code>, <code>lidt</code>, <code>ltr</code>, <code>cpuid</code>, <code>iret</code>, <code>swapgs</code>, <code>sysretq</code>, <code>enter_userspace</code></td><td>Дескрипторы и выход в user mode</td></tr>
