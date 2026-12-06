@@ -1,21 +1,17 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/zlib.upp - RFC 1950 ZLIB Framing, Stored DEFLATE & Adler-32 Verification
+// std/zlib.upp - RFC 1950 ZLIB & RFC 1951 DEFLATE (Stored + Fixed Huffman LZ77) + Adler-32
 
 use std.mem
 use std.crypto
-
-func write_le16(dst: int, off: int, v: int) {
-    mem.write_u8(dst, v % 256, off)
-    mem.write_u8(dst, (v / 256) % 256, off + 1)
-}
+use std.string
 
 func write_be32(dst: int, off: int, v: int) {
-    mem.write_u8(dst, (v / 16777216) % 256, off)
-    mem.write_u8(dst, (v / 65536) % 256, off + 1)
-    mem.write_u8(dst, (v / 256) % 256, off + 2)
-    mem.write_u8(dst, v % 256, off + 3)
+    mem.write_u8(dst, __bit_and(v >> 24, 255), off)
+    mem.write_u8(dst, __bit_and(v >> 16, 255), off + 1)
+    mem.write_u8(dst, __bit_and(v >> 8, 255), off + 2)
+    mem.write_u8(dst, __bit_and(v, 255), off + 3)
 }
 
 func read_le16(src: int, off: int) -> int {
@@ -29,71 +25,445 @@ func read_be32(src: int, off: int) -> int {
            mem.read_u8(src, off + 3)
 }
 
-pub func compress(srcAddr: int, length: int, dstAddr: int) -> int {
-    // 2-byte ZLIB header: CMF=0x78 (120), FLG=0x01 (check bits: (120*256+1)%31 == 0)
-    mem.write_u8(dstAddr, 120, 0)
-    mem.write_u8(dstAddr, 1, 1)
+// Bitstream state stored in a 3-slot int array: [0]=bufPtr, [1]=bytePos, [2]=bitBuf, [3]=bitCnt
+func bs_write_bits(st: int, val: int, nbits: int) {
+    bPos := mem.read_u64(st, 8)
+    bBuf := mem.read_u64(st, 16)
+    bCnt := mem.read_u64(st, 24)
+    dst := mem.read_u64(st, 0)
 
-    pos := 2
-    rem := length
-    src_off := 0
-    loop {
-        blk := rem
-        if blk > 65535 { blk = 65535 }
-        is_final := 0
-        if blk == rem { is_final = 1 }
-        mem.write_u8(dstAddr, is_final, pos)
-        pos = pos + 1
-        write_le16(dstAddr, pos, blk)
-        write_le16(dstAddr, pos + 2, 65535 - blk)
-        pos = pos + 4
-        for i in 0..blk {
-            mem.write_u8(dstAddr, mem.read_u8(srcAddr, src_off + i), pos + i)
+    mask := (1 << nbits) - 1
+    bBuf = __bit_or(bBuf, __bit_and(val, mask) << bCnt)
+    bCnt = bCnt + nbits
+    while bCnt >= 8 {
+        mem.write_u8(dst, __bit_and(bBuf, 255), bPos)
+        bPos = bPos + 1
+        bBuf = (bBuf >> 8)
+        bCnt = bCnt - 8
+    }
+    mem.write_u64(st, bPos, 8)
+    mem.write_u64(st, bBuf, 16)
+    mem.write_u64(st, bCnt, 24)
+}
+
+func bs_write_huff_msb(st: int, code: int, nbits: int) {
+    rev := 0
+    for i in 0..nbits {
+        if __bit_and(code >> (nbits - 1 - i), 1) != 0 {
+            rev = __bit_or(rev, 1 << i)
         }
-        pos = pos + blk
-        src_off = src_off + blk
-        rem = rem - blk
-        if rem <= 0 { break }
+    }
+    bs_write_bits(st, rev, nbits)
+}
+
+func bs_flush_writer(st: int) -> int {
+    bPos := mem.read_u64(st, 8)
+    bBuf := mem.read_u64(st, 16)
+    bCnt := mem.read_u64(st, 24)
+    dst := mem.read_u64(st, 0)
+    if bCnt > 0 {
+        mem.write_u8(dst, __bit_and(bBuf, 255), bPos)
+        bPos = bPos + 1
+        mem.write_u64(st, bPos, 8)
+        mem.write_u64(st, 0, 16)
+        mem.write_u64(st, 0, 24)
+    }
+    return bPos
+}
+
+func emit_fixed_lit(st: int, sym: int) {
+    if sym <= 143 {
+        bs_write_huff_msb(st, 48 + sym, 8)
+    } elif sym <= 255 {
+        bs_write_huff_msb(st, 400 + (sym - 144), 9)
+    } elif sym <= 279 {
+        bs_write_huff_msb(st, sym - 256, 7)
+    } else {
+        bs_write_huff_msb(st, 192 + (sym - 280), 8)
+    }
+}
+
+func len_base_for(code: int) -> int {
+    // code in 257..285
+    if code == 285 { return 258 }
+    idx := code - 257
+    if idx < 8 { return 3 + idx }
+    grp := (idx - 8) / 4
+    sub := (idx - 8) % 4
+    step := 1 << (grp + 1)
+    baseStart := 11 + ((step - 2) * 4)
+    return baseStart + sub * step
+}
+
+func len_extra_for(code: int) -> int {
+    if code == 285 { return 0 }
+    idx := code - 257
+    if idx < 8 { return 0 }
+    return (idx - 4) / 4
+}
+
+func dist_base_for(code: int) -> int {
+    if code < 4 { return 1 + code }
+    grp := (code - 4) / 2
+    sub := (code - 4) % 2
+    step := 1 << (grp + 1)
+    baseStart := 5 + ((step - 2) * 2)
+    return baseStart + sub * step
+}
+
+func dist_extra_for(code: int) -> int {
+    if code < 4 { return 0 }
+    return (code - 2) / 2
+}
+
+func emit_fixed_match(st: int, length: int, dist: int) {
+    // Find length symbol 257..285
+    lCode := 285
+    if length < 258 {
+        for c in 257..285 {
+            lb := len_base_for(c)
+            le := len_extra_for(c)
+            if length >= lb and length < lb + (1 << le) {
+                lCode = c
+                break
+            }
+        }
+    }
+    emit_fixed_lit(st, lCode)
+    le := len_extra_for(lCode)
+    if le > 0 {
+        bs_write_bits(st, length - len_base_for(lCode), le)
     }
 
+    // Find distance code 0..29
+    dCode := 29
+    for c in 0..30 {
+        db := dist_base_for(c)
+        de := dist_extra_for(c)
+        if dist >= db and dist < db + (1 << de) {
+            dCode = c
+            break
+        }
+    }
+    bs_write_huff_msb(st, dCode, 5)
+    de := dist_extra_for(dCode)
+    if de > 0 {
+        bs_write_bits(st, dist - dist_base_for(dCode), de)
+    }
+}
+
+// Writes raw RFC 1951 DEFLATE stream (Fixed Huffman LZ77) to dstAddr; returns byte length
+pub func deflate_compress(srcAddr: int, length: int, dstAddr: int) -> int {
+    st := mem.alloc(32)
+    mem.write_u64(st, dstAddr, 0)
+    mem.write_u64(st, 0, 8)
+    mem.write_u64(st, 0, 16)
+    mem.write_u64(st, 0, 24)
+
+    // BFINAL = 1, BTYPE = 01 (Fixed Huffman)
+    bs_write_bits(st, 1, 1)
+    bs_write_bits(st, 1, 2)
+
+    pos := 0
+    while pos < length {
+        bestLen := 0
+        bestDist := 0
+        if pos + 3 <= length {
+            winStart := pos - 4096
+            if winStart < 0 { winStart = 0 }
+            j := pos - 1
+            checks := 0
+            while j >= winStart and checks < 256 {
+                if mem.read_u8(srcAddr, j) == mem.read_u8(srcAddr, pos) and
+                   mem.read_u8(srcAddr, j + 1) == mem.read_u8(srcAddr, pos + 1) and
+                   mem.read_u8(srcAddr, j + 2) == mem.read_u8(srcAddr, pos + 2) {
+                    ml := 3
+                    while pos + ml < length and ml < 258 and
+                          mem.read_u8(srcAddr, j + ml) == mem.read_u8(srcAddr, pos + ml) {
+                        ml = ml + 1
+                    }
+                    if ml > bestLen {
+                        bestLen = ml
+                        bestDist = pos - j
+                        if bestLen >= 64 { break }
+                    }
+                }
+                j = j - 1
+                checks = checks + 1
+            }
+        }
+        if bestLen >= 3 {
+            emit_fixed_match(st, bestLen, bestDist)
+            pos = pos + bestLen
+        } else {
+            emit_fixed_lit(st, mem.read_u8(srcAddr, pos))
+            pos = pos + 1
+        }
+    }
+
+    // End of block (256)
+    emit_fixed_lit(st, 256)
+    written := bs_flush_writer(st)
+    mem.free(st)
+    return written
+}
+
+// Bit reader state: [0]=srcPtr, [1]=srcLen, [2]=bytePos, [3]=bitBuf, [4]=bitCnt
+func br_ensure(st: int, need: int) -> bool {
+    src := mem.read_u64(st, 0)
+    srcLen := mem.read_u64(st, 8)
+    pos := mem.read_u64(st, 16)
+    bBuf := mem.read_u64(st, 24)
+    bCnt := mem.read_u64(st, 32)
+    while bCnt < need {
+        if pos >= srcLen {
+            mem.write_u64(st, pos, 16)
+            mem.write_u64(st, bBuf, 24)
+            mem.write_u64(st, bCnt, 32)
+            return false
+        }
+        b := mem.read_u8(src, pos)
+        pos = pos + 1
+        bBuf = __bit_or(bBuf, b << bCnt)
+        bCnt = bCnt + 8
+    }
+    mem.write_u64(st, pos, 16)
+    mem.write_u64(st, bBuf, 24)
+    mem.write_u64(st, bCnt, 32)
+    return true
+}
+
+func br_read_bits(st: int, n: int) -> int {
+    if n == 0 { return 0 }
+    if not br_ensure(st, n) { return -1 }
+    bBuf := mem.read_u64(st, 24)
+    bCnt := mem.read_u64(st, 32)
+    mask := (1 << n) - 1
+    val := __bit_and(bBuf, mask)
+    mem.write_u64(st, bBuf >> n, 24)
+    mem.write_u64(st, bCnt - n, 32)
+    return val
+}
+
+func br_align_byte(st: int) {
+    bBuf := mem.read_u64(st, 24)
+    bCnt := mem.read_u64(st, 32)
+    drop := bCnt % 8
+    if drop > 0 {
+        mem.write_u64(st, bBuf >> drop, 24)
+        mem.write_u64(st, bCnt - drop, 32)
+    }
+}
+
+func br_read_u16_aligned(st: int) -> int {
+    br_align_byte(st)
+    b0 := br_read_bits(st, 8)
+    b1 := br_read_bits(st, 8)
+    if b0 < 0 or b1 < 0 { return -1 }
+    return b0 + b1 * 256
+}
+
+func br_read_msb_bits(st: int, n: int) -> int {
+    v := 0
+    for i in 0..n {
+        bit := br_read_bits(st, 1)
+        if bit < 0 { return -1 }
+        v = (v * 2) + bit
+    }
+    return v
+}
+
+func br_decode_fixed_sym(st: int) -> int {
+    c := br_read_msb_bits(st, 7)
+    if c < 0 { return -1 }
+    if c <= 23 {
+        return 256 + c
+    }
+    b7 := br_read_bits(st, 1)
+    if b7 < 0 { return -1 }
+    c8 := c * 2 + b7
+    if c8 >= 48 and c8 <= 191 {
+        return c8 - 48
+    }
+    if c8 >= 192 and c8 <= 199 {
+        return 280 + (c8 - 192)
+    }
+    b8 := br_read_bits(st, 1)
+    if b8 < 0 { return -1 }
+    c9 := c8 * 2 + b8
+    if c9 >= 400 and c9 <= 511 {
+        return 144 + (c9 - 400)
+    }
+    return -1
+}
+
+// Decodes raw RFC 1951 DEFLATE stream (BTYPE 0 or 1); returns decoded length or -1
+pub func deflate_decompress(srcAddr: int, srcLen: int, dstAddr: int, dstMax: int) -> int {
+    st := mem.alloc(40)
+    mem.write_u64(st, srcAddr, 0)
+    mem.write_u64(st, srcLen, 8)
+    mem.write_u64(st, 0, 16)
+    mem.write_u64(st, 0, 24)
+    mem.write_u64(st, 0, 32)
+
+    outPos := 0
+    failed := false
+    loop {
+        bfinal := br_read_bits(st, 1)
+        btype := br_read_bits(st, 2)
+        if bfinal < 0 or btype < 0 {
+            failed = true
+            break
+        }
+        if btype == 0 {
+            blkLen := br_read_u16_aligned(st)
+            nlen := br_read_u16_aligned(st)
+            if blkLen < 0 or nlen < 0 or blkLen + nlen != 65535 {
+                failed = true
+                break
+            }
+            for i in 0..blkLen {
+                if outPos >= dstMax {
+                    failed = true
+                    break
+                }
+                b := br_read_bits(st, 8)
+                if b < 0 {
+                    failed = true
+                    break
+                }
+                mem.write_u8(dstAddr, b, outPos)
+                outPos = outPos + 1
+            }
+            if failed { break }
+        } elif btype == 1 {
+            loop {
+                sym := br_decode_fixed_sym(st)
+                if sym < 0 {
+                    failed = true
+                    break
+                }
+                if sym < 256 {
+                    if outPos >= dstMax {
+                        failed = true
+                        break
+                    }
+                    mem.write_u8(dstAddr, sym, outPos)
+                    outPos = outPos + 1
+                } elif sym == 256 {
+                    break
+                } else {
+                    if sym > 285 {
+                        failed = true
+                        break
+                    }
+                    le := len_extra_for(sym)
+                    extraL := br_read_bits(st, le)
+                    if extraL < 0 {
+                        failed = true
+                        break
+                    }
+                    mlen := len_base_for(sym) + extraL
+                    dCode := br_read_msb_bits(st, 5)
+                    if dCode < 0 or dCode >= 30 {
+                        failed = true
+                        break
+                    }
+                    de := dist_extra_for(dCode)
+                    extraD := br_read_bits(st, de)
+                    if extraD < 0 {
+                        failed = true
+                        break
+                    }
+                    dist := dist_base_for(dCode) + extraD
+                    if dist <= 0 or dist > outPos {
+                        failed = true
+                        break
+                    }
+                    for k in 0..mlen {
+                        if outPos >= dstMax {
+                            failed = true
+                            break
+                        }
+                        b := mem.read_u8(dstAddr, outPos - dist)
+                        mem.write_u8(dstAddr, b, outPos)
+                        outPos = outPos + 1
+                    }
+                    if failed { break }
+                }
+            }
+            if failed { break }
+        } else {
+            failed = true
+            break
+        }
+        if bfinal == 1 { break }
+    }
+
+    mem.free(st)
+    if failed { return -1 }
+    return outPos
+}
+
+pub func compress(srcAddr: int, length: int, dstAddr: int) -> int {
+    // 2-byte ZLIB header: CMF=0x78, FLG=0x9C (default Fixed/Dynamic compression check: (0x78*256+0x9C)%31 == 0)
+    mem.write_u8(dstAddr, 120, 0)
+    mem.write_u8(dstAddr, 156, 1)
+    defLen := deflate_compress(srcAddr, length, dstAddr + 2)
     adler := crypto.adler32(srcAddr, length)
-    write_be32(dstAddr, pos, adler)
-    return pos + 4
+    write_be32(dstAddr, 2 + defLen, adler)
+    return 2 + defLen + 4
 }
 
 pub func decompress(srcAddr: int, length: int, dstAddr: int) -> int {
-    if length < 11 { return -1 }
+    if length < 6 { return -1 }
     cmf := mem.read_u8(srcAddr, 0)
     flg := mem.read_u8(srcAddr, 1)
     if (cmf % 16) != 8 or ((cmf * 256 + flg) % 31) != 0 {
         return -1
     }
     pos := 2
-    if ((flg / 32) % 2) != 0 { pos = pos + 4 } // FDICT
+    if ((flg / 32) % 2) != 0 { pos = pos + 4 }
+    if pos + 4 > length { return -1 }
 
-    out_off := 0
-    loop {
-        if pos >= length - 4 { break }
-        hdr := mem.read_u8(srcAddr, pos)
-        pos = pos + 1
-        bfinal := hdr % 2
-        btype := (hdr / 2) % 4
-        if btype != 0 { return -1 }
-        if pos + 4 > length - 4 { return -1 }
-        blk_len := read_le16(srcAddr, pos)
-        nlen := read_le16(srcAddr, pos + 2)
-        pos = pos + 4
-        if blk_len + nlen != 65535 { return -1 }
-        if pos + blk_len > length - 4 { return -1 }
-        for i in 0..blk_len {
-            mem.write_u8(dstAddr, mem.read_u8(srcAddr, pos + i), out_off + i)
-        }
-        pos = pos + blk_len
-        out_off = out_off + blk_len
-        if bfinal == 1 { break }
+    decLen := deflate_decompress(srcAddr + pos, length - pos - 4, dstAddr, 16777216)
+    if decLen < 0 { return -1 }
+    wantAdler := read_be32(srcAddr, length - 4)
+    if crypto.adler32(dstAddr, decLen) != wantAdler { return -1 }
+    return decLen
+}
+
+pub func compress_str(data: string) -> string {
+    n := string.length(data)
+    src := mem.alloc(n + 1)
+    for i in 0..n { mem.write_u8(src, data[i], i) }
+    dst := mem.alloc(n * 2 + 64)
+    outLen := compress(src, n, dst)
+    out := ""
+    for i in 0..outLen {
+        out = out + string.from_code_point(mem.read_u8(dst, i))
     }
+    mem.free(dst)
+    mem.free(src)
+    return out
+}
 
-    want_adler := read_be32(srcAddr, length - 4)
-    if crypto.adler32(dstAddr, out_off) != want_adler { return -1 }
-    return out_off
+pub func decompress_str(zdata: string, max_out: int) -> string {
+    n := string.length(zdata)
+    if n < 6 { return "" }
+    cap := max_out
+    if cap <= 0 { cap = n * 16 + 1024 }
+    src := mem.alloc(n + 1)
+    for i in 0..n { mem.write_u8(src, zdata[i], i) }
+    dst := mem.alloc(cap)
+    outLen := decompress(src, n, dst)
+    out := ""
+    if outLen > 0 {
+        for i in 0..outLen {
+            out = out + string.from_code_point(mem.read_u8(dst, i))
+        }
+    }
+    mem.free(dst)
+    mem.free(src)
+    return out
 }

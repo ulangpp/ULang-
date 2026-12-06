@@ -6,7 +6,6 @@
 use std.mem
 use std.string
 use std.base64
-use std.random
 
 func u32_mod(x: int) -> int {
     return __bit_and(x, 4294967295)
@@ -316,6 +315,129 @@ pub func sha256(msg: string) -> string {
            sha256_word_hex(h4) + sha256_word_hex(h5) + sha256_word_hex(h6) + sha256_word_hex(h7)
 }
 
+// --- Constant-Time Comparison & OS CSPRNG (Windows bcrypt.dll / Linux libc getrandom + /dev/urandom) ---
+g_bc_inited := 0
+g_bc_is_linux := 0
+g_bc_lib := 0
+g_fn_BCryptGenRandom := 0
+g_fn_getrandom := 0
+g_fn_lc_open := 0
+g_fn_lc_read := 0
+g_fn_lc_close := 0
+
+func bc_ensure_init() -> bool {
+    if g_bc_inited == 1 {
+        return g_fn_BCryptGenRandom != 0 or g_fn_getrandom != 0 or g_fn_lc_open != 0
+    }
+    g_bc_inited = 1
+    g_bc_lib = __native_dlopen("bcrypt.dll")
+    if g_bc_lib != 0 {
+        g_bc_is_linux = 0
+        g_fn_BCryptGenRandom = __native_dlsym(g_bc_lib, "BCryptGenRandom")
+        return g_fn_BCryptGenRandom != 0
+    }
+    g_bc_lib = __native_dlopen("libc.so.6")
+    if g_bc_lib == 0 { g_bc_lib = __native_dlopen("libc.so") }
+    if g_bc_lib != 0 {
+        g_bc_is_linux = 1
+        g_fn_getrandom = __native_dlsym(g_bc_lib, "getrandom")
+        g_fn_lc_open = __native_dlsym(g_bc_lib, "open")
+        g_fn_lc_read = __native_dlsym(g_bc_lib, "read")
+        g_fn_lc_close = __native_dlsym(g_bc_lib, "close")
+        return true
+    }
+    return false
+}
+
+pub func csprng_fill(dstAddr: int, length: int) -> bool {
+    if dstAddr == 0 or length <= 0 { return false }
+    if bc_ensure_init() {
+        if g_bc_is_linux == 0 and g_fn_BCryptGenRandom != 0 {
+            pfn := g_fn_BCryptGenRandom
+            if pfn(0, dstAddr, length, 2) == 0 {
+                return true
+            }
+        }
+        if g_bc_is_linux == 1 and g_fn_getrandom != 0 {
+            pfn := g_fn_getrandom
+            got := 0
+            while got < length {
+                r := pfn(dstAddr + got, length - got, 0)
+                if r <= 0 { break }
+                got = got + r
+            }
+            if got == length { return true }
+        }
+        if g_bc_is_linux == 1 and g_fn_lc_open != 0 and g_fn_lc_read != 0 {
+            pOpen := g_fn_lc_open
+            pRead := g_fn_lc_read
+            pClose := g_fn_lc_close
+            // "/dev/urandom"
+            pStr := mem.alloc(16)
+            path := "/dev/urandom"
+            for i in 0..string.length(path) { mem.write_u8(pStr, path[i], i) }
+            mem.write_u8(pStr, 0, string.length(path))
+            fd := pOpen(pStr, 0, 0)
+            mem.free(pStr)
+            if fd >= 0 {
+                got := 0
+                while got < length {
+                    r := pRead(fd, dstAddr + got, length - got)
+                    if r <= 0 { break }
+                    got = got + r
+                }
+                if pClose != 0 { pClose(fd) }
+                if got == length { return true }
+            }
+        }
+    }
+    return false
+}
+
+pub func csprng_u64() -> int {
+    buf := mem.alloc(8)
+    mem.write_u64(buf, 0, 0)
+    ok := csprng_fill(buf, 8)
+    val := mem.read_u64(buf, 0)
+    mem.free(buf)
+    if not ok {
+        t := __native_time_ms()
+        val = __bit_and((t * 6364136223846793005 + 1442695040888963407), 9223372036854775807)
+    }
+    // Clear sign bit so value is non-negative 63-bit integer
+    if val < 0 { val = __bit_and(val, 9223372036854775807) }
+    return val
+}
+
+pub func random_bytes(nbytes: int) -> string {
+    if nbytes <= 0 { return "" }
+    buf := mem.alloc(nbytes)
+    ok := csprng_fill(buf, nbytes)
+    out := ""
+    for i in 0..nbytes {
+        b := 0
+        if ok {
+            b = mem.read_u8(buf, i)
+        } else {
+            b = (__native_time_ms() + i * 131) % 256
+        }
+        out = out + string.from_code_point(b)
+    }
+    mem.free(buf)
+    return out
+}
+
+pub func constant_time_eq(a: string, b: string) -> bool {
+    na := string.length(a)
+    nb := string.length(b)
+    if na != nb { return false }
+    diff := 0
+    for i in 0..na {
+        diff = __bit_or(diff, __bit_xor(a[i], b[i]))
+    }
+    return diff == 0
+}
+
 // --- RFC 2104 HMAC-SHA256 ---
 pub func hmac_sha256(key: string, msg: string) -> string {
     k := key
@@ -335,11 +457,152 @@ pub func hmac_sha256(key: string, msg: string) -> string {
     return sha256(opad + hex_decode(innerHex))
 }
 
-pub func random_string(length: int) -> string {
-    chars := "0123456789abcdef"
-    out := ""
-    for i in 0..length {
-        out = out + string.char_at(chars, random.randint(0, 15))
+// --- RFC 2898 PBKDF2-HMAC-SHA256 ---
+pub func pbkdf2_hmac_sha256(password: string, salt: string, iterations: int, dkLen: int) -> string {
+    if dkLen <= 0 or iterations <= 0 { return "" }
+    blocks := (dkLen + 31) / 32
+    dk := ""
+    for bIdx in 1..(blocks + 1) {
+        be := string.from_code_point(__bit_and(bIdx >> 24, 255)) +
+              string.from_code_point(__bit_and(bIdx >> 16, 255)) +
+              string.from_code_point(__bit_and(bIdx >> 8, 255)) +
+              string.from_code_point(__bit_and(bIdx, 255))
+        u := hex_decode(hmac_sha256(password, salt + be))
+        tBuf := mem.alloc(32)
+        for i in 0..32 { mem.write_u8(tBuf, u[i], i) }
+        for it in 1..iterations {
+            u = hex_decode(hmac_sha256(password, u))
+            for i in 0..32 {
+                cur := mem.read_u8(tBuf, i)
+                mem.write_u8(tBuf, __bit_xor(cur, u[i]), i)
+            }
+        }
+        blkStr := ""
+        for i in 0..32 {
+            blkStr = blkStr + string.from_code_point(mem.read_u8(tBuf, i))
+        }
+        mem.free(tBuf)
+        dk = dk + blkStr
     }
+    if string.length(dk) > dkLen {
+        dk = string.substring(dk, 0, dkLen)
+    }
+    return hex_encode(dk)
+}
+
+// --- RFC 8439 ChaCha20 Stream Cipher + Encrypt-then-MAC AEAD ---
+func chacha_qr(st: int, a: int, b: int, c: int, d: int) {
+    va := mem.read_u64(st, a * 8)
+    vb := mem.read_u64(st, b * 8)
+    vc := mem.read_u64(st, c * 8)
+    vd := mem.read_u64(st, d * 8)
+
+    va = u32_mod(va + vb)
+    vd = rotl32(__bit_xor(vd, va), 16)
+    vc = u32_mod(vc + vd)
+    vb = rotl32(__bit_xor(vb, vc), 12)
+    va = u32_mod(va + vb)
+    vd = rotl32(__bit_xor(vd, va), 8)
+    vc = u32_mod(vc + vd)
+    vb = rotl32(__bit_xor(vb, vc), 7)
+
+    mem.write_u64(st, va, a * 8)
+    mem.write_u64(st, vb, b * 8)
+    mem.write_u64(st, vc, c * 8)
+    mem.write_u64(st, vd, d * 8)
+}
+
+func chacha_load_le32(s: string, off: int) -> int {
+    return s[off] + s[off + 1] * 256 + s[off + 2] * 65536 + s[off + 3] * 16777216
+}
+
+pub func chacha20_xor(key32: string, nonce12: string, counter: int, data: string) -> string {
+    if string.length(key32) < 32 or string.length(nonce12) < 12 {
+        return ""
+    }
+    st := mem.alloc(16 * 8)
+    wk := mem.alloc(16 * 8)
+    mem.write_u64(st, 1634760805, 0)  // "expa"
+    mem.write_u64(st, 857760878, 8)   // "nd 3"
+    mem.write_u64(st, 2036477234, 16) // "2-by"
+    mem.write_u64(st, 1797285236, 24) // "te k"
+    for i in 0..8 {
+        mem.write_u64(st, chacha_load_le32(key32, i * 4), (4 + i) * 8)
+    }
+    mem.write_u64(st, u32_mod(counter), 12 * 8)
+    for i in 0..3 {
+        mem.write_u64(st, chacha_load_le32(nonce12, i * 4), (13 + i) * 8)
+    }
+
+    n := string.length(data)
+    outBuf := mem.alloc(n + 1)
+    pos := 0
+    blk := 0
+    while pos < n {
+        mem.write_u64(st, u32_mod(counter + blk), 12 * 8)
+        for i in 0..16 { mem.write_u64(wk, mem.read_u64(st, i * 8), i * 8) }
+        for r in 0..10 {
+            chacha_qr(wk, 0, 4, 8, 12)
+            chacha_qr(wk, 1, 5, 9, 13)
+            chacha_qr(wk, 2, 6, 10, 14)
+            chacha_qr(wk, 3, 7, 11, 15)
+            chacha_qr(wk, 0, 5, 10, 15)
+            chacha_qr(wk, 1, 6, 11, 12)
+            chacha_qr(wk, 2, 7, 8, 13)
+            chacha_qr(wk, 3, 4, 9, 14)
+        }
+        for i in 0..16 {
+            mem.write_u64(wk, u32_mod(mem.read_u64(wk, i * 8) + mem.read_u64(st, i * 8)), i * 8)
+        }
+        for k in 0..64 {
+            if pos >= n { break }
+            w := mem.read_u64(wk, (k / 4) * 8)
+            kb := __bit_and(w >> ((k % 4) * 8), 255)
+            mem.write_u8(outBuf, __bit_xor(data[pos], kb), pos)
+            pos = pos + 1
+        }
+        blk = blk + 1
+    }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(outBuf, i))
+    }
+    mem.free(outBuf)
+    mem.free(wk)
+    mem.free(st)
     return out
+}
+
+pub func encrypt_aead(password_or_key: string, plaintext: string) -> string {
+    nonce := random_bytes(12)
+    keyHex := sha256(password_or_key + nonce)
+    key32 := hex_decode(keyHex)
+    encKey := string.substring(key32, 0, 32)
+    macKey := sha256("mac:" + password_or_key)
+    ct := chacha20_xor(encKey, nonce, 1, plaintext)
+    tag := hex_decode(hmac_sha256(macKey, nonce + ct))
+    return base64_encode(nonce + ct + tag)
+}
+
+pub func decrypt_aead(password_or_key: string, token_b64: string) -> string {
+    raw := base64_decode(token_b64)
+    n := string.length(raw)
+    if n < 44 { return "" }
+    nonce := string.substring(raw, 0, 12)
+    ct := string.substring(raw, 12, n - 44)
+    tag := string.substring(raw, n - 32, 32)
+    macKey := sha256("mac:" + password_or_key)
+    wantTag := hex_decode(hmac_sha256(macKey, nonce + ct))
+    if not constant_time_eq(tag, wantTag) {
+        return ""
+    }
+    key32 := hex_decode(sha256(password_or_key + nonce))
+    return chacha20_xor(key32, nonce, 1, ct)
+}
+
+pub func random_string(length: int) -> string {
+    if length <= 0 { return "" }
+    needBytes := (length + 1) / 2
+    hex := hex_encode(random_bytes(needBytes))
+    return string.substring(hex, 0, length)
 }

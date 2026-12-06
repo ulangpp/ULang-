@@ -1,20 +1,30 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/files.al - File path inspectors, size & timestamp utilities
+// std/files.upp - High-level File & Directory Inspection API (backed by std.fs)
 
 use std.io
+use std.fs
+use std.string
 
 pub func exists(path: string) -> bool {
-    return io.file_exists(path)
+    return fs.exists(path)
+}
+
+pub func is_file(path: string) -> bool {
+    return fs.is_file(path)
+}
+
+pub func is_dir(path: string) -> bool {
+    return fs.is_dir(path)
 }
 
 pub func size(path: string) -> int {
-    return io.file_size(path)
+    return fs.file_size(path)
 }
 
 pub func read_text(path: string) -> string {
-    return io.read_file(path)
+    return fs.read_text(path)
 }
 
 pub func write_text(path: string, content: string) -> bool {
@@ -23,4 +33,32 @@ pub func write_text(path: string, content: string) -> bool {
 
 pub func append_text(path: string, content: string) -> bool {
     return io.append_file(path, content)
+}
+
+pub func read_lines(path: string) -> list[string] {
+    return fs.read_lines(path)
+}
+
+pub func write_lines(path: string, lines: list[string]) -> bool {
+    return io.write_file(path, string.join(lines, "\n"))
+}
+
+pub func list_dir(path: string) -> list[string] {
+    return fs.list_dir(path)
+}
+
+pub func walk(path: string) -> list[string] {
+    return fs.walk(path)
+}
+
+pub func copy(src: string, dst: string) -> bool {
+    return fs.copy_file(src, dst)
+}
+
+pub func move(src: string, dst: string) -> bool {
+    return fs.move_file(src, dst)
+}
+
+pub func remove(path: string) -> bool {
+    return fs.remove_all(path)
 }

@@ -1,0 +1,558 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/fs.upp - Cross-Platform Filesystem API (Win32 kernel32.dll / Linux POSIX libc.so.6)
+
+use std.mem
+use std.io
+use std.string
+
+INVALID_FILE_ATTR := 4294967295
+FILE_ATTR_DIR := 16
+STD_INPUT_HANDLE := 4294967286
+MOVEFILE_REPLACE_AND_COPY := 3
+
+g_fs_inited := 0
+g_fs_is_linux := 0
+g_fs_lib := 0
+
+// Windows handles
+g_fn_GetFileAttributesA := 0
+g_fn_FindFirstFileA := 0
+g_fn_FindNextFileA := 0
+g_fn_FindClose := 0
+g_fn_CreateDirectoryA := 0
+g_fn_RemoveDirectoryA := 0
+g_fn_DeleteFileA := 0
+g_fn_CopyFileA := 0
+g_fn_MoveFileExA := 0
+g_fn_GetFullPathNameA := 0
+g_fn_GetStdHandle := 0
+g_fn_ReadFile := 0
+g_fn_CreateFileA := 0
+g_fn_GetFileSizeEx := 0
+g_fn_CloseHandle := 0
+
+// Linux libc handles
+g_fn_access := 0
+g_fn_opendir := 0
+g_fn_readdir := 0
+g_fn_closedir := 0
+g_fn_lc_mkdir := 0
+g_fn_lc_rmdir := 0
+g_fn_lc_unlink := 0
+g_fn_lc_rename := 0
+g_fn_realpath := 0
+g_fn_lc_open := 0
+g_fn_lc_read := 0
+g_fn_lc_write := 0
+g_fn_lc_lseek := 0
+g_fn_lc_close := 0
+
+func fs_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func fs_read_cstr(ptr: int, maxLen: int) -> string {
+    if ptr == 0 { return "" }
+    out := ""
+    for i in 0..maxLen {
+        b := mem.read_u8(ptr, i)
+        if b == 0 { break }
+        out = out + string.from_code_point(b)
+    }
+    return out
+}
+
+func fs_ensure_init() -> bool {
+    if g_fs_inited == 1 { return g_fs_lib != 0 }
+    g_fs_inited = 1
+    g_fs_lib = __native_dlopen("kernel32.dll")
+    if g_fs_lib != 0 {
+        g_fs_is_linux = 0
+        g_fn_GetFileAttributesA = __native_dlsym(g_fs_lib, "GetFileAttributesA")
+        g_fn_FindFirstFileA = __native_dlsym(g_fs_lib, "FindFirstFileA")
+        g_fn_FindNextFileA = __native_dlsym(g_fs_lib, "FindNextFileA")
+        g_fn_FindClose = __native_dlsym(g_fs_lib, "FindClose")
+        g_fn_CreateDirectoryA = __native_dlsym(g_fs_lib, "CreateDirectoryA")
+        g_fn_RemoveDirectoryA = __native_dlsym(g_fs_lib, "RemoveDirectoryA")
+        g_fn_DeleteFileA = __native_dlsym(g_fs_lib, "DeleteFileA")
+        g_fn_CopyFileA = __native_dlsym(g_fs_lib, "CopyFileA")
+        g_fn_MoveFileExA = __native_dlsym(g_fs_lib, "MoveFileExA")
+        g_fn_GetFullPathNameA = __native_dlsym(g_fs_lib, "GetFullPathNameA")
+        g_fn_GetStdHandle = __native_dlsym(g_fs_lib, "GetStdHandle")
+        g_fn_ReadFile = __native_dlsym(g_fs_lib, "ReadFile")
+        g_fn_CreateFileA = __native_dlsym(g_fs_lib, "CreateFileA")
+        g_fn_GetFileSizeEx = __native_dlsym(g_fs_lib, "GetFileSizeEx")
+        g_fn_CloseHandle = __native_dlsym(g_fs_lib, "CloseHandle")
+        return true
+    }
+
+    g_fs_lib = __native_dlopen("libc.so.6")
+    if g_fs_lib == 0 { g_fs_lib = __native_dlopen("libc.so") }
+    if g_fs_lib == 0 { return false }
+    g_fs_is_linux = 1
+    g_fn_access = __native_dlsym(g_fs_lib, "access")
+    g_fn_opendir = __native_dlsym(g_fs_lib, "opendir")
+    g_fn_readdir = __native_dlsym(g_fs_lib, "readdir")
+    g_fn_closedir = __native_dlsym(g_fs_lib, "closedir")
+    g_fn_lc_mkdir = __native_dlsym(g_fs_lib, "mkdir")
+    g_fn_lc_rmdir = __native_dlsym(g_fs_lib, "rmdir")
+    g_fn_lc_unlink = __native_dlsym(g_fs_lib, "unlink")
+    g_fn_lc_rename = __native_dlsym(g_fs_lib, "rename")
+    g_fn_realpath = __native_dlsym(g_fs_lib, "realpath")
+    g_fn_lc_open = __native_dlsym(g_fs_lib, "open")
+    g_fn_lc_read = __native_dlsym(g_fs_lib, "read")
+    g_fn_lc_write = __native_dlsym(g_fs_lib, "write")
+    g_fn_lc_lseek = __native_dlsym(g_fs_lib, "lseek")
+    g_fn_lc_close = __native_dlsym(g_fs_lib, "close")
+    return true
+}
+
+func fs_is_bad(h: int) -> bool {
+    return h == -1 or h == INVALID_FILE_ATTR
+}
+
+func fs_strip_trailing(p: string) -> string {
+    res := p
+    loop {
+        n := string.length(res)
+        if n <= 1 { break }
+        last := res[n - 1]
+        if n == 3 and res[1] == 58 and (last == 92 or last == 47) { break }
+        if last == 92 or last == 47 {
+            res = string.substring(res, 0, n - 1)
+        } else {
+            break
+        }
+    }
+    return res
+}
+
+pub func path_sep() -> string {
+    if fs_ensure_init() and g_fs_is_linux == 1 {
+        return "/"
+    }
+    return "\\"
+}
+
+pub func join_path(a: string, b: string) -> string {
+    if a == "" { return b }
+    if b == "" { return a }
+    ca := fs_strip_trailing(a)
+    cb := b
+    while string.length(cb) > 0 and (cb[0] == 92 or cb[0] == 47) {
+        cb = string.substring(cb, 1, string.length(cb) - 1)
+    }
+    if ca == "/" or ca == "\\" { return ca + cb }
+    return ca + path_sep() + cb
+}
+
+pub func parent_dir(p: string) -> string {
+    clean := fs_strip_trailing(p)
+    n := string.length(clean)
+    i := n - 1
+    while i >= 0 {
+        c := clean[i]
+        if c == 92 or c == 47 {
+            if i == 0 { return string.substring(clean, 0, 1) }
+            if i == 2 and clean[1] == 58 { return string.substring(clean, 0, 3) }
+            return string.substring(clean, 0, i)
+        }
+        i = i - 1
+    }
+    return "."
+}
+
+pub func exists(path: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        if g_fn_access == 0 { return io.file_exists(path) }
+        cp := fs_cstr(path)
+        pfn := g_fn_access
+        r := pfn(cp, 0)
+        mem.free(cp)
+        return r == 0
+    }
+    if g_fn_GetFileAttributesA == 0 { return false }
+    cp := fs_cstr(path)
+    pfn := g_fn_GetFileAttributesA
+    attr := pfn(cp)
+    mem.free(cp)
+    return not fs_is_bad(attr)
+}
+
+pub func is_dir(path: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        if g_fn_opendir == 0 { return false }
+        cp := fs_cstr(path)
+        pOpen := g_fn_opendir
+        d := pOpen(cp)
+        mem.free(cp)
+        if d == 0 { return false }
+        if g_fn_closedir != 0 {
+            pClose := g_fn_closedir
+            pClose(d)
+        }
+        return true
+    }
+    if g_fn_GetFileAttributesA == 0 { return false }
+    cp := fs_cstr(path)
+    pfn := g_fn_GetFileAttributesA
+    attr := pfn(cp)
+    mem.free(cp)
+    if fs_is_bad(attr) { return false }
+    return __bit_and(attr, FILE_ATTR_DIR) != 0
+}
+
+pub func is_file(path: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        return exists(path) and not is_dir(path)
+    }
+    if g_fn_GetFileAttributesA == 0 { return false }
+    cp := fs_cstr(path)
+    pfn := g_fn_GetFileAttributesA
+    attr := pfn(cp)
+    mem.free(cp)
+    if fs_is_bad(attr) { return false }
+    return __bit_and(attr, FILE_ATTR_DIR) == 0
+}
+
+pub func file_size(path: string) -> int {
+    if not fs_ensure_init() { return io.file_size(path) }
+    if g_fs_is_linux == 1 {
+        return io.file_size(path)
+    }
+    if g_fn_CreateFileA == 0 or g_fn_GetFileSizeEx == 0 { return -1 }
+    cp := fs_cstr(path)
+    pCF := g_fn_CreateFileA
+    h := pCF(cp, 2147483648, 1, 0, 3, 128, 0)
+    mem.free(cp)
+    if fs_is_bad(h) or h == 0 { return -1 }
+    szPtr := mem.alloc(8)
+    mem.write_u64(szPtr, 0, 0)
+    pGS := g_fn_GetFileSizeEx
+    ok := pGS(h, szPtr)
+    sz := mem.read_u64(szPtr, 0)
+    mem.free(szPtr)
+    if g_fn_CloseHandle != 0 {
+        pClose := g_fn_CloseHandle
+        pClose(h)
+    }
+    if ok == 0 { return -1 }
+    return sz
+}
+
+pub func abspath(path: string) -> string {
+    if not fs_ensure_init() { return path }
+    if g_fs_is_linux == 1 {
+        if g_fn_realpath == 0 { return path }
+        cp := fs_cstr(path)
+        outBuf := mem.alloc(4096)
+        pfn := g_fn_realpath
+        r := pfn(cp, outBuf)
+        mem.free(cp)
+        res := path
+        if r != 0 {
+            res = fs_read_cstr(outBuf, 4096)
+        }
+        mem.free(outBuf)
+        return res
+    }
+    if g_fn_GetFullPathNameA == 0 { return path }
+    cp := fs_cstr(path)
+    outBuf := mem.alloc(1024)
+    pfn := g_fn_GetFullPathNameA
+    n := pfn(cp, 1024, outBuf, 0)
+    mem.free(cp)
+    res := path
+    if n > 0 and n < 1024 {
+        res = fs_read_cstr(outBuf, n)
+    }
+    mem.free(outBuf)
+    return res
+}
+
+pub func list_dir(dir_path: string) -> list[string] {
+    entries: list[string] = []
+    if not fs_ensure_init() { return entries }
+    if g_fs_is_linux == 1 {
+        if g_fn_opendir == 0 or g_fn_readdir == 0 { return entries }
+        cp := fs_cstr(dir_path)
+        pOpen := g_fn_opendir
+        d := pOpen(cp)
+        mem.free(cp)
+        if d == 0 { return entries }
+        pRead := g_fn_readdir
+        loop {
+            ent := pRead(d)
+            if ent == 0 { break }
+            // Linux x86-64 struct dirent: d_name at offset 19
+            nm := fs_read_cstr(ent + 19, 256)
+            if nm != "." and nm != ".." and nm != "" {
+                push(entries, nm)
+            }
+        }
+        if g_fn_closedir != 0 {
+            pClose := g_fn_closedir
+            pClose(d)
+        }
+        return entries
+    }
+    if g_fn_FindFirstFileA == 0 { return entries }
+    pat := join_path(dir_path, "*")
+    cPat := fs_cstr(pat)
+    fd := mem.alloc(512)
+    pFirst := g_fn_FindFirstFileA
+    hFind := pFirst(cPat, fd)
+    mem.free(cPat)
+    if fs_is_bad(hFind) or hFind == 0 {
+        mem.free(fd)
+        return entries
+    }
+    pNext := g_fn_FindNextFileA
+    loop {
+        nm := fs_read_cstr(fd + 44, 260)
+        if nm != "." and nm != ".." and nm != "" {
+            push(entries, nm)
+        }
+        if pNext(hFind, fd) == 0 { break }
+    }
+    mem.free(fd)
+    if g_fn_FindClose != 0 {
+        pClose := g_fn_FindClose
+        pClose(hFind)
+    }
+    return entries
+}
+
+pub func walk(root_dir: string) -> list[string] {
+    results: list[string] = []
+    items := list_dir(root_dir)
+    for i in 0..len(items) {
+        full := join_path(root_dir, items[i])
+        push(results, full)
+        if is_dir(full) {
+            sub := walk(full)
+            for j in 0..len(sub) {
+                push(results, sub[j])
+            }
+        }
+    }
+    return results
+}
+
+pub func mkdir(dir_path: string) -> bool {
+    if is_dir(dir_path) { return true }
+    if not fs_ensure_init() { return io.make_dir(dir_path) }
+    if g_fs_is_linux == 1 {
+        return io.make_dir(dir_path)
+    }
+    if g_fn_CreateDirectoryA == 0 { return false }
+    cp := fs_cstr(dir_path)
+    pfn := g_fn_CreateDirectoryA
+    ok := pfn(cp, 0)
+    mem.free(cp)
+    return ok != 0 or is_dir(dir_path)
+}
+
+pub func mkdir_p(dir_path: string) -> bool {
+    clean := fs_strip_trailing(dir_path)
+    if clean == "" or clean == "/" or is_dir(clean) { return true }
+    if string.length(clean) <= 3 and string.ends_with(clean, ":\\") { return true }
+    p := parent_dir(clean)
+    if p != clean and p != "." and p != "" {
+        if not is_dir(p) {
+            if not mkdir_p(p) { return false }
+        }
+    }
+    return mkdir(clean)
+}
+
+pub func remove_file(path: string) -> bool {
+    if not fs_ensure_init() { return io.delete_file(path) }
+    if g_fs_is_linux == 1 {
+        return io.delete_file(path)
+    }
+    if g_fn_DeleteFileA == 0 { return false }
+    cp := fs_cstr(path)
+    pfn := g_fn_DeleteFileA
+    ok := pfn(cp)
+    mem.free(cp)
+    return ok != 0
+}
+
+pub func remove_dir(dir_path: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        if g_fn_lc_rmdir == 0 { return false }
+        cp := fs_cstr(dir_path)
+        pfn := g_fn_lc_rmdir
+        ok := pfn(cp)
+        mem.free(cp)
+        return ok == 0
+    }
+    if g_fn_RemoveDirectoryA == 0 { return false }
+    cp := fs_cstr(dir_path)
+    pfn := g_fn_RemoveDirectoryA
+    ok := pfn(cp)
+    mem.free(cp)
+    return ok != 0
+}
+
+pub func remove_all(path: string) -> bool {
+    if not exists(path) { return true }
+    if not is_dir(path) { return remove_file(path) }
+    items := list_dir(path)
+    for i in 0..len(items) {
+        full := join_path(path, items[i])
+        if is_dir(full) {
+            if not remove_all(full) { return false }
+        } else {
+            if not remove_file(full) { return false }
+        }
+    }
+    return remove_dir(path)
+}
+
+pub func copy_file(src: string, dst: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        if not exists(src) { return false }
+        data := io.read_file(src)
+        return io.write_file(dst, data)
+    }
+    if g_fn_CopyFileA == 0 { return false }
+    cSrc := fs_cstr(src)
+    cDst := fs_cstr(dst)
+    pfn := g_fn_CopyFileA
+    ok := pfn(cSrc, cDst, 0)
+    mem.free(cSrc)
+    mem.free(cDst)
+    return ok != 0
+}
+
+pub func move_file(src: string, dst: string) -> bool {
+    if not fs_ensure_init() { return false }
+    if g_fs_is_linux == 1 {
+        if g_fn_lc_rename != 0 {
+            cSrc := fs_cstr(src)
+            cDst := fs_cstr(dst)
+            pfn := g_fn_lc_rename
+            rc := pfn(cSrc, cDst)
+            mem.free(cSrc)
+            mem.free(cDst)
+            if rc == 0 { return true }
+        }
+        if not copy_file(src, dst) { return false }
+        return remove_file(src)
+    }
+    if g_fn_MoveFileExA == 0 { return false }
+    cSrc := fs_cstr(src)
+    cDst := fs_cstr(dst)
+    pfn := g_fn_MoveFileExA
+    ok := pfn(cSrc, cDst, MOVEFILE_REPLACE_AND_COPY)
+    mem.free(cSrc)
+    mem.free(cDst)
+    return ok != 0
+}
+
+pub func read_text(path: string) -> string {
+    if not fs_ensure_init() or g_fs_is_linux == 1 {
+        return io.read_file(path)
+    }
+    if g_fn_CreateFileA == 0 or g_fn_ReadFile == 0 { return "" }
+    cp := fs_cstr(path)
+    pCF := g_fn_CreateFileA
+    h := pCF(cp, 2147483648, 1, 0, 3, 128, 0)
+    mem.free(cp)
+    if fs_is_bad(h) or h == 0 { return "" }
+
+    pRead := g_fn_ReadFile
+    buf := mem.alloc(4096)
+    gotPtr := mem.alloc(4)
+    out := ""
+    loop {
+        mem.write_u32(gotPtr, 0, 0)
+        ok := pRead(h, buf, 4096, gotPtr, 0)
+        got := mem.read_u32(gotPtr, 0)
+        if ok == 0 or got == 0 { break }
+        for i in 0..got {
+            out = out + string.from_code_point(mem.read_u8(buf, i))
+        }
+    }
+    mem.free(gotPtr)
+    mem.free(buf)
+    if g_fn_CloseHandle != 0 {
+        pClose := g_fn_CloseHandle
+        pClose(h)
+    }
+    return out
+}
+
+pub func write_text(path: string, content: string) -> bool {
+    return io.write_file(path, content)
+}
+
+pub func append_text(path: string, content: string) -> bool {
+    return io.append_file(path, content)
+}
+
+pub func read_lines(path: string) -> list[string] {
+    txt := read_text(path)
+    norm := string.replace(txt, "\r\n", "\n")
+    return string.split(norm, "\n")
+}
+
+pub func write_lines(path: string, lines: list[string]) -> bool {
+    return io.write_file(path, string.join(lines, "\n"))
+}
+
+pub func read_stdin_line() -> string {
+    if not fs_ensure_init() { return "" }
+    if g_fs_is_linux == 1 {
+        if g_fn_lc_read == 0 { return "" }
+        pRead := g_fn_lc_read
+        chBuf := mem.alloc(4)
+        out := ""
+        loop {
+            got := pRead(0, chBuf, 1)
+            if got <= 0 { break }
+            b := mem.read_u8(chBuf, 0)
+            if b == 10 { break }
+            if b != 13 { out = out + string.from_code_point(b) }
+        }
+        mem.free(chBuf)
+        return out
+    }
+    if g_fn_GetStdHandle == 0 or g_fn_ReadFile == 0 { return "" }
+    pStd := g_fn_GetStdHandle
+    hIn := pStd(STD_INPUT_HANDLE)
+    if fs_is_bad(hIn) or hIn == 0 { return "" }
+    pRead := g_fn_ReadFile
+    chBuf := mem.alloc(4)
+    gotPtr := mem.alloc(4)
+    out := ""
+    loop {
+        mem.write_u32(gotPtr, 0, 0)
+        ok := pRead(hIn, chBuf, 1, gotPtr, 0)
+        got := mem.read_u32(gotPtr, 0)
+        if ok == 0 or got == 0 { break }
+        b := mem.read_u8(chBuf, 0)
+        if b == 10 { break }
+        if b != 13 {
+            out = out + string.from_code_point(b)
+        }
+    }
+    mem.free(gotPtr)
+    mem.free(chBuf)
+    return out
+}

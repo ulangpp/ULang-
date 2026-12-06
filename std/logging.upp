@@ -1,32 +1,79 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/logging.al - Logging facility for ULang++ applications
+// std/logging.upp - Structured Leveled Logger with Timestamps & File Sink
 
-func log_impl(lvl: string, msg: string) {
-    println("[" + lvl + "] " + msg)
+use std.io
+use std.datetime
+
+DEBUG := 10
+INFO := 20
+WARN := 30
+ERROR := 40
+CRITICAL := 50
+
+g_log_inited := 0
+g_log_level := 20
+g_log_file := ""
+
+func log_ensure() {
+    if g_log_inited == 0 {
+        g_log_level = 20
+        g_log_file = ""
+        g_log_inited = 1
+    }
 }
 
-pub func debug(msg: string) {
-    log_impl("DEBUG", msg)
+pub func set_level(lvl: int) {
+    log_ensure()
+    g_log_level = lvl
 }
 
-pub func info(msg: string) {
-    log_impl("INFO", msg)
+pub func get_level() -> int {
+    log_ensure()
+    return g_log_level
 }
 
-pub func warning(msg: string) {
-    log_impl("WARN", msg)
+pub func set_log_file(path: string) {
+    log_ensure()
+    g_log_file = path
 }
 
-pub func error(msg: string) {
-    log_impl("ERROR", msg)
-}
-
-pub func critical(msg: string) {
-    log_impl("CRITICAL", msg)
+func level_name(lvl: int) -> string {
+    if lvl <= 10 { return "DEBUG" }
+    if lvl <= 20 { return "INFO" }
+    if lvl <= 30 { return "WARN" }
+    if lvl <= 40 { return "ERROR" }
+    return "CRITICAL"
 }
 
 pub func log(level: int, msg: string) {
-    println("[" + string(level) + "] " + msg)
+    log_ensure()
+    if level < g_log_level { return }
+    ts := datetime.to_iso8601(datetime.now_utc())
+    line := ts + " [" + level_name(level) + "] " + msg
+    println(line)
+    if g_log_file != "" {
+        io.append_file(g_log_file, line + "\n")
+    }
+}
+
+pub func debug(msg: string) {
+    log(DEBUG, msg)
+}
+
+pub func info(msg: string) {
+    log(INFO, msg)
+}
+
+pub func warning(msg: string) {
+    log(WARN, msg)
+}
+
+pub func error(msg: string) {
+    log(ERROR, msg)
+}
+
+pub func critical(msg: string) {
+    log(CRITICAL, msg)
 }

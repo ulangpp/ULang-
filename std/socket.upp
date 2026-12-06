@@ -1,13 +1,53 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/socket.al - BSD Socket API wrapper
+// std/socket.upp - BSD-style Socket API backed by real Winsock2 (std.net)
 
 use std.net
 
-pub func socket(family: int, sock_type: int) -> any {
-    if sock_type == 1 {
-        return net.tcp_socket()
+AF_INET := 2
+SOCK_STREAM := 1
+SOCK_DGRAM := 2
+
+pub func socket(family: int, sock_type: int) -> Socket {
+    if sock_type == SOCK_DGRAM {
+        return net.udp_socket()
     }
-    return net.udp_socket()
+    return net.tcp_socket()
+}
+
+pub func resolve(host: string) -> string {
+    return net.resolve_host(host)
+}
+
+pub func bind_port(sock: Socket, host: string, port: int) -> bool {
+    return net.bind_addr(sock, host, port)
+}
+
+pub func listen(sock: Socket, backlog: int) -> bool {
+    return net.listen(sock, backlog)
+}
+
+pub func accept(sock: Socket) -> Socket {
+    return net.accept(sock)
+}
+
+pub func connect(sock: Socket, host: string, port: int) -> bool {
+    return net.connect(sock, host, port)
+}
+
+pub func send_text(sock: Socket, data: string) -> int {
+    return net.send_str(sock, data)
+}
+
+pub func recv_text(sock: Socket, maxLen: int) -> string {
+    return net.recv_str(sock, maxLen)
+}
+
+pub func close(sock: Socket) -> bool {
+    return net.close(sock)
+}
+
+pub func last_error() -> int {
+    return net.last_error()
 }

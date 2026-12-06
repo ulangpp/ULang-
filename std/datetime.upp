@@ -1,0 +1,198 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/datetime.upp - Cross-Platform UTC/Local DateTime, ISO-8601 & Unix Timestamps
+
+use std.mem
+use std.string
+use std.time
+
+struct DateTime {
+    year: int
+    month: int
+    day: int
+    hour: int
+    minute: int
+    second: int
+    millisecond: int
+    weekday: int
+}
+
+g_dt_inited := 0
+g_dt_is_linux := 0
+g_dt_lib := 0
+g_fn_GetSystemTime := 0
+g_fn_GetLocalTime := 0
+g_fn_localtime_r := 0
+
+func dt_ensure_init() -> bool {
+    if g_dt_inited == 1 { return g_dt_lib != 0 }
+    g_dt_inited = 1
+    g_dt_lib = __native_dlopen("kernel32.dll")
+    if g_dt_lib != 0 {
+        g_dt_is_linux = 0
+        g_fn_GetSystemTime = __native_dlsym(g_dt_lib, "GetSystemTime")
+        g_fn_GetLocalTime = __native_dlsym(g_dt_lib, "GetLocalTime")
+        return g_fn_GetSystemTime != 0
+    }
+    g_dt_lib = __native_dlopen("libc.so.6")
+    if g_dt_lib == 0 { g_dt_lib = __native_dlopen("libc.so") }
+    if g_dt_lib != 0 {
+        g_dt_is_linux = 1
+        g_fn_localtime_r = __native_dlsym(g_dt_lib, "localtime_r")
+        return true
+    }
+    return false
+}
+
+func pad2(v: int) -> string {
+    if v < 10 { return "0" + string(v) }
+    return string(v)
+}
+
+func pad3(v: int) -> string {
+    if v < 10 { return "00" + string(v) }
+    if v < 100 { return "0" + string(v) }
+    return string(v)
+}
+
+func pad4(v: int) -> string {
+    if v < 10 { return "000" + string(v) }
+    if v < 100 { return "00" + string(v) }
+    if v < 1000 { return "0" + string(v) }
+    return string(v)
+}
+
+func read_systime(st: int) -> DateTime {
+    yr := mem.read_u16(st, 0)
+    mo := mem.read_u16(st, 2)
+    wd := mem.read_u16(st, 4)
+    dy := mem.read_u16(st, 6)
+    hr := mem.read_u16(st, 8)
+    mn := mem.read_u16(st, 10)
+    sc := mem.read_u16(st, 12)
+    ms := mem.read_u16(st, 14)
+    return DateTime(yr, mo, dy, hr, mn, sc, ms, wd)
+}
+
+pub func unix_timestamp() -> int {
+    return time.time_sec()
+}
+
+pub func from_unix(ts: int) -> DateTime {
+    secOfDay := ts % 86400
+    days := ts / 86400
+    if secOfDay < 0 {
+        secOfDay = secOfDay + 86400
+        days = days - 1
+    }
+    hr := secOfDay / 3600
+    rem := secOfDay % 3600
+    mn := rem / 60
+    sc := rem % 60
+    wd := (days + 4) % 7
+    if wd < 0 { wd = wd + 7 }
+
+    z := days + 719468
+    era := z / 146097
+    if z < 0 { era = (z - 146096) / 146097 }
+    doe := z - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := mp + 3
+    if mp >= 10 { m = mp - 9 }
+    if m <= 2 { y = y + 1 }
+    return DateTime(y, m, d, hr, mn, sc, 0, wd)
+}
+
+pub func now_utc() -> DateTime {
+    dt_ensure_init()
+    if g_dt_is_linux == 0 and g_fn_GetSystemTime != 0 {
+        st := mem.alloc(16)
+        pfn := g_fn_GetSystemTime
+        pfn(st)
+        dt := read_systime(st)
+        mem.free(st)
+        return dt
+    }
+    msTotal := time.time_ms()
+    dt := from_unix(msTotal / 1000)
+    dt.millisecond = msTotal % 1000
+    return dt
+}
+
+pub func now_local() -> DateTime {
+    dt_ensure_init()
+    if g_dt_is_linux == 0 and g_fn_GetLocalTime != 0 {
+        st := mem.alloc(16)
+        pfn := g_fn_GetLocalTime
+        pfn(st)
+        dt := read_systime(st)
+        mem.free(st)
+        return dt
+    }
+    if g_dt_is_linux == 1 and g_fn_localtime_r != 0 {
+        msTotal := time.time_ms()
+        tPtr := mem.alloc(8)
+        mem.write_u64(tPtr, msTotal / 1000, 0)
+        tmBuf := mem.alloc(64)
+        pLT := g_fn_localtime_r
+        pLT(tPtr, tmBuf)
+        sc := mem.read_u32(tmBuf, 0)
+        mn := mem.read_u32(tmBuf, 4)
+        hr := mem.read_u32(tmBuf, 8)
+        dy := mem.read_u32(tmBuf, 12)
+        mo := mem.read_u32(tmBuf, 16) + 1
+        yr := mem.read_u32(tmBuf, 20) + 1900
+        wd := mem.read_u32(tmBuf, 24)
+        mem.free(tmBuf)
+        mem.free(tPtr)
+        return DateTime(yr, mo, dy, hr, mn, sc, msTotal % 1000, wd)
+    }
+    return now_utc()
+}
+
+pub func to_iso8601(dt: DateTime) -> string {
+    return pad4(dt.year) + "-" + pad2(dt.month) + "-" + pad2(dt.day) + "T" +
+           pad2(dt.hour) + ":" + pad2(dt.minute) + ":" + pad2(dt.second) + "Z"
+}
+
+pub func to_date_string(dt: DateTime) -> string {
+    return pad4(dt.year) + "-" + pad2(dt.month) + "-" + pad2(dt.day)
+}
+
+pub func to_time_string(dt: DateTime) -> string {
+    return pad2(dt.hour) + ":" + pad2(dt.minute) + ":" + pad2(dt.second) + "." + pad3(dt.millisecond)
+}
+
+pub func is_leap_year(y: int) -> bool {
+    return (y % 4 == 0 and y % 100 != 0) or (y % 400 == 0)
+}
+
+pub func days_in_month(y: int, m: int) -> int {
+    if m == 1 or m == 3 or m == 5 or m == 7 or m == 8 or m == 10 or m == 12 { return 31 }
+    if m == 4 or m == 6 or m == 9 or m == 11 { return 30 }
+    if is_leap_year(y) { return 29 }
+    return 28
+}
+
+pub func parse_iso(s: string) -> DateTime {
+    if string.length(s) < 10 {
+        return DateTime(1970, 1, 1, 0, 0, 0, 0, 0)
+    }
+    yr := int(string.substring(s, 0, 4))
+    mo := int(string.substring(s, 5, 2))
+    dy := int(string.substring(s, 8, 2))
+    hr := 0
+    mn := 0
+    sc := 0
+    if string.length(s) >= 19 {
+        hr = int(string.substring(s, 11, 2))
+        mn = int(string.substring(s, 14, 2))
+        sc = int(string.substring(s, 17, 2))
+    }
+    return DateTime(yr, mo, dy, hr, mn, sc, 0, 0)
+}

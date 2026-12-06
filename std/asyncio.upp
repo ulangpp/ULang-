@@ -1,12 +1,16 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/asyncio.upp - Coroutines, Event Loop, Tasks & Native Sleep
+// std/asyncio.upp - Real Async Task Runner over OS Threads & Event Loops
+
+use std.threading
+use std.time
 
 struct Task {
     id: int
     done: bool
-    result: any
+    result: int
+    thread_handle: int
 }
 
 struct EventLoop {
@@ -14,51 +18,83 @@ struct EventLoop {
     task_count: int
 }
 
-g_tasks: list[Task] = []
+g_aio_inited := 0
+g_aio_tasks: list[Task] = []
+g_aio_next_id := 1
+
+func aio_ensure() {
+    if g_aio_inited == 0 {
+        empty: list[Task] = []
+        g_aio_tasks = empty
+        g_aio_inited = 1
+        g_aio_next_id = 1
+    }
+}
 
 pub func new_event_loop() -> EventLoop {
+    aio_ensure()
     return EventLoop(false, 0)
 }
 
 pub func create_task(id: int) -> Task {
-    t := Task(id, false, 0)
-    push(g_tasks, t)
+    aio_ensure()
+    t := Task(id, false, 0, 0)
+    push(g_aio_tasks, t)
     return t
 }
 
-pub func complete_task(id: int, val: any) {
-    for i in 0..len(g_tasks) {
-        if g_tasks[i].id == id {
-            g_tasks[i].result = val
-            g_tasks[i].done = true
+pub func spawn_async(entry_fn: any, arg: int) -> Task {
+    aio_ensure()
+    th := threading.spawn(entry_fn, arg)
+    tid := g_aio_next_id
+    g_aio_next_id = g_aio_next_id + 1
+    t := Task(tid, false, 0, th.handle)
+    push(g_aio_tasks, t)
+    return t
+}
+
+pub func complete_task(id: int, val: int) {
+    aio_ensure()
+    for i in 0..len(g_aio_tasks) {
+        if g_aio_tasks[i].id == id {
+            g_aio_tasks[i].result = val
+            g_aio_tasks[i].done = true
             return
         }
     }
 }
 
-// Native OS sleep (yields thread to OS scheduler instead of busy-spinning)
 pub func sleep_ms(ms: int) {
-    if ms > 0 {
-        __native_sleep_ms(ms)
-    }
+    time.sleep_ms(ms)
 }
 
 pub func gather(tasks: list[int]) -> bool {
+    aio_ensure()
     for i in 0..len(tasks) {
         tid := tasks[i]
-        for j in 0..len(g_tasks) {
-            if g_tasks[j].id == tid and not g_tasks[j].done {
-                g_tasks[j].done = true
+        for j in 0..len(g_aio_tasks) {
+            if g_aio_tasks[j].id == tid and not g_aio_tasks[j].done {
+                if g_aio_tasks[j].thread_handle != 0 {
+                    th := Thread(tid, true, g_aio_tasks[j].thread_handle)
+                    g_aio_tasks[j].result = threading.join_thread(th)
+                    g_aio_tasks[j].thread_handle = 0
+                }
+                g_aio_tasks[j].done = true
             }
         }
     }
     return true
 }
 
-pub func run_until_complete(t: Task) -> any {
-    if not t.done {
-        sleep_ms(1)
-        t.done = true
+pub func run_until_complete(t: Task) -> int {
+    if t.done {
+        return t.result
     }
+    if t.thread_handle != 0 {
+        th := Thread(t.id, true, t.thread_handle)
+        t.result = threading.join_thread(th)
+        t.thread_handle = 0
+    }
+    t.done = true
     return t.result
 }

@@ -1,11 +1,77 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/ssl.al - TLS / SSL transport layer security context
+// std/ssl.upp - Cross-Platform TLS/HTTPS & System Certificate Store (WinHTTP/crypt32 + OpenSSL libssl.so)
+
+use std.mem
+use std.string
+use std.http
+use std.io
+use std.fs
 
 struct SSLContext {
     protocol: int
     verify_mode: bool
+}
+
+g_crypt32 := 0
+g_fn_CertOpenSystemStoreA := 0
+g_fn_CertEnumCertificatesInStore := 0
+g_fn_CertFreeCertificateContext := 0
+g_fn_CertCloseStore := 0
+
+g_ssl_lib := 0
+g_fn_TLS_client_method := 0
+g_fn_SSL_CTX_new := 0
+g_fn_SSL_CTX_free := 0
+g_fn_SSL_CTX_set_default_verify_paths := 0
+g_fn_SSL_new := 0
+g_fn_SSL_set_fd := 0
+g_fn_SSL_connect := 0
+g_fn_SSL_write := 0
+g_fn_SSL_read := 0
+g_fn_SSL_shutdown := 0
+g_fn_SSL_free := 0
+
+func ssl_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func ssl_ensure_crypt32() -> bool {
+    if g_crypt32 != 0 { return g_fn_CertOpenSystemStoreA != 0 }
+    g_crypt32 = __native_dlopen("crypt32.dll")
+    if g_crypt32 == 0 { return false }
+    g_fn_CertOpenSystemStoreA = __native_dlsym(g_crypt32, "CertOpenSystemStoreA")
+    g_fn_CertEnumCertificatesInStore = __native_dlsym(g_crypt32, "CertEnumCertificatesInStore")
+    g_fn_CertFreeCertificateContext = __native_dlsym(g_crypt32, "CertFreeCertificateContext")
+    g_fn_CertCloseStore = __native_dlsym(g_crypt32, "CertCloseStore")
+    return g_fn_CertOpenSystemStoreA != 0
+}
+
+func ssl_ensure_openssl() -> bool {
+    if g_ssl_lib != 0 { return g_fn_SSL_CTX_new != 0 }
+    g_ssl_lib = __native_dlopen("libssl.so.3")
+    if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl.so.1.1") }
+    if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl.so") }
+    if g_ssl_lib == 0 { return false }
+    g_fn_TLS_client_method = __native_dlsym(g_ssl_lib, "TLS_client_method")
+    g_fn_SSL_CTX_new = __native_dlsym(g_ssl_lib, "SSL_CTX_new")
+    g_fn_SSL_CTX_free = __native_dlsym(g_ssl_lib, "SSL_CTX_free")
+    g_fn_SSL_CTX_set_default_verify_paths = __native_dlsym(g_ssl_lib, "SSL_CTX_set_default_verify_paths")
+    g_fn_SSL_new = __native_dlsym(g_ssl_lib, "SSL_new")
+    g_fn_SSL_set_fd = __native_dlsym(g_ssl_lib, "SSL_set_fd")
+    g_fn_SSL_connect = __native_dlsym(g_ssl_lib, "SSL_connect")
+    g_fn_SSL_write = __native_dlsym(g_ssl_lib, "SSL_write")
+    g_fn_SSL_read = __native_dlsym(g_ssl_lib, "SSL_read")
+    g_fn_SSL_shutdown = __native_dlsym(g_ssl_lib, "SSL_shutdown")
+    g_fn_SSL_free = __native_dlsym(g_ssl_lib, "SSL_free")
+    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0
 }
 
 pub func create_default_context() -> SSLContext {
@@ -13,5 +79,149 @@ pub func create_default_context() -> SSLContext {
 }
 
 pub func wrap_socket(ctx: SSLContext, sockFd: int) -> int {
+    if sockFd < 0 { return -1 }
+    if ssl_ensure_openssl() {
+        pMeth := g_fn_TLS_client_method
+        pCtxNew := g_fn_SSL_CTX_new
+        sslCtx := pCtxNew(pMeth())
+        if sslCtx != 0 {
+            if g_fn_SSL_CTX_set_default_verify_paths != 0 {
+                pDef := g_fn_SSL_CTX_set_default_verify_paths
+                pDef(sslCtx)
+            }
+            pNew := g_fn_SSL_new
+            ssl := pNew(sslCtx)
+            if ssl != 0 {
+                pSetFd := g_fn_SSL_set_fd
+                pConn := g_fn_SSL_connect
+                pSetFd(ssl, sockFd)
+                if pConn(ssl) == 1 {
+                    return ssl
+                }
+                pFree := g_fn_SSL_free
+                pFree(ssl)
+            }
+            pCtxFree := g_fn_SSL_CTX_free
+            pCtxFree(sslCtx)
+        }
+    }
     return sockFd
+}
+
+pub func tls_write(sslHandle: int, data: string) -> int {
+    if sslHandle <= 0 or g_fn_SSL_write == 0 { return -1 }
+    n := string.length(data)
+    cBuf := ssl_cstr(data)
+    pWrite := g_fn_SSL_write
+    rc := pWrite(sslHandle, cBuf, n)
+    mem.free(cBuf)
+    return rc
+}
+
+pub func tls_read(sslHandle: int, maxBytes: int) -> string {
+    if sslHandle <= 0 or g_fn_SSL_read == 0 { return "" }
+    sz := maxBytes
+    if sz <= 0 { sz = 4096 }
+    buf := mem.alloc(sz + 1)
+    pRead := g_fn_SSL_read
+    got := pRead(sslHandle, buf, sz)
+    if got <= 0 {
+        mem.free(buf)
+        return ""
+    }
+    out := ""
+    for i in 0..got {
+        out = out + string.from_code_point(mem.read_u8(buf, i))
+    }
+    mem.free(buf)
+    return out
+}
+
+pub func tls_close(sslHandle: int) {
+    if sslHandle <= 0 { return }
+    if g_fn_SSL_shutdown != 0 {
+        pSh := g_fn_SSL_shutdown
+        pSh(sslHandle)
+    }
+    if g_fn_SSL_free != 0 {
+        pFree := g_fn_SSL_free
+        pFree(sslHandle)
+    }
+}
+
+pub func https_get(url: string) -> string {
+    u := url
+    if not string.starts_with(u, "https://") and not string.starts_with(u, "http://") {
+        u = "https://" + u
+    }
+    resp := http.get(u)
+    return resp.body
+}
+
+pub func https_post(url: string, body: string, content_type: string) -> string {
+    u := url
+    if not string.starts_with(u, "https://") and not string.starts_with(u, "http://") {
+        u = "https://" + u
+    }
+    resp := http.post(u, body, content_type)
+    return resp.body
+}
+
+func count_pem_certs(path: string) -> int {
+    if not io.file_exists(path) { return 0 }
+    txt := io.read_file(path)
+    lines := string.split(txt, "\n")
+    cnt := 0
+    for i in 0..len(lines) {
+        if string.contains(lines[i], "BEGIN CERTIFICATE") {
+            cnt = cnt + 1
+        }
+    }
+    return cnt
+}
+
+pub func system_cert_count(store_name: string) -> int {
+    if ssl_ensure_crypt32() {
+        nm := store_name
+        if nm == "" { nm = "ROOT" }
+        cNm := ssl_cstr(nm)
+        pOpen := g_fn_CertOpenSystemStoreA
+        hStore := pOpen(0, cNm)
+        mem.free(cNm)
+        if hStore == 0 { return -1 }
+
+        count := 0
+        if g_fn_CertEnumCertificatesInStore != 0 {
+            pEnum := g_fn_CertEnumCertificatesInStore
+            cur := pEnum(hStore, 0)
+            while cur != 0 {
+                count = count + 1
+                cur = pEnum(hStore, cur)
+            }
+        }
+        if g_fn_CertCloseStore != 0 {
+            pClose := g_fn_CertCloseStore
+            pClose(hStore, 0)
+        }
+        return count
+    }
+
+    // POSIX / Linux certificate bundles & /etc/ssl/certs
+    bundles := ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"]
+    for i in 0..len(bundles) {
+        c := count_pem_certs(bundles[i])
+        if c > 0 { return c }
+    }
+    if fs.is_dir("/etc/ssl/certs") {
+        entries := fs.list_dir("/etc/ssl/certs")
+        pemCnt := 0
+        for i in 0..len(entries) {
+            if string.ends_with(entries[i], ".pem") or string.ends_with(entries[i], ".crt") {
+                pemCnt = pemCnt + 1
+            }
+        }
+        if pemCnt > 0 { return pemCnt }
+        return len(entries)
+    }
+    return -1
 }

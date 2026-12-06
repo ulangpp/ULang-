@@ -1,18 +1,48 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/tempfile.upp - Temporary files and directory helpers
+// std/tempfile.upp - Collision-Free Temporary Files & Directories
 
 use std.env
+use std.io
+use std.fs
+use std.process
+use std.time
+
+g_tmp_counter := 0
 
 pub func gettempdir() -> string {
+    t0 := env.get_env("TMPDIR")
+    if t0 != "" { return t0 }
     t := env.get_env("TEMP")
     if t != "" { return t }
     t2 := env.get_env("TMP")
     if t2 != "" { return t2 }
-    return "/tmp"
+    if fs.is_dir("/tmp") { return "/tmp" }
+    return "."
 }
 
 pub func mktemp(suffix: string) -> string {
-    return gettempdir() + "\\ulang_tmp" + suffix
+    g_tmp_counter = g_tmp_counter + 1
+    pid := process.get_pid()
+    ts := time.monotonic_us()
+    name := "ulang_" + string(pid) + "_" + string(ts) + "_" + string(g_tmp_counter) + suffix
+    return fs.join_path(gettempdir(), name)
+}
+
+pub func named_temp_file(suffix: string) -> string {
+    p := mktemp(suffix)
+    io.write_file(p, "")
+    return p
+}
+
+pub func mkdtemp(prefix: string) -> string {
+    g_tmp_counter = g_tmp_counter + 1
+    pfx := prefix
+    if pfx == "" { pfx = "ulang_dir_" }
+    pid := process.get_pid()
+    ts := time.monotonic_us()
+    p := fs.join_path(gettempdir(), pfx + string(pid) + "_" + string(ts) + "_" + string(g_tmp_counter))
+    fs.mkdir_p(p)
+    return p
 }

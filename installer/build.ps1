@@ -6,38 +6,80 @@ $repo = Split-Path -Parent $installerDir
 Set-Location $repo
 
 # 1. Generate ULang++_FILE-ICO.ico from ULang++_FILE-ICO.png
-#    (white silhouette on transparent background, PNG-in-ICO for Explorer).
+#    Full-colour multi-resolution icon (16..256 px) so Explorer, the
+#    file-association icon and the setup window keep the original colours.
+#    256 px is stored as PNG, smaller frames as 32-bpp DIBs for widest support.
 Add-Type -AssemblyName System.Drawing
 $png = Join-Path $repo "ULang++_FILE-ICO.png"
 $ico = Join-Path $repo "ULang++_FILE-ICO.ico"
 
-$srcImg = [System.Drawing.Image]::FromFile($png)
-$bmp = New-Object System.Drawing.Bitmap($srcImg, 256, 256)
-for ($y = 0; $y -lt $bmp.Height; $y++) {
-    for ($x = 0; $x -lt $bmp.Width; $x++) {
-        $c = $bmp.GetPixel($x, $y)
-        $lum = [int](($c.R + $c.G + $c.B) / 3)
-        if ($c.A -lt 128 -or $lum -gt 128) {
-            $bmp.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(0, 255, 255, 255))
-        } else {
-            $bmp.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 255, 255, 255))
+function ConvertTo-IcoDib([System.Drawing.Bitmap]$bmp) {
+    $s = $bmp.Width
+    $maskRow = [int][math]::Floor(($s + 31) / 32) * 4
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter($ms)
+    # BITMAPINFOHEADER (height is doubled: XOR image + AND mask)
+    $bw.Write([uint32]40); $bw.Write([int32]$s); $bw.Write([int32]($s * 2))
+    $bw.Write([uint16]1); $bw.Write([uint16]32); $bw.Write([uint32]0)
+    $bw.Write([uint32]($s * $s * 4)); $bw.Write([int32]0); $bw.Write([int32]0)
+    $bw.Write([uint32]0); $bw.Write([uint32]0)
+    # XOR image, bottom-up, BGRA
+    for ($y = $s - 1; $y -ge 0; $y--) {
+        for ($x = 0; $x -lt $s; $x++) {
+            $c = $bmp.GetPixel($x, $y)
+            $bw.Write([byte]$c.B); $bw.Write([byte]$c.G); $bw.Write([byte]$c.R); $bw.Write([byte]$c.A)
         }
     }
+    # AND mask: fully opaque, just zeroed rows (kept for legacy consumers)
+    $zeros = New-Object byte[] ($maskRow * $s)
+    $bw.Write($zeros)
+    $bw.Flush()
+    $data = $ms.ToArray()
+    $bw.Dispose(); $ms.Dispose()
+    return ,$data
 }
-$pngStream = New-Object System.IO.MemoryStream
-$bmp.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
-$icoData = $pngStream.ToArray()
-$pngStream.Dispose()
-$bmp.Dispose()
+
+$srcImg = [System.Drawing.Image]::FromFile($png)
+$sizes = @(256, 128, 64, 48, 32, 24, 16)
+$blobs = New-Object System.Collections.Generic.List[byte[]]
+foreach ($size in $sizes) {
+    $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.DrawImage($srcImg, 0, 0, $size, $size)
+    $g.Dispose()
+    if ($size -ge 256) {
+        $pngStream = New-Object System.IO.MemoryStream
+        $bmp.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
+        $blobs.Add($pngStream.ToArray())
+        $pngStream.Dispose()
+    } else {
+        $blobs.Add((ConvertTo-IcoDib $bmp))
+    }
+    $bmp.Dispose()
+}
 $srcImg.Dispose()
 
 $ms = New-Object IO.MemoryStream
 $w = New-Object IO.BinaryWriter($ms)
-$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]1)
-$w.Write([byte]0); $w.Write([byte]0); $w.Write([byte]0); $w.Write([byte]0)
-$w.Write([uint16]1); $w.Write([uint16]32)
-$w.Write([uint32]$icoData.Length); $w.Write([uint32]22)
-$w.Write($icoData); $w.Flush()
+$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
+$offset = 6 + 16 * $sizes.Count
+for ($i = 0; $i -lt $sizes.Count; $i++) {
+    $size = $sizes[$i]
+    $data = $blobs[$i]
+    $dim = if ($size -ge 256) { [byte]0 } else { [byte]$size }
+    $w.Write($dim); $w.Write($dim)
+    $w.Write([byte]0); $w.Write([byte]0)   # palette / reserved
+    $w.Write([uint16]1); $w.Write([uint16]32)
+    $w.Write([uint32]$data.Length); $w.Write([uint32]$offset)
+    $offset += $data.Length
+}
+foreach ($data in $blobs) { $w.Write($data) }
+$w.Flush()
 [IO.File]::WriteAllBytes($ico, $ms.ToArray())
 $w.Dispose(); $ms.Dispose()
 Write-Host "[+] $ico" -ForegroundColor Green

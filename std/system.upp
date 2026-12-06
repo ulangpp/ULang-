@@ -1,52 +1,62 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/system.upp - High-level Shell utilities, copying & directory trees
+// std/system.upp - Shell Utilities, Recursive Trees, Copy/Move & Executable Lookup
 
 use std.io
+use std.fs
 use std.env
 use std.string
 
 pub func copy_file(src: string, dst: string) -> bool {
-    if not io.file_exists(src) {
-        return false
-    }
-    data := io.read_file(src)
-    return io.write_file(dst, data)
+    return fs.copy_file(src, dst)
 }
 
 pub func move_file(src: string, dst: string) -> bool {
-    if not copy_file(src, dst) {
-        return false
-    }
-    return io.delete_file(src)
+    return fs.move_file(src, dst)
 }
 
 pub func remove_file(path: string) -> bool {
-    return io.delete_file(path)
+    return fs.remove_file(path)
 }
 
 pub func make_tree(dir: string) -> bool {
-    return io.make_dir(dir)
+    return fs.mkdir_p(dir)
 }
 
 pub func remove_tree(dir: string) -> bool {
-    return io.delete_file(dir)
+    return fs.remove_all(dir)
+}
+
+pub func list_dir(dir: string) -> list[string] {
+    return fs.list_dir(dir)
+}
+
+pub func walk(dir: string) -> list[string] {
+    return fs.walk(dir)
 }
 
 pub func which(cmd: string) -> string {
+    if io.file_exists(cmd) { return cmd }
     pathEnv := env.get_env("PATH")
     if pathEnv == "" {
         return ""
     }
-    dirs := string.split(pathEnv, ";")
+    isPosix := fs.path_sep() == "/"
+    sep := ";"
+    if isPosix { sep = ":" }
+    dirs := string.split(pathEnv, sep)
     for i in 0..len(dirs) {
         d := string.trim(dirs[i])
         if d != "" {
-            cand := d + "\\" + cmd
-            if io.file_exists(cand) { return cand }
-            candExe := cand + ".exe"
-            if io.file_exists(candExe) { return candExe }
+            cand := fs.join_path(d, cmd)
+            if fs.is_file(cand) { return cand }
+            if not isPosix {
+                candExe := cand + ".exe"
+                if fs.is_file(candExe) { return candExe }
+                candCmd := cand + ".cmd"
+                if fs.is_file(candCmd) { return candCmd }
+            }
         }
     }
     return ""

@@ -1,37 +1,269 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/threading.upp - Thread & Mutex abstraction
+// std/threading.upp - Cross-Platform OS Threads, Mutexes & Events (Win32 kernel32.dll / Linux pthreads)
 
+use std.mem
 use std.time
 
 struct Thread {
     id: int
     is_alive: bool
+    handle: int
 }
 
 struct Lock {
     locked: bool
     owner: int
+    cs_ptr: int
+}
+
+struct Event {
+    handle: int
+}
+
+INFINITE_WAIT := 4294967295
+
+g_th_inited := 0
+g_th_is_linux := 0
+g_th_lib := 0
+g_pt_lib := 0
+
+// Windows handles
+g_fn_GetCurrentThreadId := 0
+g_fn_CreateThread := 0
+g_fn_WaitForSingleObject := 0
+g_fn_GetExitCodeThread := 0
+g_fn_CloseHandle := 0
+g_fn_SwitchToThread := 0
+g_fn_InitCS := 0
+g_fn_EnterCS := 0
+g_fn_TryEnterCS := 0
+g_fn_LeaveCS := 0
+g_fn_DeleteCS := 0
+g_fn_CreateEventA := 0
+g_fn_SetEvent := 0
+g_fn_ResetEvent := 0
+
+// Linux pthread handles
+g_fn_pthread_self := 0
+g_fn_pthread_create := 0
+g_fn_pthread_join := 0
+g_fn_sched_yield := 0
+g_fn_pt_mutex_init := 0
+g_fn_pt_mutex_lock := 0
+g_fn_pt_mutex_trylock := 0
+g_fn_pt_mutex_unlock := 0
+g_fn_pt_mutex_destroy := 0
+g_fn_pt_cond_init := 0
+g_fn_pt_cond_wait := 0
+g_fn_pt_cond_broadcast := 0
+g_fn_pt_cond_destroy := 0
+
+func th_ensure_init() -> bool {
+    if g_th_inited == 1 {
+        return g_th_lib != 0 or g_pt_lib != 0
+    }
+    g_th_inited = 1
+    g_th_lib = __native_dlopen("kernel32.dll")
+    if g_th_lib != 0 {
+        g_th_is_linux = 0
+        g_fn_GetCurrentThreadId = __native_dlsym(g_th_lib, "GetCurrentThreadId")
+        g_fn_CreateThread = __native_dlsym(g_th_lib, "CreateThread")
+        g_fn_WaitForSingleObject = __native_dlsym(g_th_lib, "WaitForSingleObject")
+        g_fn_GetExitCodeThread = __native_dlsym(g_th_lib, "GetExitCodeThread")
+        g_fn_CloseHandle = __native_dlsym(g_th_lib, "CloseHandle")
+        g_fn_SwitchToThread = __native_dlsym(g_th_lib, "SwitchToThread")
+        g_fn_InitCS = __native_dlsym(g_th_lib, "InitializeCriticalSection")
+        g_fn_EnterCS = __native_dlsym(g_th_lib, "EnterCriticalSection")
+        g_fn_TryEnterCS = __native_dlsym(g_th_lib, "TryEnterCriticalSection")
+        g_fn_LeaveCS = __native_dlsym(g_th_lib, "LeaveCriticalSection")
+        g_fn_DeleteCS = __native_dlsym(g_th_lib, "DeleteCriticalSection")
+        g_fn_CreateEventA = __native_dlsym(g_th_lib, "CreateEventA")
+        g_fn_SetEvent = __native_dlsym(g_th_lib, "SetEvent")
+        g_fn_ResetEvent = __native_dlsym(g_th_lib, "ResetEvent")
+        return true
+    }
+
+    g_th_is_linux = 1
+    g_th_lib = __native_dlopen("libc.so.6")
+    if g_th_lib == 0 { g_th_lib = __native_dlopen("libc.so") }
+    g_pt_lib = __native_dlopen("libpthread.so.0")
+    if g_pt_lib == 0 { g_pt_lib = g_th_lib }
+    src := g_pt_lib
+    if src == 0 { src = g_th_lib }
+    if src == 0 { return false }
+
+    g_fn_pthread_create = __native_dlsym(src, "pthread_create")
+    if g_fn_pthread_create == 0 and g_th_lib != 0 {
+        src = g_th_lib
+        g_fn_pthread_create = __native_dlsym(src, "pthread_create")
+    }
+    g_fn_pthread_self = __native_dlsym(src, "pthread_self")
+    g_fn_pthread_join = __native_dlsym(src, "pthread_join")
+    g_fn_pt_mutex_init = __native_dlsym(src, "pthread_mutex_init")
+    g_fn_pt_mutex_lock = __native_dlsym(src, "pthread_mutex_lock")
+    g_fn_pt_mutex_trylock = __native_dlsym(src, "pthread_mutex_trylock")
+    g_fn_pt_mutex_unlock = __native_dlsym(src, "pthread_mutex_unlock")
+    g_fn_pt_mutex_destroy = __native_dlsym(src, "pthread_mutex_destroy")
+    g_fn_pt_cond_init = __native_dlsym(src, "pthread_cond_init")
+    g_fn_pt_cond_wait = __native_dlsym(src, "pthread_cond_wait")
+    g_fn_pt_cond_broadcast = __native_dlsym(src, "pthread_cond_broadcast")
+    g_fn_pt_cond_destroy = __native_dlsym(src, "pthread_cond_destroy")
+    if g_th_lib != 0 {
+        g_fn_sched_yield = __native_dlsym(g_th_lib, "sched_yield")
+    }
+    return true
 }
 
 pub func current_thread_id() -> int {
+    if not th_ensure_init() { return 1 }
+    if g_th_is_linux == 1 {
+        if g_fn_pthread_self != 0 {
+            pfn := g_fn_pthread_self
+            return pfn()
+        }
+        return 1
+    }
+    if g_fn_GetCurrentThreadId != 0 {
+        pfn := g_fn_GetCurrentThreadId
+        return pfn()
+    }
     return 1
 }
 
-pub func new_thread(id: int) -> Thread {
-    return Thread(id, true)
+pub func yield_thread() {
+    if th_ensure_init() {
+        if g_th_is_linux == 1 and g_fn_sched_yield != 0 {
+            pfn := g_fn_sched_yield
+            pfn()
+            return
+        }
+        if g_th_is_linux == 0 and g_fn_SwitchToThread != 0 {
+            pfn := g_fn_SwitchToThread
+            pfn()
+            return
+        }
+    }
+    time.sleep_ms(0)
 }
 
-pub func join_thread(t: Thread) {
+pub func spawn(entry_fn: any, arg: int) -> Thread {
+    if not th_ensure_init() {
+        return Thread(0, false, 0)
+    }
+    if g_th_is_linux == 1 {
+        if g_fn_pthread_create == 0 { return Thread(0, false, 0) }
+        ptBuf := mem.alloc(8)
+        mem.write_u64(ptBuf, 0, 0)
+        pCreate := g_fn_pthread_create
+        rc := pCreate(ptBuf, 0, entry_fn, arg)
+        pt := mem.read_u64(ptBuf, 0)
+        mem.free(ptBuf)
+        if rc != 0 { return Thread(0, false, 0) }
+        return Thread(pt, true, pt)
+    }
+    if g_fn_CreateThread == 0 {
+        return Thread(0, false, 0)
+    }
+    tidPtr := mem.alloc(8)
+    mem.write_u32(tidPtr, 0, 0)
+    pCreate := g_fn_CreateThread
+    h := pCreate(0, 0, entry_fn, arg, 0, tidPtr)
+    tid := mem.read_u32(tidPtr, 0)
+    mem.free(tidPtr)
+    if h == 0 {
+        return Thread(0, false, 0)
+    }
+    return Thread(tid, true, h)
+}
+
+pub func new_thread(id: int) -> Thread {
+    return Thread(id, true, 0)
+}
+
+pub func join_thread(t: Thread) -> int {
+    if t.handle == 0 {
+        t.is_alive = false
+        return 0
+    }
+    if th_ensure_init() and g_th_is_linux == 1 {
+        retPtr := mem.alloc(8)
+        mem.write_u64(retPtr, 0, 0)
+        if g_fn_pthread_join != 0 {
+            pJoin := g_fn_pthread_join
+            pJoin(t.handle, retPtr)
+        }
+        val := mem.read_u64(retPtr, 0)
+        mem.free(retPtr)
+        t.handle = 0
+        t.is_alive = false
+        return val
+    }
+    if th_ensure_init() and g_fn_WaitForSingleObject != 0 {
+        pWait := g_fn_WaitForSingleObject
+        pWait(t.handle, INFINITE_WAIT)
+    }
+    exitCode := 0
+    if g_fn_GetExitCodeThread != 0 {
+        ecPtr := mem.alloc(8)
+        mem.write_u32(ecPtr, 0, 0)
+        pExit := g_fn_GetExitCodeThread
+        if pExit(t.handle, ecPtr) != 0 {
+            exitCode = mem.read_u32(ecPtr, 0)
+        }
+        mem.free(ecPtr)
+    }
+    if g_fn_CloseHandle != 0 {
+        pClose := g_fn_CloseHandle
+        pClose(t.handle)
+    }
+    t.handle = 0
     t.is_alive = false
+    return exitCode
 }
 
 pub func new_lock() -> Lock {
-    return Lock(false, 0)
+    if th_ensure_init() {
+        if g_th_is_linux == 1 and g_fn_pt_mutex_init != 0 {
+            m := mem.alloc(64)
+            for i in 0..8 { mem.write_u64(m, 0, i * 8) }
+            pInit := g_fn_pt_mutex_init
+            pInit(m, 0)
+            return Lock(false, 0, m)
+        }
+        if g_th_is_linux == 0 and g_fn_InitCS != 0 {
+            cs := mem.alloc(64)
+            for i in 0..8 { mem.write_u64(cs, 0, i * 8) }
+            pInit := g_fn_InitCS
+            pInit(cs)
+            return Lock(false, 0, cs)
+        }
+    }
+    return Lock(false, 0, 0)
 }
 
 pub func try_acquire(l: Lock) -> bool {
+    if l.cs_ptr != 0 {
+        if g_th_is_linux == 1 and g_fn_pt_mutex_trylock != 0 {
+            pTry := g_fn_pt_mutex_trylock
+            if pTry(l.cs_ptr) == 0 {
+                l.locked = true
+                l.owner = current_thread_id()
+                return true
+            }
+            return false
+        }
+        if g_th_is_linux == 0 and g_fn_TryEnterCS != 0 {
+            pTry := g_fn_TryEnterCS
+            if pTry(l.cs_ptr) != 0 {
+                l.locked = true
+                l.owner = current_thread_id()
+                return true
+            }
+            return false
+        }
+    }
     if not l.locked {
         l.locked = true
         l.owner = current_thread_id()
@@ -41,6 +273,22 @@ pub func try_acquire(l: Lock) -> bool {
 }
 
 pub func acquire_lock(l: Lock) {
+    if l.cs_ptr != 0 {
+        if g_th_is_linux == 1 and g_fn_pt_mutex_lock != 0 {
+            pLock := g_fn_pt_mutex_lock
+            pLock(l.cs_ptr)
+            l.locked = true
+            l.owner = current_thread_id()
+            return
+        }
+        if g_th_is_linux == 0 and g_fn_EnterCS != 0 {
+            pEnter := g_fn_EnterCS
+            pEnter(l.cs_ptr)
+            l.locked = true
+            l.owner = current_thread_id()
+            return
+        }
+    }
     while l.locked {
         time.sleep_ms(1)
     }
@@ -51,4 +299,142 @@ pub func acquire_lock(l: Lock) {
 pub func release_lock(l: Lock) {
     l.locked = false
     l.owner = 0
+    if l.cs_ptr != 0 {
+        if g_th_is_linux == 1 and g_fn_pt_mutex_unlock != 0 {
+            pUnlock := g_fn_pt_mutex_unlock
+            pUnlock(l.cs_ptr)
+            return
+        }
+        if g_th_is_linux == 0 and g_fn_LeaveCS != 0 {
+            pLeave := g_fn_LeaveCS
+            pLeave(l.cs_ptr)
+        }
+    }
+}
+
+pub func destroy_lock(l: Lock) {
+    if l.cs_ptr != 0 {
+        if g_th_is_linux == 1 and g_fn_pt_mutex_destroy != 0 {
+            pDel := g_fn_pt_mutex_destroy
+            pDel(l.cs_ptr)
+        } elif g_th_is_linux == 0 and g_fn_DeleteCS != 0 {
+            pDel := g_fn_DeleteCS
+            pDel(l.cs_ptr)
+        }
+        mem.free(l.cs_ptr)
+        l.cs_ptr = 0
+    }
+}
+
+// Linux Event layout (144 bytes): [0]=signaled(8), [8]=manual(8), [16..79]=mutex, [80..143]=cond
+pub func new_event(manual_reset: bool, initial_state: bool) -> Event {
+    if not th_ensure_init() { return Event(0) }
+    if g_th_is_linux == 1 {
+        if g_fn_pt_mutex_init == 0 or g_fn_pt_cond_init == 0 { return Event(0) }
+        ev := mem.alloc(144)
+        for i in 0..18 { mem.write_u64(ev, 0, i * 8) }
+        if initial_state { mem.write_u64(ev, 1, 0) }
+        if manual_reset { mem.write_u64(ev, 1, 8) }
+        pMI := g_fn_pt_mutex_init
+        pCI := g_fn_pt_cond_init
+        pMI(ev + 16, 0)
+        pCI(ev + 80, 0)
+        return Event(ev)
+    }
+    if g_fn_CreateEventA == 0 { return Event(0) }
+    mr := 0
+    if manual_reset { mr = 1 }
+    initS := 0
+    if initial_state { initS = 1 }
+    pEvt := g_fn_CreateEventA
+    h := pEvt(0, mr, initS, 0)
+    return Event(h)
+}
+
+pub func set_event(ev: Event) -> bool {
+    if ev.handle == 0 { return false }
+    if g_th_is_linux == 1 {
+        pL := g_fn_pt_mutex_lock
+        pB := g_fn_pt_cond_broadcast
+        pU := g_fn_pt_mutex_unlock
+        pL(ev.handle + 16)
+        mem.write_u64(ev.handle, 1, 0)
+        pB(ev.handle + 80)
+        pU(ev.handle + 16)
+        return true
+    }
+    if g_fn_SetEvent == 0 { return false }
+    pfn := g_fn_SetEvent
+    return pfn(ev.handle) != 0
+}
+
+pub func reset_event(ev: Event) -> bool {
+    if ev.handle == 0 { return false }
+    if g_th_is_linux == 1 {
+        pL := g_fn_pt_mutex_lock
+        pU := g_fn_pt_mutex_unlock
+        pL(ev.handle + 16)
+        mem.write_u64(ev.handle, 0, 0)
+        pU(ev.handle + 16)
+        return true
+    }
+    if g_fn_ResetEvent == 0 { return false }
+    pfn := g_fn_ResetEvent
+    return pfn(ev.handle) != 0
+}
+
+pub func wait_event(ev: Event, timeout_ms: int) -> bool {
+    if ev.handle == 0 { return false }
+    if g_th_is_linux == 1 {
+        pL := g_fn_pt_mutex_lock
+        pW := g_fn_pt_cond_wait
+        pU := g_fn_pt_mutex_unlock
+        pL(ev.handle + 16)
+        while mem.read_u64(ev.handle, 0) == 0 {
+            if timeout_ms >= 0 {
+                pU(ev.handle + 16)
+                time.sleep_ms(1)
+                pL(ev.handle + 16)
+                if timeout_ms == 0 {
+                    pU(ev.handle + 16)
+                    return false
+                }
+                timeout_ms = timeout_ms - 1
+            } else {
+                pW(ev.handle + 80, ev.handle + 16)
+            }
+        }
+        if mem.read_u64(ev.handle, 8) == 0 {
+            mem.write_u64(ev.handle, 0, 0)
+        }
+        pU(ev.handle + 16)
+        return true
+    }
+    if g_fn_WaitForSingleObject == 0 { return false }
+    w := timeout_ms
+    if w < 0 { w = INFINITE_WAIT }
+    pWait := g_fn_WaitForSingleObject
+    return pWait(ev.handle, w) == 0
+}
+
+pub func close_event(ev: Event) {
+    if ev.handle == 0 { return }
+    if g_th_is_linux == 1 {
+        if g_fn_pt_cond_destroy != 0 {
+            pCD := g_fn_pt_cond_destroy
+            pCD(ev.handle + 80)
+        }
+        if g_fn_pt_mutex_destroy != 0 {
+            pMD := g_fn_pt_mutex_destroy
+            pMD(ev.handle + 16)
+        }
+        mem.free(ev.handle)
+        ev.handle = 0
+        return
+    }
+    if g_fn_CloseHandle != 0 {
+        pClose := g_fn_CloseHandle
+        pClose(ev.handle)
+        ev.handle = 0
+    }
 }

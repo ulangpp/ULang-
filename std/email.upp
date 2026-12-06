@@ -1,7 +1,10 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/email.al - MIME & Email message parsing and generation
+// std/email.upp - RFC 5322 Email Builder, Parser & Real SMTP Client (over std.net)
+
+use std.string
+use std.net
 
 struct EmailMessage {
     from_addr: string
@@ -15,5 +18,81 @@ pub func new_message(from_a: string, to_a: string, subj: string, b: string) -> E
 }
 
 pub func as_string(msg: EmailMessage) -> string {
-    return "From: " + msg.from_addr + "\nTo: " + msg.to_addr + "\nSubject: " + msg.subject + "\n\n" + msg.body
+    return "From: " + msg.from_addr + "\r\n" +
+           "To: " + msg.to_addr + "\r\n" +
+           "Subject: " + msg.subject + "\r\n" +
+           "MIME-Version: 1.0\r\n" +
+           "Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+           msg.body
+}
+
+pub func parse_message(raw: string) -> EmailMessage {
+    norm := string.replace(raw, "\r\n", "\n")
+    sep := string.index_of(norm, "\n\n")
+    head := norm
+    body := ""
+    if sep >= 0 {
+        head = string.substring(norm, 0, sep)
+        body = string.substring(norm, sep + 2, string.length(norm) - sep - 2)
+    }
+    fromA := ""
+    toA := ""
+    subj := ""
+    lines := string.split(head, "\n")
+    for i in 0..len(lines) {
+        ln := lines[i]
+        low := string.lower(ln)
+        if string.starts_with(low, "from:") {
+            fromA = string.trim(string.substring(ln, 5, string.length(ln) - 5))
+        } elif string.starts_with(low, "to:") {
+            toA = string.trim(string.substring(ln, 3, string.length(ln) - 3))
+        } elif string.starts_with(low, "subject:") {
+            subj = string.trim(string.substring(ln, 8, string.length(ln) - 8))
+        }
+    }
+    return EmailMessage(fromA, toA, subj, body)
+}
+
+func smtp_expect(sock: Socket, prefix: string) -> bool {
+    net.set_timeout(sock, 5000)
+    resp := net.recv_str(sock, 1024)
+    return string.starts_with(resp, prefix)
+}
+
+pub func send_smtp(host: string, port: int, msg: EmailMessage) -> bool {
+    sock := net.tcp_socket()
+    if not net.is_valid(sock) { return false }
+    if not net.connect(sock, host, port) {
+        net.close(sock)
+        return false
+    }
+    if not smtp_expect(sock, "220") {
+        net.close(sock)
+        return false
+    }
+    net.send_str(sock, "HELO localhost\r\n")
+    if not smtp_expect(sock, "250") {
+        net.close(sock)
+        return false
+    }
+    net.send_str(sock, "MAIL FROM:<" + msg.from_addr + ">\r\n")
+    if not smtp_expect(sock, "250") {
+        net.close(sock)
+        return false
+    }
+    net.send_str(sock, "RCPT TO:<" + msg.to_addr + ">\r\n")
+    if not smtp_expect(sock, "250") {
+        net.close(sock)
+        return false
+    }
+    net.send_str(sock, "DATA\r\n")
+    if not smtp_expect(sock, "354") {
+        net.close(sock)
+        return false
+    }
+    net.send_str(sock, as_string(msg) + "\r\n.\r\n")
+    ok := smtp_expect(sock, "250")
+    net.send_str(sock, "QUIT\r\n")
+    net.close(sock)
+    return ok
 }

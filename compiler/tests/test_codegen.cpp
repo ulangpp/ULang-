@@ -1180,3 +1180,98 @@ MT_TEST(codegen, win64_real_dll_export_and_import_execution) {
     MT_CHECK(runOut.find("Hello, ULang!:27") != std::string::npos);
 #endif
 }
+
+MT_TEST(codegen, linux_elf64_so_export_and_dynamic_import) {
+    ensureBuildDir();
+    std::string libSrc =
+        "pub func add_mul(a: int, b: int) -> int {\n"
+        "    return (a + b) * 3\n"
+        "}\n"
+        "pub func greet(name: string) -> string {\n"
+        "    return \"Hello, \" + name + \"!\"\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(libSrc);
+    parser::Parser p(std::move(lex));
+    auto libAst = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+    size_t rootCount = libAst->statements.size();
+
+    typecheck::Checker libTc("test_math.upp", libSrc);
+    MT_CHECK_EQ(libTc.check(libAst).size(), 0u);
+    auto libIr = ir::lower(libAst, libTc);
+    MT_CHECK_EQ(libIr.ok(), true);
+
+    codegen::x64::CodeGenerator cgLib(codegen::x64::ABI::SysV, true);
+    auto artLib = cgLib.generate(*libIr.program);
+    auto modExps = mod::collectModuleExports(*libAst, rootCount);
+    std::vector<link::elf::ELFExport> exports;
+    for (const auto& e : modExps) {
+        exports.push_back({e.irFuncName, e.exportName});
+    }
+    auto meta = mod::serializeModuleMetadata(*libAst, rootCount, "libtest_math.so");
+    MT_CHECK_EQ(exports.size(), 2u);
+    MT_CHECK_EQ(link::elf::linkELFSO(artLib, "compiler/build_bin/libtest_math.so",
+                                     "libtest_math.so", exports, meta), true);
+
+    // Verify ELF64 ET_DYN header, PT_DYNAMIC segment, and .ulmeta string table entry
+    {
+        std::ifstream in("compiler/build_bin/libtest_math.so", std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MT_CHECK(bytes.size() > 0x200);
+        MT_CHECK_EQ(bytes[0], 0x7F);
+        MT_CHECK_EQ(bytes[1], 'E');
+        MT_CHECK_EQ(bytes[2], 'L');
+        MT_CHECK_EQ(bytes[3], 'F');
+        MT_CHECK_EQ(bytes[4], 2); // ELFCLASS64
+        uint16_t eType = 0;
+        std::memcpy(&eType, &bytes[16], 2);
+        MT_CHECK_EQ(eType, 3u); // ET_DYN
+        std::string raw(bytes.begin(), bytes.end());
+        MT_CHECK(raw.find(".ulmeta") != std::string::npos);
+        MT_CHECK(raw.find("add_mul") != std::string::npos);
+        MT_CHECK(raw.find("greet") != std::string::npos);
+    }
+
+    // Now compile a Linux ELF64 executable importing from libtest_math.so + using dlopen + env
+    std::string appSrc =
+        "use test_math\n"
+        "use std.env\n"
+        "func main() -> int {\n"
+        "    v := test_math.add_mul(4, 5)\n"
+        "    g := test_math.greet(\"Linux\")\n"
+        "    h := __native_dlopen(\"libc.so.6\")\n"
+        "    p := __native_dlsym(h, \"getpid\")\n"
+        "    _ := env.get_env(\"PATH\")\n"
+        "    if p != 0 { println(g + \":\" + string(v)) }\n"
+        "    return 0\n"
+        "}\n";
+    auto appLex = std::make_unique<lexer::Lexer>(appSrc);
+    parser::Parser appP(std::move(appLex));
+    auto appAst = appP.parseProgram();
+    MT_CHECK_EQ(appP.syntaxErrors().size(), 0u);
+    MT_CHECK_EQ(mod::loadDllModule(appAst, "compiler/build_bin/libtest_math.so", "test_math"), true);
+
+    typecheck::Checker appTc("linux_dyn_app.upp", appSrc);
+    MT_CHECK_EQ(appTc.check(appAst).size(), 0u);
+    auto appIr = ir::lower(appAst, appTc);
+    MT_CHECK_EQ(appIr.ok(), true);
+
+    codegen::x64::CodeGenerator cgApp(codegen::x64::ABI::SysV, true);
+    auto artApp = cgApp.generate(*appIr.program);
+    MT_CHECK_EQ(link::elf::linkELF(artApp, "compiler/build_bin/linux_dyn_app.elf"), true);
+
+    std::ifstream inApp("compiler/build_bin/linux_dyn_app.elf", std::ios::binary);
+    std::vector<uint8_t> appBytes((std::istreambuf_iterator<char>(inApp)), std::istreambuf_iterator<char>());
+    MT_CHECK(appBytes.size() > 0x200);
+    uint16_t appType = 0;
+    uint16_t phNum = 0;
+    std::memcpy(&appType, &appBytes[16], 2);
+    std::memcpy(&phNum, &appBytes[56], 2);
+    MT_CHECK_EQ(appType, 2u); // ET_EXEC
+    MT_CHECK(phNum >= 4u);    // PT_LOAD + PT_INTERP + PT_DYNAMIC + PT_PHDR
+    std::string appRaw(appBytes.begin(), appBytes.end());
+    MT_CHECK(appRaw.find("/lib64/ld-linux-x86-64.so.2") != std::string::npos);
+    MT_CHECK(appRaw.find("libtest_math.so") != std::string::npos);
+    MT_CHECK(appRaw.find("libc.so.6") != std::string::npos);
+}

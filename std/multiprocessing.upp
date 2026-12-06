@@ -1,41 +1,501 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/multiprocessing.upp - Multi-process execution and process management
+// std/multiprocessing.upp - Cross-Platform Child Process Spawning, Pipes & CPU Info
 
-use std.env
+use std.mem
+use std.string
 
 struct Process {
     pid: int
     exitcode: int
     is_alive: bool
+    handle: int
+    thread_handle: int
+}
+
+struct ProcessResult {
+    exit_code: int
+    stdout_data: string
+    stderr_data: string
+    ok: bool
+}
+
+INFINITE_WAIT := 4294967295
+STARTF_USESTDHANDLES := 256
+HANDLE_FLAG_INHERIT := 1
+CREATE_NO_WINDOW := 134217728
+STILL_ACTIVE := 259
+
+g_mp_inited := 0
+g_mp_is_linux := 0
+g_mp_lib := 0
+
+// Windows handles
+g_fn_GetSystemInfo := 0
+g_fn_CreatePipe := 0
+g_fn_SetHandleInformation := 0
+g_fn_CreateProcessA := 0
+g_fn_ReadFile := 0
+g_fn_WaitForSingleObject := 0
+g_fn_GetExitCodeProcess := 0
+g_fn_TerminateProcess := 0
+g_fn_CloseHandle := 0
+
+// Linux libc handles
+g_fn_sysconf := 0
+g_fn_pipe := 0
+g_fn_fork := 0
+g_fn_dup2 := 0
+g_fn_execv := 0
+g_fn_exit_now := 0
+g_fn_lc_read := 0
+g_fn_lc_close := 0
+g_fn_waitpid := 0
+g_fn_kill := 0
+
+func mp_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func mp_ptr_to_str(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 { return "" }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
+    }
+    return out
+}
+
+func mp_ensure_init() -> bool {
+    if g_mp_inited == 1 { return g_mp_lib != 0 }
+    g_mp_inited = 1
+    g_mp_lib = __native_dlopen("kernel32.dll")
+    if g_mp_lib != 0 {
+        g_mp_is_linux = 0
+        g_fn_GetSystemInfo = __native_dlsym(g_mp_lib, "GetSystemInfo")
+        g_fn_CreatePipe = __native_dlsym(g_mp_lib, "CreatePipe")
+        g_fn_SetHandleInformation = __native_dlsym(g_mp_lib, "SetHandleInformation")
+        g_fn_CreateProcessA = __native_dlsym(g_mp_lib, "CreateProcessA")
+        g_fn_ReadFile = __native_dlsym(g_mp_lib, "ReadFile")
+        g_fn_WaitForSingleObject = __native_dlsym(g_mp_lib, "WaitForSingleObject")
+        g_fn_GetExitCodeProcess = __native_dlsym(g_mp_lib, "GetExitCodeProcess")
+        g_fn_TerminateProcess = __native_dlsym(g_mp_lib, "TerminateProcess")
+        g_fn_CloseHandle = __native_dlsym(g_mp_lib, "CloseHandle")
+        return g_fn_CreateProcessA != 0
+    }
+    g_mp_lib = __native_dlopen("libc.so.6")
+    if g_mp_lib == 0 { g_mp_lib = __native_dlopen("libc.so") }
+    if g_mp_lib == 0 { return false }
+    g_mp_is_linux = 1
+    g_fn_sysconf = __native_dlsym(g_mp_lib, "sysconf")
+    g_fn_pipe = __native_dlsym(g_mp_lib, "pipe")
+    g_fn_fork = __native_dlsym(g_mp_lib, "fork")
+    g_fn_dup2 = __native_dlsym(g_mp_lib, "dup2")
+    g_fn_execv = __native_dlsym(g_mp_lib, "execv")
+    g_fn_exit_now = __native_dlsym(g_mp_lib, "_exit")
+    g_fn_lc_read = __native_dlsym(g_mp_lib, "read")
+    g_fn_lc_close = __native_dlsym(g_mp_lib, "close")
+    g_fn_waitpid = __native_dlsym(g_mp_lib, "waitpid")
+    g_fn_kill = __native_dlsym(g_mp_lib, "kill")
+    return g_fn_fork != 0 and g_fn_execv != 0
+}
+
+func mp_close_win(h: int) {
+    if h != 0 and h != -1 and g_fn_CloseHandle != 0 {
+        pfn := g_fn_CloseHandle
+        pfn(h)
+    }
+}
+
+func mp_close_fd(fd: int) {
+    if fd >= 0 and g_fn_lc_close != 0 {
+        pfn := g_fn_lc_close
+        pfn(fd)
+    }
+}
+
+func mp_read_pipe_win(hRead: int) -> string {
+    if hRead == 0 or g_fn_ReadFile == 0 { return "" }
+    pRead := g_fn_ReadFile
+    buf := mem.alloc(4096)
+    gotPtr := mem.alloc(4)
+    out := ""
+    loop {
+        mem.write_u32(gotPtr, 0, 0)
+        ok := pRead(hRead, buf, 4096, gotPtr, 0)
+        got := mem.read_u32(gotPtr, 0)
+        if ok == 0 or got == 0 { break }
+        out = out + mp_ptr_to_str(buf, got)
+    }
+    mem.free(gotPtr)
+    mem.free(buf)
+    return out
+}
+
+func mp_read_pipe_linux(fd: int) -> string {
+    if fd < 0 or g_fn_lc_read == 0 { return "" }
+    pRead := g_fn_lc_read
+    buf := mem.alloc(4096)
+    out := ""
+    loop {
+        got := pRead(fd, buf, 4096)
+        if got <= 0 { break }
+        out = out + mp_ptr_to_str(buf, got)
+    }
+    mem.free(buf)
+    return out
+}
+
+pub func cpu_count() -> int {
+    if not mp_ensure_init() { return 1 }
+    if g_mp_is_linux == 1 {
+        if g_fn_sysconf != 0 {
+            pSC := g_fn_sysconf
+            n := pSC(84) // _SC_NPROCESSORS_ONLN = 84 on Linux x86-64
+            if n > 0 { return n }
+        }
+        return 1
+    }
+    if g_fn_GetSystemInfo != 0 {
+        si := mem.alloc(64)
+        for i in 0..8 { mem.write_u64(si, 0, i * 8) }
+        pfn := g_fn_GetSystemInfo
+        pfn(si)
+        ncpu := mem.read_u32(si, 32)
+        mem.free(si)
+        if ncpu > 0 { return ncpu }
+    }
+    return 1
+}
+
+pub func exec_capture(cmd: string) -> ProcessResult {
+    if not mp_ensure_init() {
+        return ProcessResult(-1, "", "process APIs unavailable", false)
+    }
+
+    if g_mp_is_linux == 1 {
+        if g_fn_pipe == 0 or g_fn_fork == 0 or g_fn_execv == 0 {
+            return ProcessResult(-1, "", "POSIX process APIs unavailable", false)
+        }
+        outPipe := mem.alloc(8)
+        errPipe := mem.alloc(8)
+        pPipe := g_fn_pipe
+        if pPipe(outPipe) != 0 or pPipe(errPipe) != 0 {
+            mem.free(outPipe)
+            mem.free(errPipe)
+            return ProcessResult(-1, "", "pipe() failed", false)
+        }
+        outR := mem.read_u32(outPipe, 0)
+        outW := mem.read_u32(outPipe, 4)
+        errR := mem.read_u32(errPipe, 0)
+        errW := mem.read_u32(errPipe, 4)
+        mem.free(outPipe)
+        mem.free(errPipe)
+
+        shPath := mp_cstr("/bin/sh")
+        shFlag := mp_cstr("-c")
+        cCmd := mp_cstr(cmd)
+        argv := mem.alloc(32)
+        mem.write_u64(argv, shPath, 0)
+        mem.write_u64(argv, shFlag, 8)
+        mem.write_u64(argv, cCmd, 16)
+        mem.write_u64(argv, 0, 24)
+
+        pFork := g_fn_fork
+        pid := pFork()
+        if pid == 0 {
+            pDup2 := g_fn_dup2
+            pExecv := g_fn_execv
+            pExit := g_fn_exit_now
+            pDup2(outW, 1)
+            pDup2(errW, 2)
+            mp_close_fd(outR)
+            mp_close_fd(outW)
+            mp_close_fd(errR)
+            mp_close_fd(errW)
+            pExecv(shPath, argv)
+            pExit(127)
+        }
+
+        mem.free(argv)
+        mem.free(shPath)
+        mem.free(shFlag)
+        mem.free(cCmd)
+        mp_close_fd(outW)
+        mp_close_fd(errW)
+
+        if pid < 0 {
+            mp_close_fd(outR)
+            mp_close_fd(errR)
+            return ProcessResult(-1, "", "fork() failed", false)
+        }
+
+        stdoutText := mp_read_pipe_linux(outR)
+        stderrText := mp_read_pipe_linux(errR)
+        mp_close_fd(outR)
+        mp_close_fd(errR)
+
+        stPtr := mem.alloc(8)
+        mem.write_u32(stPtr, 0, 0)
+        if g_fn_waitpid != 0 {
+            pWait := g_fn_waitpid
+            pWait(pid, stPtr, 0)
+        }
+        st := mem.read_u32(stPtr, 0)
+        mem.free(stPtr)
+        ec := __bit_and(st >> 8, 255)
+        if __bit_and(st, 127) != 0 {
+            ec = 128 + __bit_and(st, 127)
+        }
+        return ProcessResult(ec, stdoutText, stderrText, true)
+    }
+
+    if g_fn_CreatePipe == 0 {
+        return ProcessResult(-1, "", "kernel32 process APIs unavailable", false)
+    }
+    sa := mem.alloc(24)
+    mem.write_u32(sa, 24, 0)
+    mem.write_u32(sa, 0, 4)
+    mem.write_u64(sa, 0, 8)
+    mem.write_u32(sa, 1, 16)
+    mem.write_u32(sa, 0, 20)
+
+    pPipe := g_fn_CreatePipe
+    pSetH := g_fn_SetHandleInformation
+
+    outReadPtr := mem.alloc(8)
+    outWritePtr := mem.alloc(8)
+    errReadPtr := mem.alloc(8)
+    errWritePtr := mem.alloc(8)
+    mem.write_u64(outReadPtr, 0, 0)
+    mem.write_u64(outWritePtr, 0, 0)
+    mem.write_u64(errReadPtr, 0, 0)
+    mem.write_u64(errWritePtr, 0, 0)
+
+    ok1 := pPipe(outReadPtr, outWritePtr, sa, 0)
+    ok2 := pPipe(errReadPtr, errWritePtr, sa, 0)
+    outR := mem.read_u64(outReadPtr, 0)
+    outW := mem.read_u64(outWritePtr, 0)
+    errR := mem.read_u64(errReadPtr, 0)
+    errW := mem.read_u64(errWritePtr, 0)
+    mem.free(outReadPtr)
+    mem.free(outWritePtr)
+    mem.free(errReadPtr)
+    mem.free(errWritePtr)
+    mem.free(sa)
+
+    if ok1 == 0 or ok2 == 0 {
+        mp_close_win(outR)
+        mp_close_win(outW)
+        mp_close_win(errR)
+        mp_close_win(errW)
+        return ProcessResult(-1, "", "CreatePipe failed", false)
+    }
+
+    if pSetH != 0 {
+        pSetH(outR, HANDLE_FLAG_INHERIT, 0)
+        pSetH(errR, HANDLE_FLAG_INHERIT, 0)
+    }
+
+    si := mem.alloc(104)
+    for i in 0..13 { mem.write_u64(si, 0, i * 8) }
+    mem.write_u32(si, 104, 0)
+    mem.write_u32(si, STARTF_USESTDHANDLES, 60)
+    mem.write_u64(si, 0, 80)
+    mem.write_u64(si, outW, 88)
+    mem.write_u64(si, errW, 96)
+
+    pi := mem.alloc(24)
+    for i in 0..3 { mem.write_u64(pi, 0, i * 8) }
+
+    cCmd := mp_cstr(cmd)
+    pCP := g_fn_CreateProcessA
+    created := pCP(0, cCmd, 0, 0, 1, CREATE_NO_WINDOW, 0, 0, si, pi)
+    mem.free(cCmd)
+    mem.free(si)
+
+    mp_close_win(outW)
+    mp_close_win(errW)
+
+    if created == 0 {
+        mp_close_win(outR)
+        mp_close_win(errR)
+        mem.free(pi)
+        return ProcessResult(-1, "", "CreateProcessA failed", false)
+    }
+
+    hProc := mem.read_u64(pi, 0)
+    hThread := mem.read_u64(pi, 8)
+    mem.free(pi)
+
+    stdoutText := mp_read_pipe_win(outR)
+    stderrText := mp_read_pipe_win(errR)
+    mp_close_win(outR)
+    mp_close_win(errR)
+
+    if g_fn_WaitForSingleObject != 0 {
+        pWait := g_fn_WaitForSingleObject
+        pWait(hProc, INFINITE_WAIT)
+    }
+    ec := 0
+    if g_fn_GetExitCodeProcess != 0 {
+        ecPtr := mem.alloc(8)
+        mem.write_u32(ecPtr, 0, 0)
+        pEC := g_fn_GetExitCodeProcess
+        if pEC(hProc, ecPtr) != 0 {
+            ec = mem.read_u32(ecPtr, 0)
+        }
+        mem.free(ecPtr)
+    }
+    mp_close_win(hThread)
+    mp_close_win(hProc)
+    return ProcessResult(ec, stdoutText, stderrText, true)
+}
+
+pub func spawn_process(cmd: string) -> Process {
+    if not mp_ensure_init() {
+        return Process(0, -1, false, 0, 0)
+    }
+    if g_mp_is_linux == 1 {
+        shPath := mp_cstr("/bin/sh")
+        shFlag := mp_cstr("-c")
+        cCmd := mp_cstr(cmd)
+        argv := mem.alloc(32)
+        mem.write_u64(argv, shPath, 0)
+        mem.write_u64(argv, shFlag, 8)
+        mem.write_u64(argv, cCmd, 16)
+        mem.write_u64(argv, 0, 24)
+        pFork := g_fn_fork
+        pid := pFork()
+        if pid == 0 {
+            pExecv := g_fn_execv
+            pExit := g_fn_exit_now
+            pExecv(shPath, argv)
+            pExit(127)
+        }
+        mem.free(argv)
+        mem.free(shPath)
+        mem.free(shFlag)
+        mem.free(cCmd)
+        if pid < 0 { return Process(0, -1, false, 0, 0) }
+        return Process(pid, 0, true, pid, 0)
+    }
+    si := mem.alloc(104)
+    for i in 0..13 { mem.write_u64(si, 0, i * 8) }
+    mem.write_u32(si, 104, 0)
+    pi := mem.alloc(24)
+    for i in 0..3 { mem.write_u64(pi, 0, i * 8) }
+
+    cCmd := mp_cstr(cmd)
+    pCP := g_fn_CreateProcessA
+    ok := pCP(0, cCmd, 0, 0, 0, CREATE_NO_WINDOW, 0, 0, si, pi)
+    mem.free(cCmd)
+    mem.free(si)
+    if ok == 0 {
+        mem.free(pi)
+        return Process(0, -1, false, 0, 0)
+    }
+    hProc := mem.read_u64(pi, 0)
+    hThread := mem.read_u64(pi, 8)
+    pid := mem.read_u32(pi, 16)
+    mem.free(pi)
+    return Process(pid, 0, true, hProc, hThread)
 }
 
 pub func new_process(pid: int) -> Process {
-    return Process(pid, 0, false)
+    return Process(pid, 0, false, 0, 0)
 }
 
 pub func start(p: Process) -> int {
     return p.pid
 }
 
+pub func is_alive(p: Process) -> bool {
+    if p.handle == 0 { return p.is_alive }
+    if g_mp_is_linux == 1 {
+        if g_fn_waitpid == 0 { return p.is_alive }
+        stPtr := mem.alloc(8)
+        mem.write_u32(stPtr, 0, 0)
+        pWait := g_fn_waitpid
+        r := pWait(p.handle, stPtr, 1) // WNOHANG = 1
+        st := mem.read_u32(stPtr, 0)
+        mem.free(stPtr)
+        if r == 0 { return true }
+        p.exitcode = __bit_and(st >> 8, 255)
+        p.is_alive = false
+        return false
+    }
+    if g_fn_GetExitCodeProcess == 0 { return false }
+    ecPtr := mem.alloc(8)
+    mem.write_u32(ecPtr, 0, 0)
+    pEC := g_fn_GetExitCodeProcess
+    alive := false
+    if pEC(p.handle, ecPtr) != 0 {
+        alive = (mem.read_u32(ecPtr, 0) == STILL_ACTIVE)
+    }
+    mem.free(ecPtr)
+    p.is_alive = alive
+    return alive
+}
+
 pub func join_process(p: Process) -> int {
+    if p.handle == 0 { return p.exitcode }
+    if g_mp_is_linux == 1 {
+        if g_fn_waitpid != 0 {
+            stPtr := mem.alloc(8)
+            mem.write_u32(stPtr, 0, 0)
+            pWait := g_fn_waitpid
+            pWait(p.handle, stPtr, 0)
+            st := mem.read_u32(stPtr, 0)
+            mem.free(stPtr)
+            p.exitcode = __bit_and(st >> 8, 255)
+        }
+        p.handle = 0
+        p.is_alive = false
+        return p.exitcode
+    }
+    if g_fn_WaitForSingleObject != 0 {
+        pWait := g_fn_WaitForSingleObject
+        pWait(p.handle, INFINITE_WAIT)
+    }
+    if g_fn_GetExitCodeProcess != 0 {
+        ecPtr := mem.alloc(8)
+        mem.write_u32(ecPtr, 0, 0)
+        pEC := g_fn_GetExitCodeProcess
+        if pEC(p.handle, ecPtr) != 0 {
+            p.exitcode = mem.read_u32(ecPtr, 0)
+        }
+        mem.free(ecPtr)
+    }
+    p.is_alive = false
+    mp_close_win(p.thread_handle)
+    mp_close_win(p.handle)
+    p.thread_handle = 0
+    p.handle = 0
     return p.exitcode
 }
 
-pub func cpu_count() -> int {
-    val := env.get_env("NUMBER_OF_PROCESSORS")
-    if val != "" {
-        n := int(val)
-        if n > 0 { return n }
+pub func terminate(p: Process) -> bool {
+    ok := false
+    if g_mp_is_linux == 1 {
+        if p.handle > 0 and g_fn_kill != 0 {
+            pKill := g_fn_kill
+            ok = (pKill(p.handle, 15) == 0) // SIGTERM
+        }
+        p.is_alive = false
+        return ok
     }
-    return 1
-}
-
-pub func is_alive(p: Process) -> bool {
-    return p.is_alive
-}
-
-pub func terminate(p: Process) {
+    if p.handle != 0 and g_fn_TerminateProcess != 0 {
+        pTerm := g_fn_TerminateProcess
+        ok = (pTerm(p.handle, 1) != 0)
+    }
     p.is_alive = false
+    return ok
 }

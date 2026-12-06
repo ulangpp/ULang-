@@ -1,9 +1,11 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/net.upp - Low-level TCP/IP, UDP, Socket operations & Packet Framing
+// std/net.upp - Cross-Platform TCP/UDP Networking & DNS (Win32 ws2_32.dll / Linux POSIX libc.so.6)
 
 use std.mem
+use std.string
+use std.udll
 
 struct Socket {
     fd: int
@@ -16,59 +18,475 @@ struct IPv4Address {
     octets: list[int]
 }
 
-// Creates an IPv4 Address helper
+AF_INET := 2
+SOCK_STREAM := 1
+SOCK_DGRAM := 2
+IPPROTO_TCP := 6
+IPPROTO_UDP := 17
+
+g_ws_inited := 0
+g_net_is_linux := 0
+g_ws_lib := 0
+g_fn_WSAStartup := 0
+g_fn_WSAGetLastError := 0
+g_fn_errno_loc := 0
+g_fn_socket := 0
+g_fn_bind := 0
+g_fn_listen := 0
+g_fn_accept := 0
+g_fn_connect := 0
+g_fn_send := 0
+g_fn_recv := 0
+g_fn_sendto := 0
+g_fn_recvfrom := 0
+g_fn_closesocket := 0
+g_fn_setsockopt := 0
+g_fn_getsockname := 0
+g_fn_inet_addr := 0
+g_fn_getaddrinfo := 0
+g_fn_freeaddrinfo := 0
+
+func net_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func net_ptr_to_str(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 {
+        return ""
+    }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
+    }
+    return out
+}
+
+func net_write_u16_be(buf: int, off: int, val: int) {
+    mem.write_u8(buf, __bit_and(val >> 8, 255), off)
+    mem.write_u8(buf, __bit_and(val, 255), off + 1)
+}
+
+func net_ensure_init() -> bool {
+    if g_ws_inited == 1 {
+        return g_fn_socket != 0
+    }
+    g_ws_inited = 1
+    g_ws_lib = __native_dlopen("ws2_32.dll")
+    if g_ws_lib != 0 {
+        g_net_is_linux = 0
+        g_fn_WSAStartup = __native_dlsym(g_ws_lib, "WSAStartup")
+        g_fn_WSAGetLastError = __native_dlsym(g_ws_lib, "WSAGetLastError")
+        g_fn_closesocket = __native_dlsym(g_ws_lib, "closesocket")
+    } else {
+        g_ws_lib = __native_dlopen("libc.so.6")
+        if g_ws_lib == 0 {
+            g_ws_lib = __native_dlopen("libc.so")
+        }
+        if g_ws_lib == 0 { return false }
+        g_net_is_linux = 1
+        g_fn_errno_loc = __native_dlsym(g_ws_lib, "__errno_location")
+        g_fn_closesocket = __native_dlsym(g_ws_lib, "close")
+    }
+
+    g_fn_socket = __native_dlsym(g_ws_lib, "socket")
+    g_fn_bind = __native_dlsym(g_ws_lib, "bind")
+    g_fn_listen = __native_dlsym(g_ws_lib, "listen")
+    g_fn_accept = __native_dlsym(g_ws_lib, "accept")
+    g_fn_connect = __native_dlsym(g_ws_lib, "connect")
+    g_fn_send = __native_dlsym(g_ws_lib, "send")
+    g_fn_recv = __native_dlsym(g_ws_lib, "recv")
+    g_fn_sendto = __native_dlsym(g_ws_lib, "sendto")
+    g_fn_recvfrom = __native_dlsym(g_ws_lib, "recvfrom")
+    g_fn_setsockopt = __native_dlsym(g_ws_lib, "setsockopt")
+    g_fn_getsockname = __native_dlsym(g_ws_lib, "getsockname")
+    g_fn_inet_addr = __native_dlsym(g_ws_lib, "inet_addr")
+    g_fn_getaddrinfo = __native_dlsym(g_ws_lib, "getaddrinfo")
+    g_fn_freeaddrinfo = __native_dlsym(g_ws_lib, "freeaddrinfo")
+
+    if g_net_is_linux == 0 and g_fn_WSAStartup != 0 {
+        wsa := mem.alloc(512)
+        pfn := g_fn_WSAStartup
+        pfn(514, wsa)
+        mem.free(wsa)
+    }
+    return g_fn_socket != 0
+}
+
+func is_invalid_handle(h: int) -> bool {
+    if g_net_is_linux == 1 {
+        return h < 0 or h == 4294967295
+    }
+    return h == -1 or h == 4294967295
+}
+
+func make_sockaddr(ip_str: string, port: int) -> int {
+    sa := mem.alloc(16)
+    mem.write_u64(sa, 0, 0)
+    mem.write_u64(sa, 0, 8)
+    mem.write_u16(sa, AF_INET, 0)
+    net_write_u16_be(sa, 2, port)
+    addr32 := 0
+    if ip_str != "" and ip_str != "0.0.0.0" {
+        cip := net_cstr(ip_str)
+        pInet := g_fn_inet_addr
+        addr32 = pInet(cip)
+        mem.free(cip)
+    }
+    mem.write_u32(sa, addr32, 4)
+    return sa
+}
+
 pub func ip(a: int, b: int, c: int, d: int) -> IPv4Address {
     return IPv4Address([a, b, c, d])
 }
 
-// Formats IPv4 address to string
 pub func ip_to_string(addr: IPv4Address) -> string {
     return string(addr.octets[0]) + "." + string(addr.octets[1]) + "." + string(addr.octets[2]) + "." + string(addr.octets[3])
 }
 
-// Creates a new TCP socket (AF_INET = 2, SOCK_STREAM = 1)
+pub func last_error() -> int {
+    if not net_ensure_init() { return -1 }
+    if g_net_is_linux == 1 {
+        if g_fn_errno_loc == 0 { return -1 }
+        pfn := g_fn_errno_loc
+        ptr := pfn()
+        if ptr == 0 { return -1 }
+        return mem.read_u32(ptr, 0)
+    }
+    if g_fn_WSAGetLastError == 0 { return -1 }
+    pfn := g_fn_WSAGetLastError
+    return pfn()
+}
+
+pub func resolve_host(hostname: string) -> string {
+    if not net_ensure_init() {
+        return ""
+    }
+    if hostname == "" or hostname == "localhost" {
+        return "127.0.0.1"
+    }
+    cip := net_cstr(hostname)
+    pInet := g_fn_inet_addr
+    rawIp := pInet(cip)
+    if rawIp != -1 and rawIp != 4294967295 {
+        mem.free(cip)
+        return hostname
+    }
+    if g_fn_getaddrinfo == 0 {
+        mem.free(cip)
+        return ""
+    }
+    hints := mem.alloc(48)
+    for i in 0..6 {
+        mem.write_u64(hints, 0, i * 8)
+    }
+    mem.write_u32(hints, AF_INET, 4)
+    mem.write_u32(hints, SOCK_STREAM, 8)
+
+    resPtr := mem.alloc(8)
+    mem.write_u64(resPtr, 0, 0)
+    pGetAddr := g_fn_getaddrinfo
+    rc := pGetAddr(cip, 0, hints, resPtr)
+    mem.free(cip)
+    mem.free(hints)
+    if rc != 0 {
+        mem.free(resPtr)
+        return ""
+    }
+    info := mem.read_u64(resPtr, 0)
+    mem.free(resPtr)
+    if info == 0 {
+        return ""
+    }
+    aiAddrOff := 32
+    if g_net_is_linux == 1 { aiAddrOff = 24 }
+    ai_addr := mem.read_u64(info, aiAddrOff)
+    out := ""
+    if ai_addr != 0 {
+        b0 := mem.read_u8(ai_addr, 4)
+        b1 := mem.read_u8(ai_addr, 5)
+        b2 := mem.read_u8(ai_addr, 6)
+        b3 := mem.read_u8(ai_addr, 7)
+        out = string(b0) + "." + string(b1) + "." + string(b2) + "." + string(b3)
+    }
+    if g_fn_freeaddrinfo != 0 {
+        pFree := g_fn_freeaddrinfo
+        pFree(info)
+    }
+    return out
+}
+
 pub func tcp_socket() -> Socket {
-    return Socket(3, 2, 1, 0)
+    if not net_ensure_init() {
+        return Socket(-1, AF_INET, SOCK_STREAM, 0)
+    }
+    pfn := g_fn_socket
+    fd := pfn(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+    if is_invalid_handle(fd) {
+        return Socket(-1, AF_INET, SOCK_STREAM, 0)
+    }
+    return Socket(fd, AF_INET, SOCK_STREAM, 0)
 }
 
-// Creates a new UDP socket (AF_INET = 2, SOCK_DGRAM = 2)
 pub func udp_socket() -> Socket {
-    return Socket(4, 2, 2, 0)
+    if not net_ensure_init() {
+        return Socket(-1, AF_INET, SOCK_DGRAM, 0)
+    }
+    pfn := g_fn_socket
+    fd := pfn(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+    if is_invalid_handle(fd) {
+        return Socket(-1, AF_INET, SOCK_DGRAM, 0)
+    }
+    return Socket(fd, AF_INET, SOCK_DGRAM, 0)
 }
 
-// Binds socket to a port
+pub func is_valid(sock: Socket) -> bool {
+    return not is_invalid_handle(sock.fd) and (g_net_is_linux == 1 or sock.fd != 0)
+}
+
+pub func set_reuse_addr(sock: Socket, enable: bool) -> bool {
+    if not is_valid(sock) or g_fn_setsockopt == 0 { return false }
+    opt := mem.alloc(4)
+    val := 0
+    if enable { val = 1 }
+    mem.write_u32(opt, val, 0)
+    lvl := 65535
+    optNm := 4
+    if g_net_is_linux == 1 {
+        lvl = 1
+        optNm = 2
+    }
+    pfn := g_fn_setsockopt
+    rc := pfn(sock.fd, lvl, optNm, opt, 4)
+    mem.free(opt)
+    return rc == 0
+}
+
+pub func set_timeout(sock: Socket, ms: int) -> bool {
+    if not is_valid(sock) or g_fn_setsockopt == 0 { return false }
+    pfn := g_fn_setsockopt
+    if g_net_is_linux == 1 {
+        tv := mem.alloc(16)
+        mem.write_u64(tv, ms / 1000, 0)
+        mem.write_u64(tv, (ms % 1000) * 1000, 8)
+        r1 := pfn(sock.fd, 1, 20, tv, 16)
+        r2 := pfn(sock.fd, 1, 21, tv, 16)
+        mem.free(tv)
+        return r1 == 0 and r2 == 0
+    }
+    opt := mem.alloc(4)
+    mem.write_u32(opt, ms, 0)
+    r1 := pfn(sock.fd, 65535, 4102, opt, 4)
+    r2 := pfn(sock.fd, 65535, 4101, opt, 4)
+    mem.free(opt)
+    return r1 == 0 and r2 == 0
+}
+
+pub func bind_addr(sock: Socket, host: string, port: int) -> bool {
+    if not is_valid(sock) or g_fn_bind == 0 { return false }
+    ipStr := host
+    if ipStr == "" { ipStr = "0.0.0.0" }
+    sa := make_sockaddr(ipStr, port)
+    pfn := g_fn_bind
+    rc := pfn(sock.fd, sa, 16)
+    mem.free(sa)
+    if rc != 0 {
+        return false
+    }
+    if port == 0 and g_fn_getsockname != 0 {
+        saOut := mem.alloc(16)
+        lenOut := mem.alloc(4)
+        mem.write_u32(lenOut, 16, 0)
+        pGet := g_fn_getsockname
+        if pGet(sock.fd, saOut, lenOut) == 0 {
+            sock.bound_port = mem.read_u8(saOut, 2) * 256 + mem.read_u8(saOut, 3)
+        }
+        mem.free(lenOut)
+        mem.free(saOut)
+    } else {
+        sock.bound_port = port
+    }
+    return true
+}
+
 pub func bind(sock: Socket, port: int) -> bool {
-    sock.bound_port = port
-    return true
+    return bind_addr(sock, "0.0.0.0", port)
 }
 
-// Puts socket into listening mode (listen)
+pub func local_port(sock: Socket) -> int {
+    if not is_valid(sock) or g_fn_getsockname == 0 {
+        return sock.bound_port
+    }
+    saOut := mem.alloc(16)
+    lenOut := mem.alloc(4)
+    mem.write_u32(lenOut, 16, 0)
+    pGet := g_fn_getsockname
+    port := sock.bound_port
+    if pGet(sock.fd, saOut, lenOut) == 0 {
+        port = mem.read_u8(saOut, 2) * 256 + mem.read_u8(saOut, 3)
+    }
+    mem.free(lenOut)
+    mem.free(saOut)
+    return port
+}
+
 pub func listen(sock: Socket, backlog: int) -> bool {
-    return sock.bound_port > 0
+    if not is_valid(sock) or g_fn_listen == 0 { return false }
+    bl := backlog
+    if bl <= 0 { bl = 16 }
+    pfn := g_fn_listen
+    return pfn(sock.fd, bl) == 0
 }
 
-// Accepts incoming connection
 pub func accept(sock: Socket) -> Socket {
-    return Socket(sock.fd + 10, sock.family, sock.sock_type, sock.bound_port)
+    if not is_valid(sock) or g_fn_accept == 0 {
+        return Socket(-1, sock.family, sock.sock_type, 0)
+    }
+    sa := mem.alloc(16)
+    saLen := mem.alloc(4)
+    mem.write_u32(saLen, 16, 0)
+    pfn := g_fn_accept
+    clientFd := pfn(sock.fd, sa, saLen)
+    mem.free(saLen)
+    mem.free(sa)
+    if is_invalid_handle(clientFd) {
+        return Socket(-1, sock.family, sock.sock_type, 0)
+    }
+    return Socket(clientFd, sock.family, sock.sock_type, sock.bound_port)
 }
 
-// Connects socket to remote IP and port
-pub func connect(sock: Socket, remote_ip: string, port: int) -> bool {
-    return true
+pub func connect(sock: Socket, remote_host: string, port: int) -> bool {
+    if not is_valid(sock) or g_fn_connect == 0 { return false }
+    ipStr := resolve_host(remote_host)
+    if ipStr == "" { return false }
+    sa := make_sockaddr(ipStr, port)
+    pfn := g_fn_connect
+    rc := pfn(sock.fd, sa, 16)
+    mem.free(sa)
+    return rc == 0
 }
 
-// Sends raw packet bytes from buffer address
-pub func send(sock: Socket, bufAddr: int, len: int) -> int {
-    return len
+pub func send(sock: Socket, bufAddr: int, length: int) -> int {
+    if not is_valid(sock) or g_fn_send == 0 or bufAddr == 0 or length <= 0 {
+        return -1
+    }
+    pfn := g_fn_send
+    r := pfn(sock.fd, bufAddr, length, 0)
+    if is_invalid_handle(r) { return -1 }
+    return r
 }
 
-// Receives raw packet bytes into buffer address
+pub func send_str(sock: Socket, data: string) -> int {
+    if not is_valid(sock) { return -1 }
+    n := string.length(data)
+    if n == 0 { return 0 }
+    buf := net_cstr(data)
+    sentTotal := 0
+    while sentTotal < n {
+        r := send(sock, buf + sentTotal, n - sentTotal)
+        if r <= 0 {
+            mem.free(buf)
+            if sentTotal > 0 { return sentTotal }
+            return -1
+        }
+        sentTotal = sentTotal + r
+    }
+    mem.free(buf)
+    return sentTotal
+}
+
 pub func recv(sock: Socket, bufAddr: int, maxLen: int) -> int {
-    return maxLen
+    if not is_valid(sock) or g_fn_recv == 0 or bufAddr == 0 or maxLen <= 0 {
+        return -1
+    }
+    pfn := g_fn_recv
+    r := pfn(sock.fd, bufAddr, maxLen, 0)
+    if is_invalid_handle(r) { return -1 }
+    return r
 }
 
-// Closes socket descriptor
+pub func recv_str(sock: Socket, maxLen: int) -> string {
+    if not is_valid(sock) or maxLen <= 0 {
+        return ""
+    }
+    buf := mem.alloc(maxLen + 1)
+    n := recv(sock, buf, maxLen)
+    if n <= 0 {
+        mem.free(buf)
+        return ""
+    }
+    out := net_ptr_to_str(buf, n)
+    mem.free(buf)
+    return out
+}
+
+pub func recv_all(sock: Socket, maxTotal: int) -> string {
+    if not is_valid(sock) or maxTotal <= 0 {
+        return ""
+    }
+    chunkCap := 4096
+    buf := mem.alloc(chunkCap)
+    out := ""
+    total := 0
+    while total < maxTotal {
+        want := maxTotal - total
+        if want > chunkCap { want = chunkCap }
+        n := recv(sock, buf, want)
+        if n <= 0 { break }
+        out = out + net_ptr_to_str(buf, n)
+        total = total + n
+    }
+    mem.free(buf)
+    return out
+}
+
+pub func sendto_str(sock: Socket, data: string, remote_host: string, port: int) -> int {
+    if not is_valid(sock) or g_fn_sendto == 0 { return -1 }
+    ipStr := resolve_host(remote_host)
+    if ipStr == "" { return -1 }
+    n := string.length(data)
+    buf := net_cstr(data)
+    sa := make_sockaddr(ipStr, port)
+    pfn := g_fn_sendto
+    r := pfn(sock.fd, buf, n, 0, sa, 16)
+    mem.free(sa)
+    mem.free(buf)
+    if is_invalid_handle(r) { return -1 }
+    return r
+}
+
+pub func recvfrom_str(sock: Socket, maxLen: int) -> string {
+    if not is_valid(sock) or g_fn_recvfrom == 0 or maxLen <= 0 { return "" }
+    buf := mem.alloc(maxLen + 1)
+    sa := mem.alloc(16)
+    saLen := mem.alloc(4)
+    mem.write_u32(saLen, 16, 0)
+    pfn := g_fn_recvfrom
+    n := pfn(sock.fd, buf, maxLen, 0, sa, saLen)
+    mem.free(saLen)
+    mem.free(sa)
+    if n <= 0 or is_invalid_handle(n) {
+        mem.free(buf)
+        return ""
+    }
+    out := net_ptr_to_str(buf, n)
+    mem.free(buf)
+    return out
+}
+
 pub func close(sock: Socket) -> bool {
+    if is_invalid_handle(sock.fd) or g_fn_closesocket == 0 {
+        return false
+    }
+    if g_net_is_linux == 0 and sock.fd == 0 { return false }
+    pfn := g_fn_closesocket
+    rc := pfn(sock.fd)
     sock.fd = -1
-    return true
+    return rc == 0
 }

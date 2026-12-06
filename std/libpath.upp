@@ -4,6 +4,7 @@
 // std/libpath.upp - Filesystem Path Operations
 
 use std.io
+use std.fs
 use std.string
 
 struct Path {
@@ -19,11 +20,19 @@ pub func to_string(p: Path) -> string {
 }
 
 pub func exists(p: Path) -> bool {
-    return io.file_exists(p.raw)
+    return fs.exists(p.raw)
 }
 
 pub func is_file(p: Path) -> bool {
-    return io.file_exists(p.raw)
+    return fs.is_file(p.raw)
+}
+
+pub func is_dir(p: Path) -> bool {
+    return fs.is_dir(p.raw)
+}
+
+pub func absolute(p: Path) -> Path {
+    return Path(fs.abspath(p.raw))
 }
 
 pub func parent(p: Path) -> Path {
@@ -77,9 +86,24 @@ pub func join(p: Path, segment: string) -> Path {
 }
 
 pub func read_text(p: Path) -> string {
-    return io.read_file(p.raw)
+    return fs.read_text(p.raw)
 }
 
 pub func write_text(p: Path, data: string) -> bool {
     return io.write_file(p.raw, data)
+}
+
+pub func list_dir(p: Path) -> list[string] {
+    return fs.list_dir(p.raw)
+}
+
+pub func mkdir_p(p: Path) -> bool {
+    return fs.mkdir_p(p.raw)
+}
+
+pub func stem(p: Path) -> string {
+    nm := filename(p)
+    ext := extension(p)
+    if ext == "" { return nm }
+    return string.substring(nm, 0, string.length(nm) - string.length(ext))
 }

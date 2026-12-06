@@ -20,9 +20,12 @@ std::string serializeModuleMetadata(const ast::Program& prog,
 
 bool extractMetadataFromPE(const std::string& dllPath, std::string& outMeta);
 
-std::optional<std::string> resolveDll(const std::string& modulePath, const std::string& fromFile);
+std::optional<std::string> resolveDll(const std::string& modulePath,
+                                      const std::string& fromFile,
+                                      const std::string& ext = ".dll");
 
-std::optional<std::string> findStdDllDir(const std::string& fromFile);
+std::optional<std::string> findStdDllDir(const std::string& fromFile,
+                                         const std::string& ext = ".dll");
 
 bool loadDllModule(const std::shared_ptr<ast::Program>& prog,
                    const std::string& dllPath,

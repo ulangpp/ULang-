@@ -243,6 +243,8 @@ TypePtr Checker::resolve(const std::shared_ptr<ast::TypeAnnotation>& annot,
 }
 
 void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std::shared_ptr<Scope>& sc) {
+    // Pass 1a: hoist all named type declarations (struct, class, interface, enum)
+    // before resolving function signatures so appended/imported types are always visible.
     for (const auto& s : statements) {
         if (!s) continue;
         if (auto sd = std::dynamic_pointer_cast<ast::StructDeclaration>(s)) {
@@ -294,7 +296,13 @@ void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std:
             sym->typ = enumType;
             sym->declared = enumType;
             sc->syms[ed->name] = sym;
-        } else if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
+        }
+    }
+
+    // Pass 1b: hoist function signatures now that all named types exist
+    for (const auto& s : statements) {
+        if (!s) continue;
+        if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
             if (!hoistedFuncs_.insert(fn.get()).second) continue;
             auto sig = funcSig(fn, sc);
             if (!fn->moduleName.empty() && !fn->isDestructor && !fn->isOperator) {

@@ -98,8 +98,10 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
                          const std::string& currentFilePath,
                          std::unordered_set<std::string>& loaded,
                          bool dllOnlyStd,
+                         bool isWinTarget,
                          std::string& errorOut) {
     if (!prog) return true;
+    const std::string sharedExt = isWinTarget ? ".dll" : ".so";
     std::vector<std::pair<std::string, std::string>> uses;
     for (const auto& stmt : prog->statements) {
         if (auto* u = dynamic_cast<ulang::ast::UseStatement*>(stmt.get())) {
@@ -111,12 +113,12 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
     for (const auto& [usePath, modBind] : uses) {
         bool isStd = (usePath.rfind("std.", 0) == 0 || usePath.rfind("std/", 0) == 0);
         if (isStd && dllOnlyStd) {
-            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath, sharedExt);
             if (dllPath) {
                 std::string key = *dllPath + "|" + modBind;
                 if (loaded.insert(key).second) {
                     if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
-                        errorOut = "failed to load stdlib DLL '" + *dllPath + "'";
+                        errorOut = "failed to load stdlib shared library '" + *dllPath + "'";
                         return false;
                     }
                 }
@@ -125,19 +127,22 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
             if (ulang::mod::isPureBuiltinStdModule(usePath)) {
                 continue;
             }
-            errorOut = "stdlib module '" + usePath + "' requires DLL '" + modBind + ".dll' (not found in std/)";
-            return false;
+            if (isWinTarget) {
+                errorOut = "stdlib module '" + usePath + "' requires DLL '" + modBind + ".dll' (not found in std/)";
+                return false;
+            }
         }
-        if (usePath.size() >= 4 && usePath.compare(usePath.size() - 4, 4, ".dll") == 0) {
-            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+        if ((usePath.size() >= 4 && usePath.compare(usePath.size() - 4, 4, ".dll") == 0) ||
+            (usePath.size() >= 3 && usePath.compare(usePath.size() - 3, 3, ".so") == 0)) {
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath, sharedExt);
             if (!dllPath) {
-                errorOut = "cannot find DLL module '" + usePath + "'";
+                errorOut = "cannot find shared library module '" + usePath + "'";
                 return false;
             }
             std::string key = *dllPath + "|" + modBind;
             if (loaded.insert(key).second) {
                 if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
-                    errorOut = "failed to load DLL module '" + *dllPath + "'";
+                    errorOut = "failed to load shared library module '" + *dllPath + "'";
                     return false;
                 }
             }
@@ -148,12 +153,12 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
             toLoad.emplace_back(res->sourcePath, modBind);
             loaded.insert(res->sourcePath);
         } else if (!res && !isStd) {
-            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath, sharedExt);
             if (dllPath) {
                 std::string key = *dllPath + "|" + modBind;
                 if (loaded.insert(key).second) {
                     if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
-                        errorOut = "failed to load DLL module '" + *dllPath + "'";
+                        errorOut = "failed to load shared library module '" + *dllPath + "'";
                         return false;
                     }
                 }
@@ -168,7 +173,7 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
         ulang::parser::Parser modP(std::move(modLex));
         auto modProg = modP.parseProgram();
         if (modProg && modP.syntaxErrors().empty()) {
-            if (!loadImportedModules(modProg, modFile, loaded, dllOnlyStd, errorOut)) {
+            if (!loadImportedModules(modProg, modFile, loaded, dllOnlyStd, isWinTarget, errorOut)) {
                 return false;
             }
             for (auto& s : modProg->statements) {
@@ -291,11 +296,13 @@ int handleCheck(const std::vector<std::string>& args) {
     loadedFiles.insert(path);
     std::string modErr;
 #ifdef _WIN32
-    bool checkDllStd = ulang::mod::findStdDllDir(path).has_value();
+    bool checkIsWin = true;
+    bool checkDllStd = ulang::mod::findStdDllDir(path, ".dll").has_value();
 #else
-    bool checkDllStd = false;
+    bool checkIsWin = false;
+    bool checkDllStd = ulang::mod::findStdDllDir(path, ".so").has_value();
 #endif
-    if (!loadImportedModules(prog, path, loadedFiles, checkDllStd, modErr)) {
+    if (!loadImportedModules(prog, path, loadedFiles, checkDllStd, checkIsWin, modErr)) {
         std::cerr << "ulang++ check error: " << modErr << '\n';
         return 1;
     }
@@ -343,7 +350,7 @@ int handleIR(const std::vector<std::string>& args) {
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
     std::string modErr;
-    if (!loadImportedModules(prog, path, loadedFiles, false, modErr)) {
+    if (!loadImportedModules(prog, path, loadedFiles, false, true, modErr)) {
         std::cerr << "ulang++ ir error: " << modErr << '\n';
         return 1;
     }
@@ -405,9 +412,19 @@ int handleBuild(const std::vector<std::string>& args) {
         return 2;
     }
 
-    if (target.find("dll") != std::string::npos || buildDll) {
+    if (target.find("dll") != std::string::npos || target == "so") {
         buildDll = true;
         if (target == "dll") target = "windows/amd64";
+        if (target == "so") target = "linux/amd64";
+    }
+    if (!outPath.empty()) {
+        if (outPath.size() >= 4 && outPath.compare(outPath.size() - 4, 4, ".dll") == 0) {
+            buildDll = true;
+            target = "windows/amd64";
+        } else if (outPath.size() >= 3 && outPath.compare(outPath.size() - 3, 3, ".so") == 0) {
+            buildDll = true;
+            if (target.find("windows") != std::string::npos) target = "linux/amd64";
+        }
     }
     if (outPath.empty()) {
         std::string base = path;
@@ -416,14 +433,12 @@ int handleBuild(const std::vector<std::string>& args) {
             base = base.substr(0, lastDot);
         }
         if (buildDll) {
-            outPath = base + ".dll";
+            outPath = base + ((target.find("windows") != std::string::npos) ? ".dll" : ".so");
         } else if (target.find("windows") != std::string::npos) {
             outPath = base + ".exe";
         } else {
             outPath = base;
         }
-    } else if (outPath.size() >= 4 && outPath.compare(outPath.size() - 4, 4, ".dll") == 0) {
-        buildDll = true;
     }
 
     std::string source;
@@ -441,7 +456,7 @@ int handleBuild(const std::vector<std::string>& args) {
     }
 
     bool isEfi = (target.find("efi") != std::string::npos || target.find("uefi") != std::string::npos);
-    bool isWin = (target.find("windows") != std::string::npos || buildDll);
+    bool isWin = (target.find("windows") != std::string::npos);
     bool isDll = buildDll;
     bool isFreestanding = (target.find("baremetal") != std::string::npos || target.find("freestanding") != std::string::npos || target.find("kernel") != std::string::npos);
     bool isRawBin = (target.find("raw") != std::string::npos || target.find("bin") != std::string::npos);
@@ -452,8 +467,8 @@ int handleBuild(const std::vector<std::string>& args) {
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
     std::string modErr;
-    bool dllOnlyStd = (isWin && !isFreestanding && !isEfi && !isArm64);
-    if (!loadImportedModules(prog, path, loadedFiles, dllOnlyStd, modErr)) {
+    bool dllOnlyStd = (!isFreestanding && !isEfi && !isArm64);
+    if (!loadImportedModules(prog, path, loadedFiles, dllOnlyStd, isWin, modErr)) {
         std::cerr << "ulang++ build error: " << modErr << '\n';
         return 1;
     }
@@ -516,7 +531,7 @@ int handleBuild(const std::vector<std::string>& args) {
         return 0;
     }
 
-    bool picStrings = (isWin && !isEfi && !isFreestanding);
+    bool picStrings = ((isWin || buildDll) && !isEfi && !isFreestanding);
     ulang::codegen::x64::CodeGenerator cg(abi, picStrings);
     auto art = cg.generate(*irRes.program);
 
@@ -534,6 +549,15 @@ int handleBuild(const std::vector<std::string>& args) {
         auto exports = ulang::mod::collectModuleExports(*prog, rootStmtCount);
         auto meta = ulang::mod::serializeModuleMetadata(*prog, rootStmtCount, dllFileName);
         ok = ulang::link::pe::linkPEDLL(art, outPath, dllFileName, exports, meta);
+    } else if (isDll && !isWin) {
+        std::string soFileName = std::filesystem::path(outPath).filename().string();
+        auto dllExports = ulang::mod::collectModuleExports(*prog, rootStmtCount);
+        std::vector<ulang::link::elf::ELFExport> elfExports;
+        for (const auto& ex : dllExports) {
+            elfExports.push_back({ex.irFuncName, ex.exportName});
+        }
+        auto meta = ulang::mod::serializeModuleMetadata(*prog, rootStmtCount, soFileName);
+        ok = ulang::link::elf::linkELFSO(art, outPath, soFileName, elfExports, meta);
     } else if (isWin) {
         ok = ulang::link::pe::linkPE(art, outPath, noConsole);
     } else {
@@ -566,10 +590,20 @@ int handleRun(const std::vector<std::string>& args) {
     }
 
 #ifdef _WIN32
-    if (auto stdDir = ulang::mod::findStdDllDir(path)) {
+    if (auto stdDir = ulang::mod::findStdDllDir(path, ".dll")) {
         const char* oldPath = std::getenv("PATH");
         std::string newPath = *stdDir + (oldPath ? (std::string(";") + oldPath) : "");
         _putenv_s("PATH", newPath.c_str());
+    }
+#else
+    {
+        std::string chmodCmd = "chmod +x \"" + tmpExe + "\"";
+        (void)std::system(chmodCmd.c_str());
+    }
+    if (auto stdDir = ulang::mod::findStdDllDir(path, ".so")) {
+        const char* oldLd = std::getenv("LD_LIBRARY_PATH");
+        std::string newLd = *stdDir + (oldLd ? (std::string(":") + oldLd) : "");
+        setenv("LD_LIBRARY_PATH", newLd.c_str(), 1);
     }
 #endif
     int runCode = std::system(tmpExe.c_str());

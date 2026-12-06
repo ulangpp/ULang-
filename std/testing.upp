@@ -1,0 +1,76 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/testing.upp - Production Unit Test Assertions & Reporter
+
+use std.string
+
+g_tst_pass := 0
+g_tst_fail := 0
+
+pub func reset() {
+    g_tst_pass = 0
+    g_tst_fail = 0
+}
+
+pub func passed_count() -> int {
+    return g_tst_pass
+}
+
+pub func failed_count() -> int {
+    return g_tst_fail
+}
+
+pub func assert_true(name: string, cond: bool) -> bool {
+    if cond {
+        g_tst_pass = g_tst_pass + 1
+        println("[PASS] " + name)
+        return true
+    }
+    g_tst_fail = g_tst_fail + 1
+    println("[FAIL] " + name + ": expected true, got false")
+    return false
+}
+
+pub func assert_false(name: string, cond: bool) -> bool {
+    return assert_true(name, not cond)
+}
+
+pub func assert_eq(name: string, actual: int, expected: int) -> bool {
+    if actual == expected {
+        g_tst_pass = g_tst_pass + 1
+        println("[PASS] " + name)
+        return true
+    }
+    g_tst_fail = g_tst_fail + 1
+    println("[FAIL] " + name + ": got " + string(actual) + ", expected " + string(expected))
+    return false
+}
+
+pub func assert_eq_str(name: string, actual: string, expected: string) -> bool {
+    if actual == expected {
+        g_tst_pass = g_tst_pass + 1
+        println("[PASS] " + name)
+        return true
+    }
+    g_tst_fail = g_tst_fail + 1
+    println("[FAIL] " + name + ": got '" + actual + "', expected '" + expected + "'")
+    return false
+}
+
+pub func assert_contains(name: string, haystack: string, needle: string) -> bool {
+    if string.contains(haystack, needle) {
+        g_tst_pass = g_tst_pass + 1
+        println("[PASS] " + name)
+        return true
+    }
+    g_tst_fail = g_tst_fail + 1
+    println("[FAIL] " + name + ": '" + needle + "' not found")
+    return false
+}
+
+pub func summary() -> int {
+    println("Summary: " + string(g_tst_pass) + " passed, " + string(g_tst_fail) + " failed")
+    if g_tst_fail > 0 { return 1 }
+    return 0
+}

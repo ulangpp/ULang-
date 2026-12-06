@@ -3,13 +3,15 @@
 //
 // std/random.upp - Pseudo-Random Number Generation, Distributions & Shuffling
 
+use std.crypto
+
 g_rng_state := 0
 g_rng_seeded := false
 
 func next_u32() -> int {
     if not g_rng_seeded {
-        t := __native_time_ms()
-        g_rng_state = (t * 6364136223846793005 + 1442695040888963407) % 4294967296
+        t := crypto.csprng_u64()
+        g_rng_state = __bit_and(t, 4294967295)
         if g_rng_state <= 0 { g_rng_state = 123456789 }
         g_rng_seeded = true
     }

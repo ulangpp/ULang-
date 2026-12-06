@@ -8,12 +8,13 @@
       "zip_extract": "(string,string)->bool"
     },
     "asyncio": {
-      "create_task": "(int)->json",
-      "gather": "(list[int])->bool",
-      "new_event_loop": "()->json",
-      "run_until_complete": "(any)->any",
-      "sleep_ms": "(int)->null",
-      "complete_task": "(id: int, val: any)->void"
+      "new_event_loop": "()->EventLoop",
+      "create_task": "(id: int)->Task",
+      "spawn_async": "(entry_fn: any, arg: int)->Task",
+      "complete_task": "(id: int, val: int)->void",
+      "sleep_ms": "(ms: int)->void",
+      "gather": "(tasks: list[int])->bool",
+      "run_until_complete": "(t: Task)->int"
     },
     "audio": {
       "adsr": "(map[string, json],float,float,float,float)->map[string, json]",
@@ -140,63 +141,54 @@
       "syscall": "(int,int?,int?,int?,int?,int?,int?)->int"
     },
     "crypto": {
-      "adler32": "(int,int)->int",
-      "aes_decrypt": "(string,string)->string",
-      "aes_decrypt_password": "(string,string)->string",
-      "aes_encrypt": "(string,string)->string",
-      "aes_encrypt_password": "(string,string)->string",
-      "base64_decode": "(string)->string",
-      "base64_encode": "(string)->string",
-      "chacha20_quarter_round": "(int,int,int,int,int)->null",
-      "constant_time_equal": "(string,string)->bool",
-      "crc32": "(int,int)->int",
-      "derive_key": "(string,string,int,int)->string",
-      "fnv1a64": "(int,int)->int",
-      "hex_decode": "(string)->string",
-      "hex_encode": "(string)->string",
-      "hmac_md5_block": "(int,int,int,int)->int",
-      "hmac_sha256": "(string,string)->string",
-      "hmac_sha512": "(string,string)->string",
-      "md5": "(string)->string",
-      "random_bytes": "(int)->blob",
-      "random_int": "(int,int)->int",
-      "random_string": "(int,string?)->string",
-      "rc4": "(int,int,int,int,int)->null",
-      "rotl32": "(int,int)->int",
-      "rotr32": "(int,int)->int",
-      "sha1": "(string)->string",
-      "sha256": "(string)->string",
-      "sha512": "(string)->string",
-      "uuid": "()->string",
       "band32": "(a: int, b: int)->int",
       "bor32": "(a: int, b: int)->int",
       "bxor32": "(a: int, b: int)->int",
       "bnot32": "(a: int)->int",
       "bxor8": "(a: int, b: int)->int",
-      "crc32_str": "(s: string)->int"
+      "rotl32": "(val: int, shift: int)->int",
+      "rotr32": "(val: int, shift: int)->int",
+      "adler32": "(dataAddr: int, length: int)->int",
+      "crc32": "(dataAddr: int, length: int)->int",
+      "crc32_str": "(s: string)->int",
+      "fnv1a64": "(dataAddr: int, length: int)->int",
+      "rc4": "(keyAddr: int, keyLen: int, dataAddr: int, dataLen: int, outAddr: int)->void",
+      "hex_encode": "(s: string)->string",
+      "hex_decode": "(s: string)->string",
+      "base64_encode": "(s: string)->string",
+      "base64_decode": "(s: string)->string",
+      "constant_time_equal": "(a: string, b: string)->bool",
+      "sha256": "(msg: string)->string",
+      "csprng_fill": "(dstAddr: int, length: int)->bool",
+      "csprng_u64": "()->int",
+      "random_bytes": "(nbytes: int)->string",
+      "constant_time_eq": "(a: string, b: string)->bool",
+      "hmac_sha256": "(key: string, msg: string)->string",
+      "pbkdf2_hmac_sha256": "(password: string, salt: string, iterations: int, dkLen: int)->string",
+      "chacha20_xor": "(key32: string, nonce12: string, counter: int, data: string)->string",
+      "encrypt_aead": "(password_or_key: string, plaintext: string)->string",
+      "decrypt_aead": "(password_or_key: string, token_b64: string)->string",
+      "random_string": "(length: int)->string"
     },
     "csv": {
-      "parse": "(string,bool?)->list[json]",
-      "read": "(string,bool?)->list[json]",
-      "stringify": "(json,list[string]?)->string",
-      "write": "(string,json,list[string]?)->bool",
       "reader": "(data: string)->Reader",
       "has_next": "(r: Reader)->bool",
       "read_row": "(r: Reader)->list[string]",
       "read_all": "(r: Reader)->list[list[string]]",
       "new_writer": "()->Writer",
       "writerow": "(w: Writer, row: list[string])->void",
-      "dump": "(w: Writer)->string"
+      "dump": "(w: Writer)->string",
+      "parse": "(content: string)->list[map[string,"
     },
     "ctype": {
-      "is_digit": "(int)->bool",
-      "is_alpha": "(int)->bool",
-      "is_alnum": "(int)->bool",
-      "is_space": "(int)->bool",
-      "is_upper": "(int)->bool",
-      "is_lower": "(int)->bool",
-      "to_upper": "(int)->int",
-      "to_lower": "(int)->int"
+      "is_digit": "(c: int)->bool",
+      "is_alpha": "(c: int)->bool",
+      "is_alnum": "(c: int)->bool",
+      "is_space": "(c: int)->bool",
+      "is_upper": "(c: int)->bool",
+      "is_lower": "(c: int)->bool",
+      "to_upper": "(c: int)->int",
+      "to_lower": "(c: int)->int"
     },
     "db": {
       "open": "(string,string)->json",
@@ -290,17 +282,14 @@
       "width": "()->int"
     },
     "http": {
-      "delete": "(string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "get": "(string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "http_request": "(string,string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "http_serve": "(int,any)->map[string, json]",
-      "json": "(any,int?,map[string, json]?)->map[string, json]",
-      "patch": "(string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "post": "(string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "put": "(string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "request": "(string,string,map[string, string]?,string?,map[string, json]?)->map[string, json];",
-      "response": "(int,any?,map[string, json]?)->map[string, json]",
-      "router": "()->map[string, json]"
+      "request_with_timeout": "(method: string, url: string, headers: string, body: string, timeoutMs: int)->HttpResponse",
+      "request": "(method: string, url: string, headers: string, body: string)->HttpResponse",
+      "get": "(url: string)->HttpResponse",
+      "post": "(url: string, body: string, content_type: string)->HttpResponse",
+      "put": "(url: string, body: string, content_type: string)->HttpResponse",
+      "delete_req": "(url: string)->HttpResponse",
+      "parse_request": "(raw: string)->HttpRequest",
+      "build_response": "(status: int, reason: string, content_type: string, body: string)->string"
     },
     "image": {
       "create": "(int,int,string?)->map[string, json]",
@@ -312,76 +301,42 @@
       "write": "(string,map[string, json],string?)->bool"
     },
     "ini": {
-      "parse": "(string)->json",
-      "read": "(string)->json",
-      "stringify": "(json)->string",
-      "write": "(string,json)->bool",
       "parse_config": "(content: string)->Config",
       "get": "(conf: Config, section: string, key: string)->string",
       "has_key": "(conf: Config, section: string, key: string)->bool",
       "set": "(conf: Config, section: string, key: string, value: string)->void",
-      "dump": "(conf: Config)->string"
+      "dump": "(conf: Config)->string",
+      "parse": "(content: string)->map[string,"
     },
     "io": {
-      "append_file": "(string,string)->bool",
-      "check_access": "(string,string)->bool",
-      "chmod": "(string,int)->bool;(string,string)->bool",
-      "copy_file": "(string,string)->bool",
-      "delete_file": "(string)->bool",
-      "file_exists": "(string)->bool",
-      "file_info": "(string)->map[string, json]",
-      "file_size": "(string)->int",
-      "glob": "(string)->list[string]",
-      "is_permission_error": "(any)->bool",
-      "list_dir": "(string?)->list[string]",
-      "lock_file": "(string,bool?)->bool;(FileHandle,bool?)->bool",
-      "make_dir": "(string)->bool",
-      "move_file": "(string,string)->bool",
-      "open": "(string,string?)->FileHandle",
-      "permissions": "(string)->map[string, json]",
-      "read_bytes": "(string)->blob",
-      "read_file": "(string)->string",
-      "read_lines": "(string)->list[string]",
-      "serial_putc": "(int)->null",
-      "serial_puts": "(int)->null",
-      "serial_put_int": "(int)->null",
-      "temp_dir": "(string?)->string",
-      "temp_file": "(string?)->string",
-      "unlock_file": "(string)->bool;(FileHandle)->bool",
-      "vga_clear": "()->null",
-      "vga_putc": "(int)->null",
-      "vga_puts": "(int)->null",
-      "walk": "(string)->list[string]",
-      "write_bytes": "(string,blob)->bool",
-      "write_file": "(string,string)->bool",
-      "write_raw": "(string,int,int)->bool"
+      "serial_putc": "(c: int)->void",
+      "serial_puts": "(strAddr: int)->void",
+      "serial_put_int": "(n: int)->void",
+      "vga_clear": "()->void",
+      "vga_putc": "(c: int)->void",
+      "vga_puts": "(strAddr: int)->void"
     },
     "itertools": {
-      "accumulate": "(list[int])->list[int]",
-      "count": "(int,int,int)->list[int]",
-      "cycle": "(list[any],int)->list[any]",
-      "filter_gt": "(list[int],int)->list[int]",
-      "product": "(list[int],list[int])->list[any]",
-      "range_step": "(int,int,int)->list[int]",
-      "repeat": "(any,int)->list[any]",
-      "reversed": "(list[int])->list[int]",
-      "take": "(list[any],int)->list[any]",
-      "zip": "(list[any],list[any])->list[any]"
+      "range_step": "(start: int, stop: int, step: int)->list[int]",
+      "count": "(start: int, step: int, limit: int)->list[int]",
+      "cycle": "(items: list[any], n: int)->list[any]",
+      "repeat": "(val: any, n: int)->list[any]",
+      "take": "(items: list[any], n: int)->list[any]",
+      "zip": "(a: list[any], b: list[any])->list[list[any]]",
+      "product": "(a: list[int], b: list[int])->list[list[int]]",
+      "accumulate": "(items: list[int])->list[int]",
+      "reversed": "(items: list[int])->list[int]",
+      "filter_gt": "(items: list[int], threshold: int)->list[int]"
     },
     "json": {
-      "encode": "(any)->string",
-      "parse": "(string)->json",
-      "prettify": "(any,string?)->string",
-      "query": "(string,string)->json;(json,string)->json",
-      "stringify": "(any)->string",
-      "validate": "(string)->bool",
       "escape_string": "(s: string)->string",
       "dumps_string": "(s: string)->string",
       "dumps_int": "(n: int)->string",
       "dumps_bool": "(b: bool)->string",
       "dumps_list": "(items: list[string])->string",
       "dumps_object": "(keys: list[string], raw_values: list[string])->string",
-      "get_field": "(raw_json: string, key: string)->string"
+      "get_field": "(raw_json: string, key: string)->string",
+      "validate": "(raw_json: string)->bool"
     },
     "libtorch": {},
     "list": {
@@ -439,10 +394,6 @@
       "values": "(map[any, any])->list[any]"
     },
     "marshal": {
-      "dump": "(json,string)->bool",
-      "dumps": "(json)->string",
-      "load": "(string)->json",
-      "loads": "(string)->json",
       "dump_int64": "(val: int, dstAddr: int)->void",
       "load_int64": "(srcAddr: int)->int",
       "dump_int32": "(val: int, dstAddr: int)->void",
@@ -547,24 +498,29 @@
       "use_key": "(int,blob)->bool"
     },
     "net": {
-      "accept": "(any)->any",
-      "bind": "(any,int)->bool",
-      "close": "(any)->bool",
-      "connect": "(any,string,int)->bool",
-      "dns_lookup": "(string)->list[string]",
-      "download_file": "(string,string)->bool",
-      "http_get": "(string)->map[string, json]",
-      "http_post": "(string,string,string)->map[string, json]",
-      "ip": "(int,int,int,int)->any",
-      "ip_to_string": "(any)->string",
-      "listen": "(any,int)->bool",
-      "ping": "(string)->bool",
-      "recv": "(any,int,int)->int",
-      "send": "(any,int,int)->int",
-      "tcp_connect": "(string)->map[string, json]",
-      "tcp_listen": "(string)->map[string, json]",
-      "tcp_socket": "()->any",
-      "udp_socket": "()->any"
+      "ip": "(a: int, b: int, c: int, d: int)->IPv4Address",
+      "ip_to_string": "(addr: IPv4Address)->string",
+      "last_error": "()->int",
+      "resolve_host": "(hostname: string)->string",
+      "tcp_socket": "()->Socket",
+      "udp_socket": "()->Socket",
+      "is_valid": "(sock: Socket)->bool",
+      "set_reuse_addr": "(sock: Socket, enable: bool)->bool",
+      "set_timeout": "(sock: Socket, ms: int)->bool",
+      "bind_addr": "(sock: Socket, host: string, port: int)->bool",
+      "bind": "(sock: Socket, port: int)->bool",
+      "local_port": "(sock: Socket)->int",
+      "listen": "(sock: Socket, backlog: int)->bool",
+      "accept": "(sock: Socket)->Socket",
+      "connect": "(sock: Socket, remote_host: string, port: int)->bool",
+      "send": "(sock: Socket, bufAddr: int, length: int)->int",
+      "send_str": "(sock: Socket, data: string)->int",
+      "recv": "(sock: Socket, bufAddr: int, maxLen: int)->int",
+      "recv_str": "(sock: Socket, maxLen: int)->string",
+      "recv_all": "(sock: Socket, maxTotal: int)->string",
+      "sendto_str": "(sock: Socket, data: string, remote_host: string, port: int)->int",
+      "recvfrom_str": "(sock: Socket, maxLen: int)->string",
+      "close": "(sock: Socket)->bool"
     },
     "path": {
       "abs": "(string)->string",
@@ -629,15 +585,12 @@
       "uptime": "()->int"
     },
     "random": {
-      "bool": "()->bool;(float)->bool",
-      "choice": "(list[any])->any",
-      "gaussian": "(float?,float?)->float",
-      "randint": "(int,int)->int",
+      "seed": "(s: int)->void",
+      "randint": "(min_val: int, max_val: int)->int",
       "random": "()->float",
-      "sample": "(list[any],int)->list[any]",
-      "seed": "(int)->null",
-      "shuffle": "(list[any])->list[any]",
-      "uniform": "(float,float)->float"
+      "uniform": "(a: float, b: float)->float",
+      "choice": "(items: list[any])->any",
+      "shuffle": "(items: list[int])->list[int]"
     },
     "re": {
       "find": "(string,string)->string | null",
@@ -650,61 +603,18 @@
       "split": "(string,string,int?)->list[string]"
     },
     "string": {
-      "capitalize": "(string)->string",
-      "center": "(string,int,string?)->string",
-      "char_at": "(string,int)->string",
-      "code_point_at": "(string,int)->int",
-      "contains": "(string,string)->bool",
-      "count": "(string,string)->int",
-      "ends_with": "(string,string)->bool",
-      "format": "(string,any...)->string",
-      "from_code_point": "(int)->string",
-      "index_of": "(string,string,int?)->int",
-      "is_alpha": "(string)->bool",
-      "is_alphanumeric": "(string)->bool",
-      "is_blank": "(string)->bool",
-      "is_digit": "(string)->bool",
-      "is_empty": "(string)->bool",
-      "is_lower": "(string)->bool",
-      "is_numeric": "(string)->bool",
-      "is_upper": "(string)->bool",
-      "join": "(list[string],string)->string",
-      "last_index_of": "(string,string)->int",
-      "length": "(string)->int",
-      "lines": "(string)->list[string]",
-      "lower": "(string)->string",
-      "pad": "(string,int,string?,string?)->string",
-      "pad_left": "(string,int,string?)->string",
-      "pad_right": "(string,int,string?)->string",
-      "repeat": "(string,int)->string",
-      "replace": "(string,string,string)->string",
-      "replace_n": "(string,string,string,int)->string",
-      "reverse": "(string)->string",
-      "runes": "(string)->list[string]",
-      "slice": "(string,int,int)->string",
-      "split": "(string,string)->list[string]",
-      "starts_with": "(string,string)->bool",
-      "strlen": "(int)->int",
-      "substring": "(string,int,int?)->string",
-      "strcmp": "(int,int)->int",
-      "strcpy": "(int,int)->int",
-      "memcpy": "(int,int,int)->int",
-      "memset": "(int,int,int)->int",
-      "memcmp": "(int,int,int)->int",
-      "title": "(string)->string",
-      "trim": "(string)->string",
-      "trim_left": "(string)->string",
-      "trim_prefix": "(string,string)->string",
-      "trim_right": "(string)->string",
-      "trim_suffix": "(string,string)->string",
-      "upper": "(string)->string",
-      "words": "(string)->list[string]"
+      "strlen": "(addr: int)->int",
+      "memcmp": "(s1: int, s2: int, n: int)->int",
+      "memcpy": "(dst: int, src: int, n: int)->int",
+      "memset": "(dst: int, val: int, n: int)->int",
+      "strcmp": "(s1: int, s2: int)->int",
+      "strcpy": "(dst: int, src: int)->int"
     },
     "stdlib": {
-      "abs": "(int)->int",
-      "atoi": "(int)->int",
+      "abs": "(n: int)->int",
+      "atoi": "(addr: int)->int",
       "rand": "()->int",
-      "srand": "(int)->null"
+      "srand": "(seed: int)->void"
     },
     "sys": {
       "arch": "()->string",
@@ -725,63 +635,25 @@
       "whoami": "()->map[string, json]"
     },
     "time": {
-      "date": "(int?,string?)->map[string, json];(float?,string?)->map[string, json]",
-      "diff": "(int,int)->float;(float,float)->float",
-      "format": "(int,string?,string?)->string;(float,string?,string?)->string",
-      "measure": "(json)->map[string, json]",
-      "now": "()->int",
-      "now_ms": "()->int",
-      "now_ns": "()->int",
-      "now_str": "(string?,string?)->string",
-      "parse": "(string,string?,string?)->int",
-      "parse_duration": "(string)->int",
-      "since": "(int)->float;(float)->float",
-      "sleep": "(int)->null;(float)->null;(string)->null",
-      "timer": "(string)->map[string, json]",
-      "unix_ms_to_seconds": "(int)->float",
-      "unix_seconds_to_ms": "(int)->int;(float)->int",
       "time_ms": "()->int",
       "time_sec": "()->int",
+      "monotonic_us": "()->int",
+      "monotonic_ns": "()->int",
+      "monotonic_ms": "()->int",
       "sleep_ms": "(ms: int)->void",
       "sleep_sec": "(seconds: int)->void",
       "format_duration": "(seconds: int)->string"
     },
     "udll": {
-      "close": "(any)->bool",
-      "get_symbol": "(any,string)->any",
-      "is_valid": "(any)->bool",
-      "open": "(string)->any",
-      "is_open": "(lib: Library)->bool"
+      "open": "(name: string)->Library",
+      "is_open": "(lib: Library)->bool",
+      "close": "(lib: Library)->bool",
+      "get_symbol": "(lib: Library, symbol_name: string)->Symbol",
+      "is_valid": "(sym: Symbol)->bool"
     },
     "urllib2": {
-      "delete": "(string,any?,int?)->map[string, json];(string,any?,float?)->map[string, json]",
-      "get": "(string,any?,int?)->map[string, json];(string,any?,float?)->map[string, json]",
-      "head": "(string,any?,int?)->map[string, json];(string,any?,float?)->map[string, json]",
-      "join": "(string,string)->string",
-      "options": "(string,any?,int?)->map[string, json];(string,any?,float?)->map[string, json]",
-      "parse": "(string,string?)->map[string, json]",
-      "parse_qs": "(string)->map[string, list[string]]",
-      "parse_qsl": "(string)->list[list[string]]",
-      "patch": "(string,any,any?,int?)->map[string, json];(string,any,any?,float?)->map[string, json]",
-      "post": "(string,any,any?,int?)->map[string, json];(string,any,any?,float?)->map[string, json]",
-      "put": "(string,any,any?,int?)->map[string, json];(string,any,any?,float?)->map[string, json]",
-      "quote": "(string,string?)->string",
-      "request": "(string,string,any?,any?,int?)->map[string, json];(string,string,any?,any?,float?)->map[string, json]",
-      "split": "(string,string?)->list[string]",
-      "tcp_request": "(string,string,any?,any?,int?)->map[string, json];(string,string,any?,any?,float?)->map[string, json]",
-      "unquote": "(string,bool?)->string",
-      "urlencode": "(any)->string",
-      "urlopen": "(string,any?,any?,int?)->map[string, json];(string,any?,any?,float?)->map[string, json]",
-      "urlretrieve": "(string,string)->map[string, json]",
-      "websocket_close": "(string,int?,string?)->bool",
-      "websocket_connect": "(string,map[string,string]?,list[string]?,int?)->map[string, json];(string,map[string,string]?,list[string]?,float?)->map[string, json]",
-      "websocket_frame_read": "(any)->map[string, json]",
-      "websocket_frame_write": "(any,string,int)->bool;(any,blob,int)->bool",
-      "websocket_handshake": "(string,map[string,string]?)->map[string, json]",
-      "websocket_ping": "(string,any?)->bool",
-      "websocket_pong": "(string,any?)->bool",
-      "websocket_receive": "(string,int?)->string | blob;(string,float?)->string | blob",
-      "websocket_send": "(string,string | blob,int?)->bool;(string,string | blob,string?)->bool",
+      "quote": "(s: string)->string",
+      "unquote": "(s: string)->string",
       "parse_url": "(url: string)->URLParts"
     },
     "win32": {
@@ -848,7 +720,9 @@
     },
     "email": {
       "new_message": "(from_a: string, to_a: string, subj: string, b: string)->EmailMessage",
-      "as_string": "(msg: EmailMessage)->string"
+      "as_string": "(msg: EmailMessage)->string",
+      "parse_message": "(raw: string)->EmailMessage",
+      "send_smtp": "(host: string, port: int, msg: EmailMessage)->bool"
     },
     "endian": {
       "bswap16": "(val: int)->int",
@@ -879,10 +753,19 @@
     },
     "files": {
       "exists": "(path: string)->bool",
+      "is_file": "(path: string)->bool",
+      "is_dir": "(path: string)->bool",
       "size": "(path: string)->int",
       "read_text": "(path: string)->string",
       "write_text": "(path: string, content: string)->bool",
-      "append_text": "(path: string, content: string)->bool"
+      "append_text": "(path: string, content: string)->bool",
+      "read_lines": "(path: string)->list[string]",
+      "write_lines": "(path: string, lines: list[string])->bool",
+      "list_dir": "(path: string)->list[string]",
+      "walk": "(path: string)->list[string]",
+      "copy": "(src: string, dst: string)->bool",
+      "move": "(src: string, dst: string)->bool",
+      "remove": "(path: string)->bool"
     },
     "fmt": {
       "write_hex_digit": "(bufAddr: int, offset: int, d: int)->void",
@@ -916,7 +799,9 @@
     },
     "gzip": {
       "compress": "(srcAddr: int, length: int, dstAddr: int)->int",
-      "decompress": "(srcAddr: int, length: int, dstAddr: int)->int"
+      "decompress": "(srcAddr: int, length: int, dstAddr: int)->int",
+      "compress_str": "(data: string)->string",
+      "decompress_str": "(gz: string, max_out: int)->string"
     },
     "heap": {
       "new_heap": "(capacity: int)->Heap",
@@ -963,20 +848,28 @@
       "to_string": "(p: Path)->string",
       "exists": "(p: Path)->bool",
       "is_file": "(p: Path)->bool",
+      "is_dir": "(p: Path)->bool",
+      "absolute": "(p: Path)->Path",
       "parent": "(p: Path)->Path",
       "filename": "(p: Path)->string",
       "extension": "(p: Path)->string",
       "join": "(p: Path, segment: string)->Path",
       "read_text": "(p: Path)->string",
-      "write_text": "(p: Path, data: string)->bool"
+      "write_text": "(p: Path, data: string)->bool",
+      "list_dir": "(p: Path)->list[string]",
+      "mkdir_p": "(p: Path)->bool",
+      "stem": "(p: Path)->string"
     },
     "logging": {
+      "set_level": "(lvl: int)->void",
+      "get_level": "()->int",
+      "set_log_file": "(path: string)->void",
+      "log": "(level: int, msg: string)->void",
       "debug": "(msg: string)->void",
       "info": "(msg: string)->void",
       "warning": "(msg: string)->void",
       "error": "(msg: string)->void",
-      "critical": "(msg: string)->void",
-      "log": "(level: int, msg: string)->void"
+      "critical": "(msg: string)->void"
     },
     "lzma": {
       "compress": "(data: string)->string",
@@ -991,12 +884,14 @@
       "write_u64": "(region: MMapRegion, offset: int, val: int)->void"
     },
     "multiprocessing": {
+      "cpu_count": "()->int",
+      "exec_capture": "(cmd: string)->ProcessResult",
+      "spawn_process": "(cmd: string)->Process",
       "new_process": "(pid: int)->Process",
       "start": "(p: Process)->int",
-      "join_process": "(p: Process)->int",
-      "cpu_count": "()->int",
       "is_alive": "(p: Process)->bool",
-      "terminate": "(p: Process)->void"
+      "join_process": "(p: Process)->int",
+      "terminate": "(p: Process)->bool"
     },
     "netrc": {
       "parse": "(content: string)->list[NetrcEntry]"
@@ -1021,6 +916,10 @@
       "chdir": "(path: string)->int",
       "remove": "(path: string)->bool",
       "mkdir": "(path: string)->bool",
+      "listdir": "(path: string)->list[string]",
+      "isfile": "(path: string)->bool",
+      "isdir": "(path: string)->bool",
+      "exists": "(path: string)->bool",
       "getpid": "()->int",
       "exit_process": "(code: int)->void"
     },
@@ -1080,6 +979,7 @@
       "token_bytes": "(nbytes: int)->string",
       "token_hex": "(nbytes: int)->string",
       "token_urlsafe": "(nbytes: int)->string",
+      "compare_digest": "(a: string, b: string)->bool",
       "choice": "(seq: list[any])->any"
     },
     "serial": {
@@ -1101,21 +1001,37 @@
       "raise_signal": "(sig: int)->int"
     },
     "socket": {
-      "socket": "(family: int, sock_type: int)->any"
+      "socket": "(family: int, sock_type: int)->Socket",
+      "resolve": "(host: string)->string",
+      "bind_port": "(sock: Socket, host: string, port: int)->bool",
+      "listen": "(sock: Socket, backlog: int)->bool",
+      "accept": "(sock: Socket)->Socket",
+      "connect": "(sock: Socket, host: string, port: int)->bool",
+      "send_text": "(sock: Socket, data: string)->int",
+      "recv_text": "(sock: Socket, maxLen: int)->string",
+      "close": "(sock: Socket)->bool",
+      "last_error": "()->int"
     },
     "sqlite3": {
+      "last_error": "()->string",
       "open_db": "(filename: string)->Connection",
-      "close_db": "(conn: Connection)->void",
       "cursor": "(conn: Connection)->Cursor",
-      "execute": "(cur: Cursor, sql: string)->int",
-      "fetchone": "(cur: Cursor)->list[any]",
-      "fetchall": "(cur: Cursor)->list[any]",
+      "exec_sql": "(conn: Connection, sql: string)->bool",
+      "query_rows": "(conn: Connection, sql: string)->list[list[string]]",
+      "execute": "(cur: Cursor, sql: string)->Cursor",
+      "fetchall": "(cur: Cursor)->list[list[string]]",
+      "fetchone": "(cur: Cursor)->list[string]",
+      "last_insert_rowid": "(conn: Connection)->int",
+      "changes": "(conn: Connection)->int",
       "commit": "(conn: Connection)->bool",
-      "rollback": "(conn: Connection)->bool"
+      "close_db": "(conn: Connection)->void"
     },
     "ssl": {
       "create_default_context": "()->SSLContext",
-      "wrap_socket": "(ctx: SSLContext, sockFd: int)->int"
+      "wrap_socket": "(ctx: SSLContext, sockFd: int)->int",
+      "https_get": "(url: string)->string",
+      "https_post": "(url: string, body: string, content_type: string)->string",
+      "system_cert_count": "(store_name: string)->int"
     },
     "statistics": {
       "mean": "(data: list[float])->float",
@@ -1133,6 +1049,8 @@
       "remove_file": "(path: string)->bool",
       "make_tree": "(dir: string)->bool",
       "remove_tree": "(dir: string)->bool",
+      "list_dir": "(dir: string)->list[string]",
+      "walk": "(dir: string)->list[string]",
       "which": "(cmd: string)->string"
     },
     "tarfile": {
@@ -1143,16 +1061,26 @@
     },
     "tempfile": {
       "gettempdir": "()->string",
-      "mktemp": "(suffix: string)->string"
+      "mktemp": "(suffix: string)->string",
+      "named_temp_file": "(suffix: string)->string",
+      "mkdtemp": "(prefix: string)->string"
     },
     "threading": {
       "current_thread_id": "()->int",
+      "yield_thread": "()->void",
+      "spawn": "(entry_fn: any, arg: int)->Thread",
       "new_thread": "(id: int)->Thread",
-      "join_thread": "(t: Thread)->void",
+      "join_thread": "(t: Thread)->int",
       "new_lock": "()->Lock",
       "try_acquire": "(l: Lock)->bool",
       "acquire_lock": "(l: Lock)->void",
-      "release_lock": "(l: Lock)->void"
+      "release_lock": "(l: Lock)->void",
+      "destroy_lock": "(l: Lock)->void",
+      "new_event": "(manual_reset: bool, initial_state: bool)->Event",
+      "set_event": "(ev: Event)->bool",
+      "reset_event": "(ev: Event)->bool",
+      "wait_event": "(ev: Event, timeout_ms: int)->bool",
+      "close_event": "(ev: Event)->void"
     },
     "unicodedata": {
       "category": "(cp: int)->string",
@@ -1188,12 +1116,85 @@
       "extract_all": "(zip: ZipArchive, targetDir: string)->bool"
     },
     "zlib": {
+      "deflate_compress": "(srcAddr: int, length: int, dstAddr: int)->int",
+      "deflate_decompress": "(srcAddr: int, srcLen: int, dstAddr: int, dstMax: int)->int",
       "compress": "(srcAddr: int, length: int, dstAddr: int)->int",
-      "decompress": "(srcAddr: int, length: int, dstAddr: int)->int"
+      "decompress": "(srcAddr: int, length: int, dstAddr: int)->int",
+      "compress_str": "(data: string)->string",
+      "decompress_str": "(zdata: string, max_out: int)->string"
     },
     "zstd": {
       "compress": "(data: string)->string",
       "decompress": "(data: string)->string"
+    },
+    "argparse": {
+      "parse_args": "(argv: list[string])->ParsedArgs",
+      "has_flag": "(p: ParsedArgs, name: string)->bool",
+      "get_option": "(p: ParsedArgs, name: string, fallback: string)->string",
+      "positional_count": "(p: ParsedArgs)->int",
+      "positional_at": "(p: ParsedArgs, idx: int)->string"
+    },
+    "bytes": {
+      "new_buffer": "(initial_cap: int)->ByteBuffer",
+      "free_buffer": "(b: ByteBuffer)->void",
+      "push_byte": "(b: ByteBuffer, val: int)->void",
+      "push_str": "(b: ByteBuffer, s: string)->void",
+      "push_u16_le": "(b: ByteBuffer, val: int)->void",
+      "push_u32_le": "(b: ByteBuffer, val: int)->void",
+      "push_u64_le": "(b: ByteBuffer, val: int)->void",
+      "push_u16_be": "(b: ByteBuffer, val: int)->void",
+      "push_u32_be": "(b: ByteBuffer, val: int)->void",
+      "get_byte": "(b: ByteBuffer, idx: int)->int",
+      "clear_buffer": "(b: ByteBuffer)->void",
+      "to_string": "(b: ByteBuffer)->string",
+      "to_hex": "(b: ByteBuffer)->string"
+    },
+    "datetime": {
+      "now_utc": "()->DateTime",
+      "now_local": "()->DateTime",
+      "to_iso8601": "(dt: DateTime)->string",
+      "to_date_string": "(dt: DateTime)->string",
+      "to_time_string": "(dt: DateTime)->string",
+      "is_leap_year": "(y: int)->bool",
+      "days_in_month": "(y: int, m: int)->int",
+      "unix_timestamp": "()->int",
+      "from_unix": "(ts: int)->DateTime",
+      "parse_iso": "(s: string)->DateTime"
+    },
+    "fs": {
+      "join_path": "(a: string, b: string)->string",
+      "parent_dir": "(p: string)->string",
+      "exists": "(path: string)->bool",
+      "is_dir": "(path: string)->bool",
+      "is_file": "(path: string)->bool",
+      "file_size": "(path: string)->int",
+      "abspath": "(path: string)->string",
+      "list_dir": "(dir_path: string)->list[string]",
+      "walk": "(root_dir: string)->list[string]",
+      "mkdir": "(dir_path: string)->bool",
+      "mkdir_p": "(dir_path: string)->bool",
+      "remove_file": "(path: string)->bool",
+      "remove_dir": "(dir_path: string)->bool",
+      "remove_all": "(path: string)->bool",
+      "copy_file": "(src: string, dst: string)->bool",
+      "move_file": "(src: string, dst: string)->bool",
+      "read_text": "(path: string)->string",
+      "write_text": "(path: string, content: string)->bool",
+      "append_text": "(path: string, content: string)->bool",
+      "read_lines": "(path: string)->list[string]",
+      "write_lines": "(path: string, lines: list[string])->bool",
+      "read_stdin_line": "()->string"
+    },
+    "testing": {
+      "reset": "()->void",
+      "passed_count": "()->int",
+      "failed_count": "()->int",
+      "assert_true": "(name: string, cond: bool)->bool",
+      "assert_false": "(name: string, cond: bool)->bool",
+      "assert_eq": "(name: string, actual: int, expected: int)->bool",
+      "assert_eq_str": "(name: string, actual: string, expected: string)->bool",
+      "assert_contains": "(name: string, haystack: string, needle: string)->bool",
+      "summary": "()->int"
     }
   },
   "globals": {

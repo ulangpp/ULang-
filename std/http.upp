@@ -1,0 +1,603 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/http.upp - Production HTTP/1.1 & HTTPS Client (WinHTTP) + Lightweight HTTP Server
+
+use std.mem
+use std.string
+use std.net
+
+struct HttpResponse {
+    status: int
+    body: string
+    headers: string
+    ok: bool
+    error: string
+}
+
+struct HttpRequest {
+    method: string
+    path: string
+    headers: string
+    body: string
+}
+
+WINHTTP_ACCESS_TYPE_DEFAULT_PROXY := 0
+WINHTTP_FLAG_SECURE := 8388608
+WINHTTP_QUERY_STATUS_CODE_NUM := 536870931 // 19 | 0x20000000
+WINHTTP_QUERY_RAW_HEADERS_CRLF := 22
+WINHTTP_ADDREQ_FLAG_ADD_REPLACE := 2684354560 // 0xA0000000
+
+g_wh_inited := 0
+g_wh_lib := 0
+g_fn_WinHttpOpen := 0
+g_fn_WinHttpSetTimeouts := 0
+g_fn_WinHttpConnect := 0
+g_fn_WinHttpOpenRequest := 0
+g_fn_WinHttpAddRequestHeaders := 0
+g_fn_WinHttpSendRequest := 0
+g_fn_WinHttpReceiveResponse := 0
+g_fn_WinHttpQueryHeaders := 0
+g_fn_WinHttpQueryDataAvailable := 0
+g_fn_WinHttpReadData := 0
+g_fn_WinHttpCloseHandle := 0
+g_wh_k32 := 0
+g_fn_GetLastError := 0
+
+g_http_ssl_inited := 0
+g_http_ssl_lib := 0
+g_fn_TLS_client_method := 0
+g_fn_SSL_CTX_new := 0
+g_fn_SSL_CTX_free := 0
+g_fn_SSL_CTX_set_default_verify_paths := 0
+g_fn_SSL_new := 0
+g_fn_SSL_set_fd := 0
+g_fn_SSL_ctrl := 0
+g_fn_SSL_connect := 0
+g_fn_SSL_write := 0
+g_fn_SSL_read := 0
+g_fn_SSL_shutdown := 0
+g_fn_SSL_free := 0
+
+func wh_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+// Encode ASCII/Latin/UTF-8 codepoints to UTF-16LE WCHAR* (for WinHTTP APIs)
+func wh_wstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc((n + 1) * 2)
+    i := 0
+    wi := 0
+    while i < n {
+        b0 := s[i]
+        cp := b0
+        if b0 >= 192 and b0 < 224 and i + 1 < n {
+            cp = __bit_and(b0, 31) * 64 + __bit_and(s[i + 1], 63)
+            i = i + 2
+        } elif b0 >= 224 and b0 < 240 and i + 2 < n {
+            cp = __bit_and(b0, 15) * 4096 + __bit_and(s[i + 1], 63) * 64 + __bit_and(s[i + 2], 63)
+            i = i + 3
+        } else {
+            i = i + 1
+        }
+        mem.write_u16(buf, __bit_and(cp, 65535), wi * 2)
+        wi = wi + 1
+    }
+    mem.write_u16(buf, 0, wi * 2)
+    return buf
+}
+
+func wh_wptr_to_str(ptr: int, maxWchars: int) -> string {
+    if ptr == 0 { return "" }
+    out := ""
+    for i in 0..maxWchars {
+        ch := mem.read_u16(ptr, i * 2)
+        if ch == 0 { break }
+        if ch < 128 {
+            out = out + string.from_code_point(ch)
+        } else {
+            out = out + string.from_code_point(63)
+        }
+    }
+    return out
+}
+
+func wh_ptr_to_str(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 { return "" }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
+    }
+    return out
+}
+
+func wh_ensure_init() -> bool {
+    if g_wh_inited == 1 {
+        return g_fn_WinHttpOpen != 0
+    }
+    g_wh_inited = 1
+    g_wh_lib = __native_dlopen("winhttp.dll")
+    g_wh_k32 = __native_dlopen("kernel32.dll")
+    if g_wh_k32 != 0 {
+        g_fn_GetLastError = __native_dlsym(g_wh_k32, "GetLastError")
+    }
+    if g_wh_lib == 0 {
+        return false
+    }
+    g_fn_WinHttpOpen = __native_dlsym(g_wh_lib, "WinHttpOpen")
+    g_fn_WinHttpSetTimeouts = __native_dlsym(g_wh_lib, "WinHttpSetTimeouts")
+    g_fn_WinHttpConnect = __native_dlsym(g_wh_lib, "WinHttpConnect")
+    g_fn_WinHttpOpenRequest = __native_dlsym(g_wh_lib, "WinHttpOpenRequest")
+    g_fn_WinHttpAddRequestHeaders = __native_dlsym(g_wh_lib, "WinHttpAddRequestHeaders")
+    g_fn_WinHttpSendRequest = __native_dlsym(g_wh_lib, "WinHttpSendRequest")
+    g_fn_WinHttpReceiveResponse = __native_dlsym(g_wh_lib, "WinHttpReceiveResponse")
+    g_fn_WinHttpQueryHeaders = __native_dlsym(g_wh_lib, "WinHttpQueryHeaders")
+    g_fn_WinHttpQueryDataAvailable = __native_dlsym(g_wh_lib, "WinHttpQueryDataAvailable")
+    g_fn_WinHttpReadData = __native_dlsym(g_wh_lib, "WinHttpReadData")
+    g_fn_WinHttpCloseHandle = __native_dlsym(g_wh_lib, "WinHttpCloseHandle")
+    return g_fn_WinHttpOpen != 0
+}
+
+func wh_last_err() -> int {
+    if g_fn_GetLastError == 0 { return -1 }
+    pfn := g_fn_GetLastError
+    return pfn()
+}
+
+func wh_close(h: int) {
+    if h != 0 and g_fn_WinHttpCloseHandle != 0 {
+        pfn := g_fn_WinHttpCloseHandle
+        pfn(h)
+    }
+}
+
+func http_ensure_ssl() -> bool {
+    if g_http_ssl_inited == 1 { return g_fn_SSL_CTX_new != 0 }
+    g_http_ssl_inited = 1
+    g_http_ssl_lib = __native_dlopen("libssl.so.3")
+    if g_http_ssl_lib == 0 { g_http_ssl_lib = __native_dlopen("libssl.so.1.1") }
+    if g_http_ssl_lib == 0 { g_http_ssl_lib = __native_dlopen("libssl.so") }
+    if g_http_ssl_lib == 0 { return false }
+    g_fn_TLS_client_method = __native_dlsym(g_http_ssl_lib, "TLS_client_method")
+    g_fn_SSL_CTX_new = __native_dlsym(g_http_ssl_lib, "SSL_CTX_new")
+    g_fn_SSL_CTX_free = __native_dlsym(g_http_ssl_lib, "SSL_CTX_free")
+    g_fn_SSL_CTX_set_default_verify_paths = __native_dlsym(g_http_ssl_lib, "SSL_CTX_set_default_verify_paths")
+    g_fn_SSL_new = __native_dlsym(g_http_ssl_lib, "SSL_new")
+    g_fn_SSL_set_fd = __native_dlsym(g_http_ssl_lib, "SSL_set_fd")
+    g_fn_SSL_ctrl = __native_dlsym(g_http_ssl_lib, "SSL_ctrl")
+    g_fn_SSL_connect = __native_dlsym(g_http_ssl_lib, "SSL_connect")
+    g_fn_SSL_write = __native_dlsym(g_http_ssl_lib, "SSL_write")
+    g_fn_SSL_read = __native_dlsym(g_http_ssl_lib, "SSL_read")
+    g_fn_SSL_shutdown = __native_dlsym(g_http_ssl_lib, "SSL_shutdown")
+    g_fn_SSL_free = __native_dlsym(g_http_ssl_lib, "SSL_free")
+    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0 and g_fn_SSL_connect != 0
+}
+
+func http_hex_to_int(s: string) -> int {
+    t := string.trim(s)
+    semi := string.index_of(t, ";")
+    if semi >= 0 {
+        t = string.trim(string.substring(t, 0, semi))
+    }
+    if t == "" { return -1 }
+    val := 0
+    for i in 0..string.length(t) {
+        c := t[i]
+        d := -1
+        if c >= 48 and c <= 57 { d = c - 48 }
+        elif c >= 97 and c <= 102 { d = c - 87 }
+        elif c >= 65 and c <= 70 { d = c - 55 }
+        else { break }
+        val = val * 16 + d
+    }
+    return val
+}
+
+func http_decode_chunked(rawBody: string) -> string {
+    out := ""
+    pos := 0
+    total := string.length(rawBody)
+    while pos < total {
+        eol := -1
+        for i in pos..total - 1 {
+            if rawBody[i] == 13 and rawBody[i + 1] == 10 {
+                eol = i
+                break
+            }
+        }
+        if eol < 0 { break }
+        szStr := string.substring(rawBody, pos, eol - pos)
+        chunkSz := http_hex_to_int(szStr)
+        if chunkSz <= 0 { break }
+        dataStart := eol + 2
+        if dataStart + chunkSz > total {
+            out = out + string.substring(rawBody, dataStart, total - dataStart)
+            break
+        }
+        out = out + string.substring(rawBody, dataStart, chunkSz)
+        pos = dataStart + chunkSz + 2
+    }
+    return out
+}
+
+func http_posix_request(method: string, host: string, port: int, objPath: string, headers: string, body: string, isHttps: bool, timeoutMs: int) -> HttpResponse {
+    sock := net.tcp_socket()
+    if not net.is_valid(sock) {
+        return HttpResponse(0, "", "", false, "socket creation failed")
+    }
+    if timeoutMs > 0 {
+        net.set_timeout(sock, timeoutMs)
+    }
+    if not net.connect(sock, host, port) {
+        net.close(sock)
+        return HttpResponse(0, "", "", false, "TCP connect failed: " + host)
+    }
+
+    hostHdr := host
+    if (not isHttps and port != 80) or (isHttps and port != 443) {
+        hostHdr = host + ":" + string(port)
+    }
+    reqStr := method + " " + objPath + " HTTP/1.1\r\n" +
+              "Host: " + hostHdr + "\r\n" +
+              "User-Agent: ULang++/2.4.4\r\n" +
+              "Accept: */*\r\n" +
+              "Connection: close\r\n"
+    if headers != "" {
+        reqStr = reqStr + string.trim(headers) + "\r\n"
+    }
+    bodyLen := string.length(body)
+    if bodyLen > 0 or method == "POST" or method == "PUT" or method == "PATCH" {
+        reqStr = reqStr + "Content-Length: " + string(bodyLen) + "\r\n"
+    }
+    reqStr = reqStr + "\r\n" + body
+
+    rawResp := ""
+    if isHttps {
+        if not http_ensure_ssl() {
+            net.close(sock)
+            return HttpResponse(0, "", "", false, "OpenSSL libssl.so unavailable for HTTPS")
+        }
+        pMeth := g_fn_TLS_client_method
+        pCtxNew := g_fn_SSL_CTX_new
+        sslCtx := pCtxNew(pMeth())
+        if sslCtx == 0 {
+            net.close(sock)
+            return HttpResponse(0, "", "", false, "SSL_CTX_new failed")
+        }
+        if g_fn_SSL_CTX_set_default_verify_paths != 0 {
+            pDef := g_fn_SSL_CTX_set_default_verify_paths
+            pDef(sslCtx)
+        }
+        pNew := g_fn_SSL_new
+        ssl := pNew(sslCtx)
+        if ssl == 0 {
+            pCtxFree := g_fn_SSL_CTX_free
+            pCtxFree(sslCtx)
+            net.close(sock)
+            return HttpResponse(0, "", "", false, "SSL_new failed")
+        }
+        if g_fn_SSL_ctrl != 0 {
+            cHost := wh_cstr(host)
+            pCtrl := g_fn_SSL_ctrl
+            pCtrl(ssl, 55, 0, cHost) // SSL_CTRL_SET_TLSEXT_HOSTNAME
+            mem.free(cHost)
+        }
+        pSetFd := g_fn_SSL_set_fd
+        pSetFd(ssl, sock.fd)
+        pConn := g_fn_SSL_connect
+        if pConn(ssl) != 1 {
+            pFree := g_fn_SSL_free
+            pFree(ssl)
+            pCtxFree := g_fn_SSL_CTX_free
+            pCtxFree(sslCtx)
+            net.close(sock)
+            return HttpResponse(0, "", "", false, "TLS handshake failed")
+        }
+
+        cReq := wh_cstr(reqStr)
+        reqLen := string.length(reqStr)
+        pWrite := g_fn_SSL_write
+        sent := 0
+        while sent < reqLen {
+            n := pWrite(ssl, cReq + sent, reqLen - sent)
+            if n <= 0 { break }
+            sent = sent + n
+        }
+        mem.free(cReq)
+
+        pRead := g_fn_SSL_read
+        rxBuf := mem.alloc(8192)
+        loop {
+            got := pRead(ssl, rxBuf, 8192)
+            if got <= 0 { break }
+            rawResp = rawResp + wh_ptr_to_str(rxBuf, got)
+        }
+        mem.free(rxBuf)
+
+        if g_fn_SSL_shutdown != 0 {
+            pSh := g_fn_SSL_shutdown
+            pSh(ssl)
+        }
+        pFree := g_fn_SSL_free
+        pFree(ssl)
+        pCtxFree := g_fn_SSL_CTX_free
+        pCtxFree(sslCtx)
+        net.close(sock)
+    } else {
+        net.send_str(sock, reqStr)
+        rawResp = net.recv_all(sock, 8388608)
+        net.close(sock)
+    }
+
+    if rawResp == "" {
+        return HttpResponse(0, "", "", false, "empty HTTP response")
+    }
+
+    sep := string.index_of(rawResp, "\r\n\r\n")
+    rawHdrs := rawResp
+    respBody := ""
+    if sep >= 0 {
+        rawHdrs = string.substring(rawResp, 0, sep)
+        respBody = string.substring(rawResp, sep + 4, string.length(rawResp) - sep - 4)
+    }
+    status := 0
+    lines := string.split(rawHdrs, "\r\n")
+    if len(lines) > 0 {
+        parts := string.split(lines[0], " ")
+        if len(parts) >= 2 {
+            status = int(parts[1])
+        }
+    }
+    if string.contains(string.lower(rawHdrs), "transfer-encoding: chunked") {
+        respBody = http_decode_chunked(respBody)
+    }
+    return HttpResponse(status, respBody, rawHdrs, status >= 200 and status < 400, "")
+}
+
+pub func request_with_timeout(method: string, url: string, headers: string, body: string, timeoutMs: int) -> HttpResponse {
+    isHttps := false
+    rest := url
+    if string.starts_with(url, "https://") {
+        isHttps = true
+        rest = string.substring(url, 8, string.length(url) - 8)
+    } elif string.starts_with(url, "http://") {
+        rest = string.substring(url, 7, string.length(url) - 7)
+    }
+
+    hostPort := rest
+    objPath := "/"
+    slashIdx := string.index_of(rest, "/")
+    if slashIdx >= 0 {
+        hostPort = string.substring(rest, 0, slashIdx)
+        objPath = string.substring(rest, slashIdx, string.length(rest) - slashIdx)
+    } else {
+        qIdx := string.index_of(rest, "?")
+        if qIdx >= 0 {
+            hostPort = string.substring(rest, 0, qIdx)
+            objPath = "/" + string.substring(rest, qIdx, string.length(rest) - qIdx)
+        }
+    }
+
+    host := hostPort
+    port := 80
+    if isHttps { port = 443 }
+    colIdx := string.index_of(hostPort, ":")
+    if colIdx >= 0 {
+        host = string.substring(hostPort, 0, colIdx)
+        port = int(string.substring(hostPort, colIdx + 1, string.length(hostPort) - colIdx - 1))
+        if port <= 0 { port = 80 }
+    }
+
+    if host == "" {
+        return HttpResponse(0, "", "", false, "invalid url host")
+    }
+
+    if not wh_ensure_init() {
+        return http_posix_request(method, host, port, objPath, headers, body, isHttps, timeoutMs)
+    }
+
+    wAgent := wh_wstr("ULang++/2.4.4")
+    pOpen := g_fn_WinHttpOpen
+    hSession := pOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, 0, 0, 0)
+    mem.free(wAgent)
+    if hSession == 0 {
+        return HttpResponse(0, "", "", false, "WinHttpOpen failed: " + string(wh_last_err()))
+    }
+
+    if g_fn_WinHttpSetTimeouts != 0 and timeoutMs > 0 {
+        pTo := g_fn_WinHttpSetTimeouts
+        pTo(hSession, timeoutMs, timeoutMs, timeoutMs, timeoutMs)
+    }
+
+    wHost := wh_wstr(host)
+    pConn := g_fn_WinHttpConnect
+    hConnect := pConn(hSession, wHost, port, 0)
+    mem.free(wHost)
+    if hConnect == 0 {
+        errCode := wh_last_err()
+        wh_close(hSession)
+        return HttpResponse(0, "", "", false, "WinHttpConnect failed: " + string(errCode))
+    }
+
+    wMethod := wh_wstr(method)
+    wPath := wh_wstr(objPath)
+    flags := 0
+    if isHttps { flags = WINHTTP_FLAG_SECURE }
+    pOpenReq := g_fn_WinHttpOpenRequest
+    hRequest := pOpenReq(hConnect, wMethod, wPath, 0, 0, 0, flags)
+    mem.free(wMethod)
+    mem.free(wPath)
+    if hRequest == 0 {
+        errCode := wh_last_err()
+        wh_close(hConnect)
+        wh_close(hSession)
+        return HttpResponse(0, "", "", false, "WinHttpOpenRequest failed: " + string(errCode))
+    }
+
+    if headers != "" and g_fn_WinHttpAddRequestHeaders != 0 {
+        wHdrs := wh_wstr(headers)
+        pAddHdr := g_fn_WinHttpAddRequestHeaders
+        pAddHdr(hRequest, wHdrs, 4294967295, WINHTTP_ADDREQ_FLAG_ADD_REPLACE)
+        mem.free(wHdrs)
+    }
+
+    bodyLen := string.length(body)
+    bodyPtr := 0
+    if bodyLen > 0 {
+        bodyPtr = wh_cstr(body)
+    }
+    pSend := g_fn_WinHttpSendRequest
+    okSend := pSend(hRequest, 0, 0, bodyPtr, bodyLen, bodyLen, 0)
+    if bodyPtr != 0 {
+        mem.free(bodyPtr)
+    }
+    if okSend == 0 {
+        errCode := wh_last_err()
+        wh_close(hRequest)
+        wh_close(hConnect)
+        wh_close(hSession)
+        return HttpResponse(0, "", "", false, "WinHttpSendRequest failed: " + string(errCode))
+    }
+
+    pRecv := g_fn_WinHttpReceiveResponse
+    if pRecv(hRequest, 0) == 0 {
+        errCode := wh_last_err()
+        wh_close(hRequest)
+        wh_close(hConnect)
+        wh_close(hSession)
+        return HttpResponse(0, "", "", false, "WinHttpReceiveResponse failed: " + string(errCode))
+    }
+
+    status := 0
+    if g_fn_WinHttpQueryHeaders != 0 {
+        pQry := g_fn_WinHttpQueryHeaders
+        stBuf := mem.alloc(8)
+        stLen := mem.alloc(4)
+        mem.write_u32(stBuf, 0, 0)
+        mem.write_u32(stLen, 4, 0)
+        if pQry(hRequest, WINHTTP_QUERY_STATUS_CODE_NUM, 0, stBuf, stLen, 0) != 0 {
+            status = mem.read_u32(stBuf, 0)
+        }
+        mem.free(stBuf)
+        mem.free(stLen)
+    }
+
+    rawHdrs := ""
+    if g_fn_WinHttpQueryHeaders != 0 {
+        pQry := g_fn_WinHttpQueryHeaders
+        hdrLen := mem.alloc(4)
+        mem.write_u32(hdrLen, 0, 0)
+        pQry(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF, 0, 0, hdrLen, 0)
+        needBytes := mem.read_u32(hdrLen, 0)
+        if needBytes > 0 and needBytes < 65536 {
+            hdrBuf := mem.alloc(needBytes + 4)
+            if pQry(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF, 0, hdrBuf, hdrLen, 0) != 0 {
+                rawHdrs = wh_wptr_to_str(hdrBuf, needBytes / 2)
+            }
+            mem.free(hdrBuf)
+        }
+        mem.free(hdrLen)
+    }
+
+    respBody := ""
+    if g_fn_WinHttpQueryDataAvailable != 0 and g_fn_WinHttpReadData != 0 {
+        pAvail := g_fn_WinHttpQueryDataAvailable
+        pRead := g_fn_WinHttpReadData
+        dwSize := mem.alloc(4)
+        dwRead := mem.alloc(4)
+        loop {
+            mem.write_u32(dwSize, 0, 0)
+            if pAvail(hRequest, dwSize) == 0 { break }
+            avail := mem.read_u32(dwSize, 0)
+            if avail == 0 { break }
+            if avail > 65536 { avail = 65536 }
+            chunk := mem.alloc(avail + 1)
+            mem.write_u32(dwRead, 0, 0)
+            if pRead(hRequest, chunk, avail, dwRead) == 0 {
+                mem.free(chunk)
+                break
+            }
+            got := mem.read_u32(dwRead, 0)
+            if got > 0 {
+                respBody = respBody + wh_ptr_to_str(chunk, got)
+            }
+            mem.free(chunk)
+            if got == 0 { break }
+        }
+        mem.free(dwRead)
+        mem.free(dwSize)
+    }
+
+    wh_close(hRequest)
+    wh_close(hConnect)
+    wh_close(hSession)
+    return HttpResponse(status, respBody, rawHdrs, status >= 200 and status < 400, "")
+}
+
+pub func request(method: string, url: string, headers: string, body: string) -> HttpResponse {
+    return request_with_timeout(method, url, headers, body, 15000)
+}
+
+pub func get(url: string) -> HttpResponse {
+    return request("GET", url, "", "")
+}
+
+pub func post(url: string, body: string, content_type: string) -> HttpResponse {
+    hdr := ""
+    if content_type != "" {
+        hdr = "Content-Type: " + content_type
+    }
+    return request("POST", url, hdr, body)
+}
+
+pub func put(url: string, body: string, content_type: string) -> HttpResponse {
+    hdr := ""
+    if content_type != "" {
+        hdr = "Content-Type: " + content_type
+    }
+    return request("PUT", url, hdr, body)
+}
+
+pub func delete_req(url: string) -> HttpResponse {
+    return request("DELETE", url, "", "")
+}
+
+pub func parse_request(raw: string) -> HttpRequest {
+    sep := string.index_of(raw, "\r\n\r\n")
+    head := raw
+    body := ""
+    if sep >= 0 {
+        head = string.substring(raw, 0, sep)
+        body = string.substring(raw, sep + 4, string.length(raw) - sep - 4)
+    }
+    lines := string.split(head, "\r\n")
+    method := "GET"
+    path := "/"
+    hdrs := ""
+    if len(lines) > 0 {
+        parts := string.split(lines[0], " ")
+        if len(parts) >= 1 { method = parts[0] }
+        if len(parts) >= 2 { path = parts[1] }
+        for i in 1..len(lines) {
+            if hdrs != "" { hdrs = hdrs + "\r\n" }
+            hdrs = hdrs + lines[i]
+        }
+    }
+    return HttpRequest(method, path, hdrs, body)
+}
+
+pub func build_response(status: int, reason: string, content_type: string, body: string) -> string {
+    ct := content_type
+    if ct == "" { ct = "text/plain; charset=utf-8" }
+    return "HTTP/1.1 " + string(status) + " " + reason + "\r\n" +
+           "Content-Type: " + ct + "\r\n" +
+           "Content-Length: " + string(string.length(body)) + "\r\n" +
+           "Connection: close\r\n\r\n" + body
+}

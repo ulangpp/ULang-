@@ -1,10 +1,10 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/sqlite3.upp - Embedded SQL Relational Database Engine with File Persistence
+// std/sqlite3.upp - Real Embedded SQLite3 Engine via winsqlite3.dll / sqlite3.dll
 
+use std.mem
 use std.string
-use std.io
 
 struct Connection {
     handle: int
@@ -18,350 +18,359 @@ struct Cursor {
     row_count: int
 }
 
-struct DbTable {
-    name: string
-    columns: list[string]
-    rows: list[list[string]]
+SQLITE_OK := 0
+SQLITE_ROW := 100
+SQLITE_DONE := 101
+SQLITE_NULL := 5
+
+g_sq_inited := 0
+g_sq_lib := 0
+g_fn_sqlite3_open := 0
+g_fn_sqlite3_close := 0
+g_fn_sqlite3_exec := 0
+g_fn_sqlite3_prepare_v2 := 0
+g_fn_sqlite3_step := 0
+g_fn_sqlite3_column_count := 0
+g_fn_sqlite3_column_type := 0
+g_fn_sqlite3_column_text := 0
+g_fn_sqlite3_column_bytes := 0
+g_fn_sqlite3_finalize := 0
+g_fn_sqlite3_changes := 0
+g_fn_sqlite3_last_insert_rowid := 0
+g_fn_sqlite3_errmsg := 0
+g_fn_sqlite3_free := 0
+
+g_sq_rows_init := 0
+g_sq_results: list[list[string]] = []
+g_sq_fetch_idx := 0
+g_sq_last_err := ""
+
+func sq_ensure_rows() {
+    if g_sq_rows_init == 0 {
+        empty: list[list[string]] = []
+        g_sq_results = empty
+        g_sq_fetch_idx = 0
+        g_sq_last_err = ""
+        g_sq_rows_init = 1
+    }
 }
 
-g_db_tables: list[DbTable] = []
-g_db_results: list[list[string]] = []
-g_db_fetch_idx := 0
-g_db_next_handle := 1
-g_db_snapshot := ""
-
-func trim_quotes(s: string) -> string {
-    t := string.trim(s)
-    n := string.length(t)
-    if n >= 2 and ((t[0] == 39 and t[n - 1] == 39) or (t[0] == 34 and t[n - 1] == 34)) {
-        return string.substring(t, 1, n - 2)
+func sq_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
     }
-    return t
+    mem.write_u8(buf, 0, n)
+    return buf
 }
 
-func find_table_idx(name: string) -> int {
-    low_target := string.lower(string.trim(name))
-    for i in 0..len(g_db_tables) {
-        if string.lower(g_db_tables[i].name) == low_target {
-            return i
-        }
+func sq_ptr_cstr(ptr: int) -> string {
+    if ptr == 0 { return "" }
+    out := ""
+    i := 0
+    loop {
+        b := mem.read_u8(ptr, i)
+        if b == 0 { break }
+        out = out + string.from_code_point(b)
+        i = i + 1
+        if i > 1048576 { break }
     }
-    return -1
+    return out
 }
 
-func serialize_db() -> string {
-    lines: list[string] = []
-    for t_idx in 0..len(g_db_tables) {
-        t := g_db_tables[t_idx]
-        push(lines, "TABLE:" + t.name + ":" + string.join(t.columns, "|"))
-        for r_idx in 0..len(t.rows) {
-            push(lines, "ROW:" + string.join(t.rows[r_idx], "|"))
-        }
+func sq_ptr_nstr(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 { return "" }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
     }
-    return string.join(lines, "\n")
+    return out
 }
 
-func deserialize_db(content: string) {
-    empty_t: list[DbTable] = []
-    g_db_tables = empty_t
-    if string.length(content) == 0 {
-        return
+func sq_ensure_init() -> bool {
+    sq_ensure_rows()
+    if g_sq_inited == 1 { return g_sq_lib != 0 }
+    g_sq_inited = 1
+    g_sq_lib = __native_dlopen("winsqlite3.dll")
+    if g_sq_lib == 0 {
+        g_sq_lib = __native_dlopen("sqlite3.dll")
     }
-    lines := string.split(string.replace(content, "\r\n", "\n"), "\n")
-    cur_idx := -1
-    for i in 0..len(lines) {
-        ln := lines[i]
-        if string.starts_with(ln, "TABLE:") {
-            rest := string.substring(ln, 6, string.length(ln) - 6)
-            colon := string.index_of(rest, ":")
-            if colon > 0 {
-                tname := string.substring(rest, 0, colon)
-                col_str := string.substring(rest, colon + 1, string.length(rest) - colon - 1)
-                cols := string.split(col_str, "|")
-                empty_rows: list[list[string]] = []
-                push(g_db_tables, DbTable(tname, cols, empty_rows))
-                cur_idx = len(g_db_tables) - 1
-            }
-        } elif string.starts_with(ln, "ROW:") and cur_idx >= 0 {
-            val_str := string.substring(ln, 4, string.length(ln) - 4)
-            vals := string.split(val_str, "|")
-            push(g_db_tables[cur_idx].rows, vals)
-        }
+    if g_sq_lib == 0 {
+        g_sq_lib = __native_dlopen("libsqlite3.so.0")
     }
+    if g_sq_lib == 0 {
+        g_sq_lib = __native_dlopen("libsqlite3.so")
+    }
+    if g_sq_lib == 0 { return false }
+    g_fn_sqlite3_open = __native_dlsym(g_sq_lib, "sqlite3_open")
+    g_fn_sqlite3_close = __native_dlsym(g_sq_lib, "sqlite3_close")
+    g_fn_sqlite3_exec = __native_dlsym(g_sq_lib, "sqlite3_exec")
+    g_fn_sqlite3_prepare_v2 = __native_dlsym(g_sq_lib, "sqlite3_prepare_v2")
+    g_fn_sqlite3_step = __native_dlsym(g_sq_lib, "sqlite3_step")
+    g_fn_sqlite3_column_count = __native_dlsym(g_sq_lib, "sqlite3_column_count")
+    g_fn_sqlite3_column_type = __native_dlsym(g_sq_lib, "sqlite3_column_type")
+    g_fn_sqlite3_column_text = __native_dlsym(g_sq_lib, "sqlite3_column_text")
+    g_fn_sqlite3_column_bytes = __native_dlsym(g_sq_lib, "sqlite3_column_bytes")
+    g_fn_sqlite3_finalize = __native_dlsym(g_sq_lib, "sqlite3_finalize")
+    g_fn_sqlite3_changes = __native_dlsym(g_sq_lib, "sqlite3_changes")
+    g_fn_sqlite3_last_insert_rowid = __native_dlsym(g_sq_lib, "sqlite3_last_insert_rowid")
+    g_fn_sqlite3_errmsg = __native_dlsym(g_sq_lib, "sqlite3_errmsg")
+    g_fn_sqlite3_free = __native_dlsym(g_sq_lib, "sqlite3_free")
+    return g_fn_sqlite3_open != 0 and g_fn_sqlite3_prepare_v2 != 0
+}
+
+func sq_capture_err(db: int) {
+    if db != 0 and g_fn_sqlite3_errmsg != 0 {
+        pErr := g_fn_sqlite3_errmsg
+        g_sq_last_err = sq_ptr_cstr(pErr(db))
+    }
+}
+
+pub func last_error() -> string {
+    sq_ensure_rows()
+    return g_sq_last_err
 }
 
 pub func open_db(filename: string) -> Connection {
-    h := g_db_next_handle
-    g_db_next_handle = g_db_next_handle + 1
-    empty_t: list[DbTable] = []
-    g_db_tables = empty_t
-    empty_r: list[list[string]] = []
-    g_db_results = empty_r
-    g_db_fetch_idx = 0
-    g_db_snapshot = ""
-    if filename != ":memory:" and io.file_exists(filename) {
-        data := io.read_file(filename)
-        g_db_snapshot = data
-        deserialize_db(data)
+    if not sq_ensure_init() {
+        g_sq_last_err = "winsqlite3.dll / sqlite3.dll not found"
+        return Connection(0, filename, false)
     }
-    return Connection(h, filename, true)
-}
-
-pub func close_db(conn: Connection) {
-    if conn.is_open and conn.filename != ":memory:" {
-        commit(conn)
+    ppDb := mem.alloc(8)
+    mem.write_u64(ppDb, 0, 0)
+    cFile := sq_cstr(filename)
+    pOpen := g_fn_sqlite3_open
+    rc := pOpen(cFile, ppDb)
+    mem.free(cFile)
+    db := mem.read_u64(ppDb, 0)
+    mem.free(ppDb)
+    if rc != SQLITE_OK or db == 0 {
+        sq_capture_err(db)
+        if db != 0 and g_fn_sqlite3_close != 0 {
+            pClose := g_fn_sqlite3_close
+            pClose(db)
+        }
+        return Connection(0, filename, false)
     }
-    conn.is_open = false
+    g_sq_last_err = ""
+    return Connection(db, filename, true)
 }
 
 pub func cursor(conn: Connection) -> Cursor {
     return Cursor(conn.handle, 0, 0)
 }
 
-func split_csv_args(arg_str: string) -> list[string] {
-    out: list[string] = []
-    parts := string.split(arg_str, ",")
-    for i in 0..len(parts) {
-        push(out, trim_quotes(parts[i]))
+pub func exec_sql(conn: Connection, sql: string) -> bool {
+    sq_ensure_rows()
+    if not conn.is_open or conn.handle == 0 or not sq_ensure_init() {
+        g_sq_last_err = "database connection closed"
+        return false
     }
-    return out
+    cSql := sq_cstr(sql)
+    errPtr := mem.alloc(8)
+    mem.write_u64(errPtr, 0, 0)
+    pExec := g_fn_sqlite3_exec
+    rc := pExec(conn.handle, cSql, 0, 0, errPtr)
+    mem.free(cSql)
+    errMsg := mem.read_u64(errPtr, 0)
+    mem.free(errPtr)
+    if errMsg != 0 {
+        g_sq_last_err = sq_ptr_cstr(errMsg)
+        if g_fn_sqlite3_free != 0 {
+            pFree := g_fn_sqlite3_free
+            pFree(errMsg)
+        }
+    } elif rc != SQLITE_OK {
+        sq_capture_err(conn.handle)
+    } else {
+        g_sq_last_err = ""
+    }
+    return rc == SQLITE_OK
 }
 
-pub func execute(cur: Cursor, sql: string) -> int {
-    if cur.conn_handle <= 0 {
-        return -1
+pub func query_rows(conn: Connection, sql: string) -> list[list[string]] {
+    sq_ensure_rows()
+    rows: list[list[string]] = []
+    if not conn.is_open or conn.handle == 0 or not sq_ensure_init() {
+        return rows
     }
-    stmt := string.trim(sql)
-    // Strip trailing semicolon if present
-    sn := string.length(stmt)
-    if sn > 0 and stmt[sn - 1] == 59 {
-        stmt = string.trim(string.substring(stmt, 0, sn - 1))
+    ppStmt := mem.alloc(8)
+    mem.write_u64(ppStmt, 0, 0)
+    cSql := sq_cstr(sql)
+    pPrep := g_fn_sqlite3_prepare_v2
+    rc := pPrep(conn.handle, cSql, -1, ppStmt, 0)
+    mem.free(cSql)
+    stmt := mem.read_u64(ppStmt, 0)
+    mem.free(ppStmt)
+    if rc != SQLITE_OK or stmt == 0 {
+        sq_capture_err(conn.handle)
+        if stmt != 0 and g_fn_sqlite3_finalize != 0 {
+            pFin := g_fn_sqlite3_finalize
+            pFin(stmt)
+        }
+        return rows
     }
-    low := string.lower(stmt)
-    empty_res: list[list[string]] = []
-    g_db_results = empty_res
-    g_db_fetch_idx = 0
 
-    if string.starts_with(low, "create table") {
-        lp := string.index_of(stmt, "(")
-        rp := string.index_of(stmt, ")")
-        if lp < 0 or rp <= lp {
-            return -1
-        }
-        header := string.trim(string.substring(stmt, 12, lp - 12))
-        cols_raw := string.split(string.substring(stmt, lp + 1, rp - lp - 1), ",")
-        cols: list[string] = []
-        for i in 0..len(cols_raw) {
-            cparts := string.split(string.trim(cols_raw[i]), " ")
-            if len(cparts) > 0 and string.length(cparts[0]) > 0 {
-                push(cols, cparts[0])
+    pStep := g_fn_sqlite3_step
+    pColCnt := g_fn_sqlite3_column_count
+    pColTyp := g_fn_sqlite3_column_type
+    pColTxt := g_fn_sqlite3_column_text
+    pColBytes := g_fn_sqlite3_column_bytes
+
+    ncols := pColCnt(stmt)
+    loop {
+        stepRc := pStep(stmt)
+        if stepRc == SQLITE_ROW {
+            row: list[string] = []
+            for c in 0..ncols {
+                tp := pColTyp(stmt, c)
+                if tp == SQLITE_NULL {
+                    push(row, "NULL")
+                } else {
+                    tPtr := pColTxt(stmt, c)
+                    tLen := pColBytes(stmt, c)
+                    push(row, sq_ptr_nstr(tPtr, tLen))
+                }
             }
+            push(rows, row)
+        } else {
+            if stepRc != SQLITE_DONE {
+                sq_capture_err(conn.handle)
+            } else {
+                g_sq_last_err = ""
+            }
+            break
         }
-        if find_table_idx(header) < 0 {
-            empty_rows: list[list[string]] = []
-            push(g_db_tables, DbTable(header, cols, empty_rows))
+    }
+
+    if g_fn_sqlite3_finalize != 0 {
+        pFin := g_fn_sqlite3_finalize
+        pFin(stmt)
+    }
+    return rows
+}
+
+pub func execute(cur: Cursor, sql: string) -> Cursor {
+    sq_ensure_rows()
+    empty: list[list[string]] = []
+    g_sq_results = empty
+    g_sq_fetch_idx = 0
+    if cur.conn_handle == 0 or not sq_ensure_init() {
+        return cur
+    }
+
+    ppStmt := mem.alloc(8)
+    mem.write_u64(ppStmt, 0, 0)
+    cSql := sq_cstr(sql)
+    pPrep := g_fn_sqlite3_prepare_v2
+    rc := pPrep(cur.conn_handle, cSql, -1, ppStmt, 0)
+    mem.free(cSql)
+    stmt := mem.read_u64(ppStmt, 0)
+    mem.free(ppStmt)
+
+    if rc != SQLITE_OK or stmt == 0 {
+        sq_capture_err(cur.conn_handle)
+        if stmt != 0 and g_fn_sqlite3_finalize != 0 {
+            pFin := g_fn_sqlite3_finalize
+            pFin(stmt)
         }
-        cur.row_count = 0
+        return cur
+    }
+
+    pStep := g_fn_sqlite3_step
+    pColCnt := g_fn_sqlite3_column_count
+    pColTyp := g_fn_sqlite3_column_type
+    pColTxt := g_fn_sqlite3_column_text
+    pColBytes := g_fn_sqlite3_column_bytes
+
+    ncols := pColCnt(stmt)
+    loop {
+        stepRc := pStep(stmt)
+        if stepRc == SQLITE_ROW {
+            row: list[string] = []
+            for c in 0..ncols {
+                tp := pColTyp(stmt, c)
+                if tp == SQLITE_NULL {
+                    push(row, "NULL")
+                } else {
+                    tPtr := pColTxt(stmt, c)
+                    tLen := pColBytes(stmt, c)
+                    push(row, sq_ptr_nstr(tPtr, tLen))
+                }
+            }
+            push(g_sq_results, row)
+        } else {
+            if stepRc != SQLITE_DONE {
+                sq_capture_err(cur.conn_handle)
+            } else {
+                g_sq_last_err = ""
+            }
+            break
+        }
+    }
+
+    if g_fn_sqlite3_finalize != 0 {
+        pFin := g_fn_sqlite3_finalize
+        pFin(stmt)
+    }
+
+    rowCount := len(g_sq_results)
+    if rowCount == 0 and g_fn_sqlite3_changes != 0 {
+        pChg := g_fn_sqlite3_changes
+        rowCount = pChg(cur.conn_handle)
+    }
+    lastId := cur.last_row_id
+    if g_fn_sqlite3_last_insert_rowid != 0 {
+        pRowId := g_fn_sqlite3_last_insert_rowid
+        lastId = pRowId(cur.conn_handle)
+    }
+    cur.row_count = rowCount
+    cur.last_row_id = lastId
+    return cur
+}
+
+pub func fetchall(cur: Cursor) -> list[list[string]] {
+    sq_ensure_rows()
+    return g_sq_results
+}
+
+pub func fetchone(cur: Cursor) -> list[string] {
+    sq_ensure_rows()
+    if g_sq_fetch_idx < len(g_sq_results) {
+        row := g_sq_results[g_sq_fetch_idx]
+        g_sq_fetch_idx = g_sq_fetch_idx + 1
+        return row
+    }
+    empty: list[string] = []
+    return empty
+}
+
+pub func last_insert_rowid(conn: Connection) -> int {
+    if not conn.is_open or conn.handle == 0 or g_fn_sqlite3_last_insert_rowid == 0 {
         return 0
     }
-
-    if string.starts_with(low, "insert into") {
-        val_kw := string.index_of(low, " values")
-        if val_kw < 0 {
-            return -1
-        }
-        target_part := string.trim(string.substring(stmt, 11, val_kw - 11))
-        lp_cols := string.index_of(target_part, "(")
-        tname := target_part
-        if lp_cols >= 0 {
-            tname = string.trim(string.substring(target_part, 0, lp_cols))
-        }
-        tidx := find_table_idx(tname)
-        if tidx < 0 {
-            return -1
-        }
-        after_vals := string.substring(stmt, val_kw + 7, string.length(stmt) - val_kw - 7)
-        lp := string.index_of(after_vals, "(")
-        rp := string.index_of(after_vals, ")")
-        if lp < 0 or rp <= lp {
-            return -1
-        }
-        vals := split_csv_args(string.substring(after_vals, lp + 1, rp - lp - 1))
-        push(g_db_tables[tidx].rows, vals)
-        cur.last_row_id = len(g_db_tables[tidx].rows)
-        cur.row_count = 1
-        return 1
-    }
-
-    if string.starts_with(low, "select ") {
-        from_idx := string.index_of(low, " from ")
-        if from_idx < 0 {
-            return -1
-        }
-        proj_str := string.trim(string.substring(stmt, 7, from_idx - 7))
-        rest := string.trim(string.substring(stmt, from_idx + 6, string.length(stmt) - from_idx - 6))
-        low_rest := string.lower(rest)
-        where_idx := string.index_of(low_rest, " where ")
-        tname := rest
-        where_col := ""
-        where_val := ""
-        has_where := false
-        if where_idx >= 0 {
-            tname = string.trim(string.substring(rest, 0, where_idx))
-            cond := string.trim(string.substring(rest, where_idx + 7, string.length(rest) - where_idx - 7))
-            eq := string.index_of(cond, "=")
-            if eq > 0 {
-                where_col = string.trim(string.substring(cond, 0, eq))
-                where_val = trim_quotes(string.substring(cond, eq + 1, string.length(cond) - eq - 1))
-                has_where = true
-            }
-        }
-        tidx := find_table_idx(tname)
-        if tidx < 0 {
-            return -1
-        }
-        tbl := g_db_tables[tidx]
-        w_col_idx := -1
-        if has_where {
-            for c in 0..len(tbl.columns) {
-                if tbl.columns[c] == where_col {
-                    w_col_idx = c
-                }
-            }
-        }
-        sel_indices: list[int] = []
-        if proj_str == "*" {
-            for c in 0..len(tbl.columns) {
-                push(sel_indices, c)
-            }
-        } else {
-            pcols := split_csv_args(proj_str)
-            for p_i in 0..len(pcols) {
-                for c in 0..len(tbl.columns) {
-                    if tbl.columns[c] == pcols[p_i] {
-                        push(sel_indices, c)
-                    }
-                }
-            }
-        }
-        for r_i in 0..len(tbl.rows) {
-            row := tbl.rows[r_i]
-            matched := true
-            if has_where {
-                if w_col_idx < 0 or w_col_idx >= len(row) or row[w_col_idx] != where_val {
-                    matched = false
-                }
-            }
-            if matched {
-                out_row: list[string] = []
-                for s_i in 0..len(sel_indices) {
-                    cidx := sel_indices[s_i]
-                    if cidx < len(row) {
-                        push(out_row, row[cidx])
-                    } else {
-                        push(out_row, "")
-                    }
-                }
-                push(g_db_results, out_row)
-            }
-        }
-        cur.row_count = len(g_db_results)
-        return cur.row_count
-    }
-
-    if string.starts_with(low, "delete from ") {
-        rest := string.trim(string.substring(stmt, 12, string.length(stmt) - 12))
-        low_rest := string.lower(rest)
-        where_idx := string.index_of(low_rest, " where ")
-        tname := rest
-        where_col := ""
-        where_val := ""
-        has_where := false
-        if where_idx >= 0 {
-            tname = string.trim(string.substring(rest, 0, where_idx))
-            cond := string.trim(string.substring(rest, where_idx + 7, string.length(rest) - where_idx - 7))
-            eq := string.index_of(cond, "=")
-            if eq > 0 {
-                where_col = string.trim(string.substring(cond, 0, eq))
-                where_val = trim_quotes(string.substring(cond, eq + 1, string.length(cond) - eq - 1))
-                has_where = true
-            }
-        }
-        tidx := find_table_idx(tname)
-        if tidx < 0 {
-            return -1
-        }
-        tbl := g_db_tables[tidx]
-        w_col_idx := -1
-        if has_where {
-            for c in 0..len(tbl.columns) {
-                if tbl.columns[c] == where_col {
-                    w_col_idx = c
-                }
-            }
-        }
-        kept: list[list[string]] = []
-        deleted := 0
-        for r_i in 0..len(tbl.rows) {
-            row := tbl.rows[r_i]
-            matched := true
-            if has_where {
-                if w_col_idx < 0 or w_col_idx >= len(row) or row[w_col_idx] != where_val {
-                    matched = false
-                }
-            }
-            if matched {
-                deleted = deleted + 1
-            } else {
-                push(kept, row)
-            }
-        }
-        g_db_tables[tidx].rows = kept
-        cur.row_count = deleted
-        return deleted
-    }
-
-    return 0
+    pfn := g_fn_sqlite3_last_insert_rowid
+    return pfn(conn.handle)
 }
 
-pub func fetchone(cur: Cursor) -> list[any] {
-    if g_db_fetch_idx >= len(g_db_results) {
-        return []
+pub func changes(conn: Connection) -> int {
+    if not conn.is_open or conn.handle == 0 or g_fn_sqlite3_changes == 0 {
+        return 0
     }
-    r := g_db_results[g_db_fetch_idx]
-    g_db_fetch_idx = g_db_fetch_idx + 1
-    out: list[any] = []
-    for i in 0..len(r) {
-        push(out, r[i])
-    }
-    return out
-}
-
-pub func fetchall(cur: Cursor) -> list[any] {
-    out: list[any] = []
-    while g_db_fetch_idx < len(g_db_results) {
-        push(out, g_db_results[g_db_fetch_idx])
-        g_db_fetch_idx = g_db_fetch_idx + 1
-    }
-    return out
+    pfn := g_fn_sqlite3_changes
+    return pfn(conn.handle)
 }
 
 pub func commit(conn: Connection) -> bool {
-    if not conn.is_open {
-        return false
-    }
-    snap := serialize_db()
-    g_db_snapshot = snap
-    if conn.filename != ":memory:" {
-        return io.write_file(conn.filename, snap)
-    }
-    return true
+    return conn.is_open
 }
 
-pub func rollback(conn: Connection) -> bool {
-    if not conn.is_open {
-        return false
+pub func close_db(conn: Connection) {
+    if conn.is_open and conn.handle != 0 and g_fn_sqlite3_close != 0 {
+        pClose := g_fn_sqlite3_close
+        pClose(conn.handle)
     }
-    deserialize_db(g_db_snapshot)
-    return true
+    conn.handle = 0
+    conn.is_open = false
 }

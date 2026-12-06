@@ -7,8 +7,8 @@ on:
     branches: [ main, master ]
 
 jobs:
-  native-boot:
-    name: Native AOT + freestanding boot smoke test
+  native-boot-and-linux-stdlib:
+    name: Native AOT, freestanding boot, ELF64/.so & stdlib tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
@@ -20,10 +20,38 @@ jobs:
       - name: Build compiler and boot kernel
         run: bash scripts/test_boot.sh
 
-      - name: Native compiler unit tests
+      - name: Build Linux compiler, libulang.so & stdlib .so modules
         run: |
-          g++ -std=c++17 -O1 -Icompiler/src -Icompiler/third_party \
-            $(find compiler/src -name '*.cpp' ! -path '*/runtime/*' ! -name 'main_runner.cpp' ! -path '*/cli/*') \
-            $(find compiler/tests -name '*.cpp' ! -name 'test_runtime.cpp') \
-            -o /tmp/ulang_tests
-          /tmp/ulang_tests
+          make -C compiler all lib
+          bash scripts/build_std_so.sh
+
+      - name: Native compiler unit tests
+        run: make -C compiler test
+
+      - name: Run Linux ELF64 + .so runtime smoke test
+        run: |
+          cat > /tmp/ci_linux_smoke.upp <<'UPP'
+          use std.io
+          use std.fs
+          use std.crypto
+          use std.base64
+          use std.zlib
+          use std.time
+          use std.threading
+          func worker(arg: int) -> int {
+              return arg + 1
+          }
+          func main() -> int {
+              println("dk=" + crypto.pbkdf2_hmac_sha256("password", "salt", 2, 16))
+              enc := base64.encode("linux-ok")
+              if base64.decode(enc) != "linux-ok" { return 1 }
+              comp := zlib.compress_str("hello linux ulang++ zlib hello linux ulang++ zlib")
+              if zlib.decompress_str(comp, 128) != "hello linux ulang++ zlib hello linux ulang++ zlib" { return 2 }
+              wkFn := worker
+              t := threading.spawn(wkFn, 41)
+              if threading.join_thread(t) != 42 { return 3 }
+              println("CI_LINUX_SMOKE_OK")
+              return 0
+          }
+          UPP
+          ./compiler/build/ulang++ run /tmp/ci_linux_smoke.upp

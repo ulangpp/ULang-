@@ -1,7 +1,47 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/time.upp - Native Wall-Clock Time & Sleep Facilities
+// std/time.upp - Cross-Platform Wall-Clock Time, High-Resolution Monotonic Timer & Sleep
+
+use std.mem
+
+g_tm_inited := 0
+g_tm_is_linux := 0
+g_tm_lib := 0
+g_fn_QPC := 0
+g_fn_QPF := 0
+g_tm_freq := 0
+g_fn_clock_gettime := 0
+
+func tm_ensure_qpc() -> bool {
+    if g_tm_inited == 1 {
+        return (g_fn_QPC != 0 and g_tm_freq > 0) or (g_tm_is_linux == 1 and g_fn_clock_gettime != 0)
+    }
+    g_tm_inited = 1
+    g_tm_lib = __native_dlopen("kernel32.dll")
+    if g_tm_lib != 0 {
+        g_tm_is_linux = 0
+        g_fn_QPC = __native_dlsym(g_tm_lib, "QueryPerformanceCounter")
+        g_fn_QPF = __native_dlsym(g_tm_lib, "QueryPerformanceFrequency")
+        if g_fn_QPF != 0 {
+            fBuf := mem.alloc(8)
+            mem.write_u64(fBuf, 0, 0)
+            pF := g_fn_QPF
+            pF(fBuf)
+            g_tm_freq = mem.read_u64(fBuf, 0)
+            mem.free(fBuf)
+        }
+        return g_fn_QPC != 0 and g_tm_freq > 0
+    }
+    g_tm_lib = __native_dlopen("libc.so.6")
+    if g_tm_lib == 0 { g_tm_lib = __native_dlopen("libc.so") }
+    if g_tm_lib != 0 {
+        g_tm_is_linux = 1
+        g_fn_clock_gettime = __native_dlsym(g_tm_lib, "clock_gettime")
+        return g_fn_clock_gettime != 0
+    }
+    return false
+}
 
 pub func time_ms() -> int {
     return __native_time_ms()
@@ -9,6 +49,56 @@ pub func time_ms() -> int {
 
 pub func time_sec() -> int {
     return __native_time_ms() / 1000
+}
+
+pub func monotonic_us() -> int {
+    if not tm_ensure_qpc() {
+        return __native_time_ms() * 1000
+    }
+    if g_tm_is_linux == 1 {
+        ts := mem.alloc(16)
+        pCG := g_fn_clock_gettime
+        pCG(1, ts) // CLOCK_MONOTONIC = 1
+        sec := mem.read_u64(ts, 0)
+        nsec := mem.read_u64(ts, 8)
+        mem.free(ts)
+        return sec * 1000000 + nsec / 1000
+    }
+    cBuf := mem.alloc(8)
+    mem.write_u64(cBuf, 0, 0)
+    pC := g_fn_QPC
+    pC(cBuf)
+    cnt := mem.read_u64(cBuf, 0)
+    mem.free(cBuf)
+    return (cnt * 1000000) / g_tm_freq
+}
+
+pub func monotonic_ns() -> int {
+    if not tm_ensure_qpc() {
+        return __native_time_ms() * 1000000
+    }
+    if g_tm_is_linux == 1 {
+        ts := mem.alloc(16)
+        pCG := g_fn_clock_gettime
+        pCG(1, ts)
+        sec := mem.read_u64(ts, 0)
+        nsec := mem.read_u64(ts, 8)
+        mem.free(ts)
+        return sec * 1000000000 + nsec
+    }
+    cBuf := mem.alloc(8)
+    mem.write_u64(cBuf, 0, 0)
+    pC := g_fn_QPC
+    pC(cBuf)
+    cnt := mem.read_u64(cBuf, 0)
+    mem.free(cBuf)
+    secs := cnt / g_tm_freq
+    rem := cnt % g_tm_freq
+    return (secs * 1000000000) + ((rem * 1000000000) / g_tm_freq)
+}
+
+pub func monotonic_ms() -> int {
+    return monotonic_us() / 1000
 }
 
 pub func sleep_ms(ms: int) {

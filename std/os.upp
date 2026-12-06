@@ -5,6 +5,7 @@
 
 use std.env
 use std.io
+use std.fs
 use std.process
 
 pub func getenv(k: string) -> string {
@@ -24,11 +25,27 @@ pub func chdir(path: string) -> int {
 }
 
 pub func remove(path: string) -> bool {
-    return io.delete_file(path)
+    return fs.remove_all(path)
 }
 
 pub func mkdir(path: string) -> bool {
-    return io.make_dir(path)
+    return fs.mkdir_p(path)
+}
+
+pub func listdir(path: string) -> list[string] {
+    return fs.list_dir(path)
+}
+
+pub func isfile(path: string) -> bool {
+    return fs.is_file(path)
+}
+
+pub func isdir(path: string) -> bool {
+    return fs.is_dir(path)
+}
+
+pub func exists(path: string) -> bool {
+    return fs.exists(path)
 }
 
 pub func getpid() -> int {

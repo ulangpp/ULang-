@@ -1,0 +1,119 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/bytes.upp - High-Speed Mutable Byte Buffer & Binary Reader/Writer
+
+use std.mem
+use std.string
+
+struct ByteBuffer {
+    ptr: int
+    length: int
+    capacity: int
+}
+
+pub func new_buffer(initial_cap: int) -> ByteBuffer {
+    cap := initial_cap
+    if cap < 64 { cap = 64 }
+    p := mem.alloc(cap)
+    return ByteBuffer(p, 0, cap)
+}
+
+pub func free_buffer(b: ByteBuffer) {
+    if b.ptr != 0 {
+        mem.free(b.ptr)
+        b.ptr = 0
+        b.length = 0
+        b.capacity = 0
+    }
+}
+
+func ensure_cap(b: ByteBuffer, need: int) {
+    if need <= b.capacity { return }
+    newCap := b.capacity
+    if newCap < 64 { newCap = 64 }
+    while newCap < need {
+        newCap = newCap * 2
+    }
+    np := mem.alloc(newCap)
+    for i in 0..b.length {
+        mem.write_u8(np, mem.read_u8(b.ptr, i), i)
+    }
+    if b.ptr != 0 { mem.free(b.ptr) }
+    b.ptr = np
+    b.capacity = newCap
+}
+
+pub func push_byte(b: ByteBuffer, val: int) {
+    ensure_cap(b, b.length + 1)
+    mem.write_u8(b.ptr, __bit_and(val, 255), b.length)
+    b.length = b.length + 1
+}
+
+pub func push_str(b: ByteBuffer, s: string) {
+    n := string.length(s)
+    if n <= 0 { return }
+    ensure_cap(b, b.length + n)
+    for i in 0..n {
+        mem.write_u8(b.ptr, s[i], b.length + i)
+    }
+    b.length = b.length + n
+}
+
+pub func push_u16_le(b: ByteBuffer, val: int) {
+    push_byte(b, val)
+    push_byte(b, val >> 8)
+}
+
+pub func push_u32_le(b: ByteBuffer, val: int) {
+    push_byte(b, val)
+    push_byte(b, val >> 8)
+    push_byte(b, val >> 16)
+    push_byte(b, val >> 24)
+}
+
+pub func push_u64_le(b: ByteBuffer, val: int) {
+    for i in 0..8 {
+        push_byte(b, val >> (i * 8))
+    }
+}
+
+pub func push_u16_be(b: ByteBuffer, val: int) {
+    push_byte(b, val >> 8)
+    push_byte(b, val)
+}
+
+pub func push_u32_be(b: ByteBuffer, val: int) {
+    push_byte(b, val >> 24)
+    push_byte(b, val >> 16)
+    push_byte(b, val >> 8)
+    push_byte(b, val)
+}
+
+pub func get_byte(b: ByteBuffer, idx: int) -> int {
+    if idx < 0 or idx >= b.length { return 0 }
+    return mem.read_u8(b.ptr, idx)
+}
+
+pub func clear_buffer(b: ByteBuffer) {
+    b.length = 0
+}
+
+pub func to_string(b: ByteBuffer) -> string {
+    if b.length <= 0 or b.ptr == 0 { return "" }
+    out := ""
+    for i in 0..b.length {
+        out = out + string.from_code_point(mem.read_u8(b.ptr, i))
+    }
+    return out
+}
+
+pub func to_hex(b: ByteBuffer) -> string {
+    hexChars := "0123456789abcdef"
+    out := ""
+    for i in 0..b.length {
+        v := mem.read_u8(b.ptr, i)
+        out = out + string.char_at(hexChars, v / 16) + string.char_at(hexChars, v % 16)
+    }
+    return out
+}

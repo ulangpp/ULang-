@@ -1,0 +1,87 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/argparse.upp - CLI Flag, Option & Positional Argument Parser
+
+use std.string
+
+struct ParsedArgs {
+    program: string
+    opt_keys: list[string]
+    opt_vals: list[string]
+    positionals: list[string]
+}
+
+pub func parse_args(argv: list[string]) -> ParsedArgs {
+    prog := ""
+    keys: list[string] = []
+    vals: list[string] = []
+    pos: list[string] = []
+
+    n := len(argv)
+    if n > 0 { prog = argv[0] }
+    i := 1
+    stopOpts := false
+    while i < n {
+        a := argv[i]
+        if a == "--" and not stopOpts {
+            stopOpts = true
+            i = i + 1
+            continue
+        }
+        if not stopOpts and string.starts_with(a, "--") and string.length(a) > 2 {
+            body := string.substring(a, 2, string.length(a) - 2)
+            eq := string.index_of(body, "=")
+            if eq >= 0 {
+                push(keys, string.substring(body, 0, eq))
+                push(vals, string.substring(body, eq + 1, string.length(body) - eq - 1))
+            } elif i + 1 < n and not string.starts_with(argv[i + 1], "-") {
+                push(keys, body)
+                push(vals, argv[i + 1])
+                i = i + 1
+            } else {
+                push(keys, body)
+                push(vals, "true")
+            }
+        } elif not stopOpts and string.starts_with(a, "-") and string.length(a) > 1 {
+            short := string.substring(a, 1, string.length(a) - 1)
+            eq := string.index_of(short, "=")
+            if eq >= 1 {
+                push(keys, string.substring(short, 0, eq))
+                push(vals, string.substring(short, eq + 1, string.length(short) - eq - 1))
+            } else {
+                for j in 0..string.length(short) {
+                    push(keys, string.char_at(short, j))
+                    push(vals, "true")
+                }
+            }
+        } else {
+            push(pos, a)
+        }
+        i = i + 1
+    }
+    return ParsedArgs(prog, keys, vals, pos)
+}
+
+pub func has_flag(p: ParsedArgs, name: string) -> bool {
+    for i in 0..len(p.opt_keys) {
+        if p.opt_keys[i] == name { return true }
+    }
+    return false
+}
+
+pub func get_option(p: ParsedArgs, name: string, fallback: string) -> string {
+    for i in 0..len(p.opt_keys) {
+        if p.opt_keys[i] == name { return p.opt_vals[i] }
+    }
+    return fallback
+}
+
+pub func positional_count(p: ParsedArgs) -> int {
+    return len(p.positionals)
+}
+
+pub func positional_at(p: ParsedArgs, idx: int) -> string {
+    if idx < 0 or idx >= len(p.positionals) { return "" }
+    return p.positionals[idx]
+}

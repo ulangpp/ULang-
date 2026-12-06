@@ -12,6 +12,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace ulang::mod {
@@ -23,6 +25,13 @@ std::filesystem::path exeDirPath() {
     char buf[MAX_PATH];
     DWORD len = GetModuleFileNameA(NULL, buf, MAX_PATH);
     if (len > 0 && len < MAX_PATH) {
+        return std::filesystem::path(buf).parent_path();
+    }
+#elif defined(__linux__)
+    char buf[4096];
+    ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (len > 0) {
+        buf[len] = '\0';
         return std::filesystem::path(buf).parent_path();
     }
 #endif
@@ -165,10 +174,57 @@ std::string serializeModuleMetadata(const ast::Program& prog,
     return os.str();
 }
 
+bool extractMetadataFromELF64(const std::vector<uint8_t>& bytes, std::string& outMeta) {
+    if (bytes.size() < 64) return false;
+    if (bytes[0] != 0x7F || bytes[1] != 'E' || bytes[2] != 'L' || bytes[3] != 'F') return false;
+    if (bytes[4] != 2 || bytes[5] != 1) return false; // ELF64, little-endian
+
+    uint64_t shoff = 0;
+    uint16_t shentsize = 0, shnum = 0, shstrndx = 0;
+    std::memcpy(&shoff, &bytes[40], 8);
+    std::memcpy(&shentsize, &bytes[58], 2);
+    std::memcpy(&shnum, &bytes[60], 2);
+    std::memcpy(&shstrndx, &bytes[62], 2);
+    if (shentsize < 64 || shnum == 0 || shstrndx >= shnum) return false;
+    if (shoff > bytes.size() || static_cast<uint64_t>(shnum) * shentsize > bytes.size() - shoff) {
+        return false;
+    }
+
+    size_t strSecOff = static_cast<size_t>(shoff) + static_cast<size_t>(shstrndx) * shentsize;
+    uint64_t shstrFileOff = 0, shstrSize = 0;
+    std::memcpy(&shstrFileOff, &bytes[strSecOff + 24], 8);
+    std::memcpy(&shstrSize, &bytes[strSecOff + 32], 8);
+    if (shstrFileOff > bytes.size() || shstrSize > bytes.size() - shstrFileOff) return false;
+
+    for (uint16_t i = 0; i < shnum; ++i) {
+        size_t sOff = static_cast<size_t>(shoff) + static_cast<size_t>(i) * shentsize;
+        uint32_t nameOff = 0;
+        std::memcpy(&nameOff, &bytes[sOff], 4);
+        if (nameOff >= shstrSize) continue;
+        size_t strStart = static_cast<size_t>(shstrFileOff) + nameOff;
+        std::string sName;
+        for (size_t k = strStart; k < static_cast<size_t>(shstrFileOff + shstrSize) && bytes[k] != 0; ++k) {
+            sName.push_back(static_cast<char>(bytes[k]));
+        }
+        if (sName == ".ulmeta") {
+            uint64_t mOff = 0, mSz = 0;
+            std::memcpy(&mOff, &bytes[sOff + 24], 8);
+            std::memcpy(&mSz, &bytes[sOff + 32], 8);
+            if (mOff > bytes.size() || mSz > bytes.size() - mOff) return false;
+            outMeta.assign(reinterpret_cast<const char*>(&bytes[mOff]), static_cast<size_t>(mSz));
+            return outMeta.rfind("ULMD1", 0) == 0;
+        }
+    }
+    return false;
+}
+
 bool extractMetadataFromPE(const std::string& dllPath, std::string& outMeta) {
     std::ifstream in(dllPath, std::ios::binary);
     if (!in) return false;
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (bytes.size() >= 64 && bytes[0] == 0x7F && bytes[1] == 'E' && bytes[2] == 'L' && bytes[3] == 'F') {
+        return extractMetadataFromELF64(bytes, outMeta);
+    }
     if (bytes.size() < 0x100 || bytes[0] != 'M' || bytes[1] != 'Z') return false;
 
     uint32_t peOff = 0;
@@ -239,13 +295,17 @@ static std::vector<std::filesystem::path> dllSearchDirs(const std::string& fromF
     dirs.push_back(std::filesystem::path("C:/ProgramData/ULangLibs/libs"));
     dirs.push_back(std::filesystem::path("C:/Program Files/ULang++ 2.4.4/std"));
 #else
+    dirs.push_back(std::filesystem::path("/usr/local/lib/ulang/std"));
+    dirs.push_back(std::filesystem::path("/usr/lib/ulang/std"));
     dirs.push_back(std::filesystem::path("/usr/local/share/ULangLibs/std"));
     dirs.push_back(std::filesystem::path("/var/lib/ULangLibs/std"));
 #endif
     return dirs;
 }
 
-std::optional<std::string> resolveDll(const std::string& modulePath, const std::string& fromFile) {
+std::optional<std::string> resolveDll(const std::string& modulePath,
+                                      const std::string& fromFile,
+                                      const std::string& ext) {
     std::string p = modulePath;
     while (!p.empty() && std::isspace(static_cast<unsigned char>(p.front()))) p.erase(p.begin());
     while (!p.empty() && std::isspace(static_cast<unsigned char>(p.back()))) p.pop_back();
@@ -253,16 +313,17 @@ std::optional<std::string> resolveDll(const std::string& modulePath, const std::
     if (p.empty()) return std::nullopt;
 
     std::string rel;
-    if (p.size() >= 4 && p.compare(p.size() - 4, 4, ".dll") == 0) {
+    if ((p.size() >= 4 && p.compare(p.size() - 4, 4, ".dll") == 0) ||
+        (p.size() >= 3 && p.compare(p.size() - 3, 3, ".so") == 0)) {
         rel = p;
     } else if (p.rfind("std.", 0) == 0 || p.rfind("std/", 0) == 0) {
         std::string sub = p.substr(4);
         for (char& c : sub) if (c == '.') c = '/';
-        rel = sub + ".dll";
+        rel = sub + ext;
     } else if (p.find('/') == std::string::npos && p.find('\\') == std::string::npos) {
         std::string sub = p;
         for (char& c : sub) if (c == '.') c = '/';
-        rel = sub + ".dll";
+        rel = sub + ext;
     } else {
         return std::nullopt;
     }
@@ -287,12 +348,12 @@ std::optional<std::string> resolveDll(const std::string& modulePath, const std::
     return std::nullopt;
 }
 
-std::optional<std::string> findStdDllDir(const std::string& fromFile) {
+std::optional<std::string> findStdDllDir(const std::string& fromFile, const std::string& ext) {
     auto dirs = dllSearchDirs(fromFile);
     for (const auto& dir : dirs) {
         std::error_code ec;
-        if (std::filesystem::is_regular_file(dir / "base64.dll", ec) ||
-            std::filesystem::is_regular_file(dir / "json.dll", ec)) {
+        if (std::filesystem::is_regular_file(dir / ("base64" + ext), ec) ||
+            std::filesystem::is_regular_file(dir / ("json" + ext), ec)) {
             return std::filesystem::weakly_canonical(dir, ec).string();
         }
     }
