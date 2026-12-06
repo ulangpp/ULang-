@@ -1624,6 +1624,43 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitBytes({0xC3});             // ret
                 break;
             }
+            case ir::Op::AsyncSpawn: {
+                // AsyncSpawn calls ulang_async_spawn with function pointer
+                emitLoadVReg(RDI, inst->dst.id); // function pointer in RDI
+                emitBytes({0x48, 0x8D, 0x0D}); // lea rcx, [rip+disp32] (function name)
+                size_t patch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({inst->callName, patch, patch + 4});
+                emitBytes({0x48, 0x89, 0xC7}); // mov rdi, rcx
+                emitBytes({0xE8}); // call ulang_async_spawn
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_spawn", callPatch, callPatch + 4});
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitStoreVReg(inst->dst.id, RAX);
+                }
+                break;
+            }
+            case ir::Op::AsyncYield: {
+                // AsyncYield calls ulang_async_yield
+                emitBytes({0xE8}); // call ulang_async_yield
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_yield", callPatch, callPatch + 4});
+                break;
+            }
+            case ir::Op::AsyncAwait: {
+                // AsyncAwait calls ulang_async_wait
+                emitLoadVReg(RDI, inst->src1.id); // task id in RDI
+                emitBytes({0xE8}); // call ulang_async_wait
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_wait", callPatch, callPatch + 4});
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitStoreVReg(inst->dst.id, RAX);
+                }
+                break;
+            }
             default:
                 break;
             }

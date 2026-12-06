@@ -1170,6 +1170,27 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 }
                 break;
             }
+            case ir::Op::AsyncSpawn: {
+                // Stub for ARM64 - return function pointer as task id
+                loadSlot(reg::X0, inst->dst.id);
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    storeSlot(reg::X0, inst->dst.id);
+                }
+                break;
+            }
+            case ir::Op::AsyncYield: {
+                // Stub for ARM64 - do nothing
+                emitNop();
+                break;
+            }
+            case ir::Op::AsyncAwait: {
+                // Stub for ARM64 - return task id
+                loadSlot(reg::X0, inst->src1.id);
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    storeSlot(reg::X0, inst->dst.id);
+                }
+                break;
+            }
             case ir::Op::Nop:
                 emitNop(); break;
             } // switch

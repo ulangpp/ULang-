@@ -351,6 +351,27 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 emitBytes({0x0F, 0x01, 0x18});
                 break;
             case ir::Op::CpuIret: emitByte(0xCF); break;
+            case ir::Op::AsyncSpawn: {
+                // Stub for x86 - return function pointer as task id
+                emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                if (in.dst.id >= 0) {
+                    emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                }
+                break;
+            }
+            case ir::Op::AsyncYield: {
+                // Stub for x86 - do nothing
+                emitByte(0x90); // nop
+                break;
+            }
+            case ir::Op::AsyncAwait: {
+                // Stub for x86 - return task id
+                emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dS1));
+                if (in.dst.id >= 0) {
+                    emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                }
+                break;
+            }
             case ir::Op::Ret:
                 emitBytes({0x83, 0xC4, static_cast<uint8_t>(frame)});
                 emitBytes({0x5F, 0x5E, 0x5B});
