@@ -1435,3 +1435,53 @@ MT_TEST(codegen, optimizer_tco_cse_bounds_and_heap_growth_execution) {
     MT_CHECK(runOut.find("ALL_HARDENING_OK") != std::string::npos);
 #endif
 }
+
+MT_TEST(codegen, dunder_variables_execution) {
+    ensureBuildDir();
+    std::string source =
+        "func main() -> int {\n"
+        "    if __version__ != \"2.4.4\" { return 1 }\n"
+        "    if __os__ != \"windows\" { return 2 }\n"
+        "    if __arch__ != \"x86_64\" { return 3 }\n"
+        "    if __name__ != \"__main__\" { return 4 }\n"
+        "    if __file__ != \"dir/dunder_exec.upp\" { return 5 }\n"
+        "    if __dir__ != \"dir\" or __dirname__ != \"dir\" { return 6 }\n"
+        "    if __exe__ != \"dunder_exec.exe\" { return 7 }\n"
+        "    if __line__ != 9 { return 8 }\n"
+        "    if __column__ != 8 { return 9 }\n"
+        "    if not __compiled__ { return 10 }\n"
+        "    _ := len(__argv__)\n"
+        "    println(\"DUNDER_OK:\" + __version__)\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("dir/dunder_exec.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    ir::LowerOptions opts;
+    opts.targetOs = "windows";
+    opts.targetArch = "x86_64";
+    opts.exePath = "dunder_exec.exe";
+    auto irRes = ir::lower(astProg, tc, opts);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::Win64, true);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::pe::linkPE(art, "compiler/build_bin/dunder_exec.exe", false), true);
+
+#ifdef _WIN32
+    FILE* pipe = _popen("compiler\\build_bin\\dunder_exec.exe", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(_pclose(pipe), 0);
+    MT_CHECK(runOut.find("DUNDER_OK:2.4.4") != std::string::npos);
+#endif
+}

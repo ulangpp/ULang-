@@ -591,3 +591,50 @@ MT_TEST(ir, list_bounds_check_and_from_bytes) {
     MT_CHECK(irStr.find("index out of bounds") != std::string::npos);
     MT_CHECK(irStr.find("fb_cond") != std::string::npos);
 }
+
+MT_TEST(ir, dunder_variables_lowered) {
+    std::string source =
+        "func main() -> int {\n"
+        "    v := __version__\n"
+        "    o := __os__\n"
+        "    a := __arch__\n"
+        "    f := __file__\n"
+        "    d := __dir__\n"
+        "    dn := __dirname__\n"
+        "    n := __name__\n"
+        "    e := __exe__\n"
+        "    ln := __line__\n"
+        "    col := __column__\n"
+        "    comp := __compiled__\n"
+        "    args := __argv__\n"
+        "    if not comp { return 1 }\n"
+        "    if len(v) == 0 or len(o) == 0 or len(a) == 0 { return 1 }\n"
+        "    if len(f) == 0 or len(d) == 0 or len(dn) == 0 or len(n) == 0 or len(e) == 0 { return 1 }\n"
+        "    if ln <= 0 or col <= 0 { return 1 }\n"
+        "    _ := len(args)\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("examples/dunder_test.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    ir::LowerOptions opts;
+    opts.targetOs = "linux";
+    opts.targetArch = "x86_64";
+    opts.exePath = "dunder_test";
+    auto irRes = ir::lower(astProg, tc, opts);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    std::string irStr = irRes.program->toString();
+    MT_CHECK(irStr.find("2.4.4") != std::string::npos);
+    MT_CHECK(irStr.find("linux") != std::string::npos);
+    MT_CHECK(irStr.find("x86_64") != std::string::npos);
+    MT_CHECK(irStr.find("examples/dunder_test.upp") != std::string::npos);
+    MT_CHECK(irStr.find("__main__") != std::string::npos);
+    MT_CHECK(irStr.find("ulang_get_args") != std::string::npos);
+}
