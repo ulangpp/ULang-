@@ -757,28 +757,49 @@ span.linkdescr {
 
 /* Stdlib signature definitions (classic Sphinx dl/dt/dd) */
 dl.py.module {
-  border-bottom: 1px solid #ddd;
-  padding-bottom: 12px;
-  margin-bottom: 16px;
+  border-bottom: 1px solid #ccc;
+  padding-bottom: 18px;
+  margin-bottom: 22px;
 }
 [data-theme="dark"] dl.py.module {
   border-bottom-color: #424242;
 }
 dl.py.module > dt {
   font-family: var(--mono-font-stack);
-  font-size: 105%;
+  font-size: 110%;
   font-weight: bold;
   background-color: #eef4f8;
-  border-left: 3px solid #1c4e63;
-  padding: 4px 8px;
-  margin-bottom: 6px;
+  border-left: 4px solid #1c4e63;
+  padding: 6px 10px;
+  margin-bottom: 8px;
 }
 [data-theme="dark"] dl.py.module > dt {
   background-color: #2d333b;
   border-left-color: #7af;
 }
+dl.py.module .mod-meta {
+  font-weight: normal;
+  font-size: 82%;
+  color: #555;
+  margin-left: 6px;
+}
+[data-theme="dark"] dl.py.module .mod-meta {
+  color: #aaa;
+}
 dl.py.module > dd {
-  margin-left: 16px;
+  margin-left: 14px;
+}
+dl.py.module .mod-desc {
+  margin: 4px 0 10px;
+}
+table.stdlib-table td.sig-col {
+  width: 52%;
+  word-break: break-word;
+}
+table.stdlib-table td.sig-col code {
+  background: transparent;
+  padding: 0;
+  font-size: 92%;
 }
 ul.sig-list {
   list-style: none;

@@ -67,7 +67,17 @@
         <h3>Оглавление</h3>
         <ul>
           <li><a href="#install">1. Сборка компилятора</a></li>
-          <li><a href="#commands">2. Команды ulang++</a></li>
+          <li><a href="#commands">2. Подробный разбор команд CLI</a>
+            <ul>
+              <li><a href="#cmd-build">build — компиляция</a></li>
+              <li><a href="#cmd-run">run — сборка и запуск</a></li>
+              <li><a href="#cmd-check">check — проверка типов</a></li>
+              <li><a href="#cmd-ir">ir — вывод IR</a></li>
+              <li><a href="#cmd-parse">parse — вывод AST</a></li>
+              <li><a href="#cmd-lex">lex — токенизатор</a></li>
+              <li><a href="#cmd-help">version / --help / --help-all</a></li>
+            </ul>
+          </li>
           <li><a href="#targets">3. Платформы и архитектуры</a></li>
           <li><a href="#dll">4. Сборка DLL / .so</a></li>
           <li><a href="#pkg">5. Пакеты ulang-lib</a></li>
@@ -86,10 +96,11 @@
           <div id="search-results-box"></div>
 
           <h1 id="cli-top">CLI, сборка и кросс-компиляция<a class="headerlink" href="#cli-top" title="Ссылка">¶</a></h1>
+          <p>Компилятор ULang++ запускается через единый исполняемый файл <code>ulang++</code> (а также полные алиасы <code>u++</code> и <code>upp</code>). Формат вызова: <code>ulang++ &lt;command&gt; [options] &lt;file.upp&gt;</code>.</p>
 
           <section id="install">
             <h2>1. Сборка компилятора из исходников<a class="headerlink" href="#install" title="Ссылка">¶</a></h2>
-            <p>Компилятор написан на C++17 без сторонних зависимостей. После сборки создаются бинарники <code>ulang++</code>, <code>u++</code> и <code>upp</code>.</p>
+            <p>Компилятор написан на C++17 без сторонних зависимостей (требуется только <code>g++</code>). Скрипт сборки создаёт компилятор <code>ulang++</code>, его копии <code>u++</code>/<code>upp</code> и тестовый набор <code>ulang_tests</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Windows (PowerShell)</div>
               <div class="highlight"><pre data-lang="powershell">powershell -ExecutionPolicy Bypass -File compiler/build.ps1
@@ -103,27 +114,101 @@ bash scripts/build_std_so.sh</pre></div>
           </section>
 
           <section id="commands">
-            <h2>2. Команды <code>ulang++</code><a class="headerlink" href="#commands" title="Ссылка">¶</a></h2>
+            <h2>2. Подробный разбор всех команд CLI<a class="headerlink" href="#commands" title="Ссылка">¶</a></h2>
             <div class="responsive-table__container">
               <table class="docutils">
-                <thead><tr><th>Команда</th><th>Синтаксис</th><th>Назначение</th></tr></thead>
+                <thead><tr><th>Команда</th><th>Синтаксис</th><th>Коды выхода</th><th>Краткое назначение</th></tr></thead>
                 <tbody>
-                  <tr><td><code>build</code></td><td><code>ulang++ build [options] &lt;file.upp&gt;</code></td><td>Компиляция в exe, DLL/SO, EFI или Multiboot ELF</td></tr>
-                  <tr><td><code>run</code></td><td><code>ulang++ run &lt;file.upp&gt;</code></td><td>Компиляция и немедленный запуск</td></tr>
-                  <tr><td><code>check</code></td><td><code>ulang++ check &lt;file.upp&gt;</code></td><td>Проверка синтаксиса и типов без генерации бинарника</td></tr>
-                  <tr><td><code>ir</code></td><td><code>ulang++ ir &lt;file.upp&gt;</code></td><td>Вывод промежуточного представления (IR)</td></tr>
-                  <tr><td><code>parse</code></td><td><code>ulang++ parse &lt;file.upp&gt;</code></td><td>Вывод AST (абстрактного синтаксического дерева)</td></tr>
-                  <tr><td><code>lex</code></td><td><code>ulang++ lex [--dump] &lt;file.upp&gt;</code></td><td>Токенизация файла</td></tr>
-                  <tr><td><code>version</code></td><td><code>ulang++ version</code></td><td>Версия компилятора (<code>ULang++ 2.4.4</code>)</td></tr>
-                  <tr><td><code>--help-all</code></td><td><code>ulang++ --help-all</code></td><td>Полная встроенная справка</td></tr>
+                  <tr><td><a href="#cmd-build"><code>build</code></a></td><td><code>ulang++ build [options] &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Полная AOT-компиляция в нативный бинарник</td></tr>
+                  <tr><td><a href="#cmd-run"><code>run</code></a></td><td><code>ulang++ run &lt;file.upp&gt;</code></td><td>код программы</td><td>Компиляция во временный файл, запуск и автоудаление</td></tr>
+                  <tr><td><a href="#cmd-check"><code>check</code></a></td><td><code>ulang++ check &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Лексический, синтаксический и семантический анализ без кодогенерации</td></tr>
+                  <tr><td><a href="#cmd-ir"><code>ir</code></a></td><td><code>ulang++ ir &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Печать промежуточного трёхадресного представления (IR)</td></tr>
+                  <tr><td><a href="#cmd-parse"><code>parse</code></a></td><td><code>ulang++ parse &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Печать абстрактного синтаксического дерева (AST)</td></tr>
+                  <tr><td><a href="#cmd-lex"><code>lex</code></a></td><td><code>ulang++ lex [--dump] &lt;file.upp&gt;</code></td><td><code>0</code> / <code>1</code> / <code>2</code></td><td>Поток токенов исходного файла</td></tr>
+                  <tr><td><a href="#cmd-help"><code>version</code> / <code>--help-all</code></a></td><td><code>ulang++ version</code>, <code>--help</code>, <code>--help-all</code></td><td><code>0</code> / <code>2</code></td><td>Вывод версии и встроенной справки</td></tr>
                 </tbody>
               </table>
             </div>
-            <p><strong>Флаги <code>build</code>:</strong> <code>-o &lt;output&gt;</code>, <code>--target &lt;t&gt;</code>, <code>--arch x86_64|x86_32|arm64</code>, <code>--gui</code>, <code>--dll</code> / <code>--shared</code>, <code>--efi</code>, <code>--multiboot</code>, <code>--freestanding</code>.</p>
+            <p><strong>Общие коды возврата:</strong> <code>0</code> — успех; <code>1</code> — ошибка чтения файла, синтаксическая/семантическая ошибка или ошибка линковки; <code>2</code> — неверные аргументы или неизвестная опция CLI.</p>
+
+            <h3 id="cmd-build">Команда <code>build</code> — компиляция в нативный бинарник<a class="headerlink" href="#cmd-build" title="Ссылка">¶</a></h3>
+            <p>Запускает полный конвейер компиляции: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Загружает все модули <code>use</code>, подставляет dunder-переменные (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code> и др.) согласно выбранной цели, а затем записывает готовый бинарник на диск без вызова внешнего компоновщика.</p>
+            <ul>
+              <li><code>-o &lt;output&gt;</code> — путь к выходному файлу. По умолчанию: <code>&lt;name&gt;.exe</code> (Windows), <code>&lt;name&gt;</code> (Linux), либо <code>.dll</code>/<code>.so</code> при <code>--dll</code>. Если указать имя с расширением <code>.dll</code> или <code>.so</code>, режим библиотеки включается автоматически.</li>
+              <li><code>--target &lt;target&gt;</code> — целевая платформа (по умолчанию нативная: <code>windows/amd64</code> или <code>linux/amd64</code>).</li>
+              <li><code>--arch &lt;arch&gt;</code> — архитектура: <code>x86_64</code> (по умолчанию), <code>x86_32</code> (или <code>i386</code>), <code>arm64</code> (или <code>aarch64</code>).</li>
+              <li><code>--gui</code> / <code>--no-console</code> — сборка Windows PE32+ с подсистемой GUI (<code>IMAGE_SUBSYSTEM_WINDOWS_GUI</code>, без консольного окна).</li>
+              <li><code>--dll</code> / <code>--shared</code> — сборка разделяемой библиотеки (экспортируются символы <code>pub</code>, добавляется таблица релокаций <code>.reloc</code> и <code>DllMain</code>).</li>
+              <li><code>--efi</code> — сборка загрузочного UEFI-приложения (<code>EFI_APPLICATION</code>).</li>
+              <li><code>--multiboot</code> — сборка загрузочного ELF32-образа с заголовками Multiboot 1+2 для QEMU/GRUB.</li>
+              <li><code>--freestanding</code> — автономный бинарник без стандартной библиотеки и CRT.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Примеры использования ulang++ build</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build app.upp
+ulang++ build -o server.exe app.upp
+ulang++ build --gui -o notepad.exe gui.upp
+ulang++ build --target linux/amd64 -o server_linux app.upp
+ulang++ build --arch arm64 --target linux/arm64 -o server_arm64 app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-run">Команда <code>run</code> — компиляция и немедленный запуск<a class="headerlink" href="#cmd-run" title="Ссылка">¶</a></h3>
+            <p>Представляет собой быстрый цикл разработки «собрал и запустил»: компилирует файл во временный исполняемый файл <code>temp_ulang_run.exe</code> (на Windows) или <code>./temp_ulang_run</code> (на Linux), автоматически добавляет каталоги с stdlib-библиотеками (<code>result/std/</code> и т.д.) в <code>PATH</code> / <code>LD_LIBRARY_PATH</code>, запускает программу, возвращает её код выхода и удаляет временный бинарник после завершения.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Запуск скрипта одной командой</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ run examples/hello.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-check">Команда <code>check</code> — быстрая проверка типов и синтаксиса<a class="headerlink" href="#cmd-check" title="Ссылка">¶</a></h3>
+            <p>Выполняет токенизацию, разбор AST, разрешение импортов (<code>use</code>) и полную статическую проверку типов (<code>typecheck::Checker</code>), не переходя к понижению в IR и генерации машинного кода. Удобна для мгновенной валидации в редакторах, CI-скриптах и при правке больших проектов.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Пример вывода check</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ check app.upp
+# Вывод при успехе:
+# OK: app.upp passed typecheck</pre></div>
+            </div>
+
+            <h3 id="cmd-ir">Команда <code>ir</code> — просмотр промежуточного представления (IR)<a class="headerlink" href="#cmd-ir" title="Ссылка">¶</a></h3>
+            <p>Выполняет разбор, проверку типов и понижение AST в трёхадресный SSA-подобный IR (<code>ir::lower</code>), после чего выводит текстовый дамп всех функций, базовых блоков и виртуальных регистров (<code>v0:i64</code>, <code>const_int</code>, <code>const_str</code>, <code>call</code>, <code>branch</code>, <code>ret</code>). Незаменима для отладки компилятора, проверки dunder-подстановок и оценки генерируемого кода.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Пример вывода ulang++ ir</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ ir app.upp
+# Пример вывода:
+# fn @main() -> i64 {
+# entry_0:
+#   v0:ptr = const_str "2.4.4"
+#   call @ulang_println(v0:ptr)
+#   v1:i64 = const_int 0
+#   ret v1:i64
+# }</pre></div>
+            </div>
+
+            <h3 id="cmd-parse">Команда <code>parse</code> — просмотр синтаксического дерева (AST)<a class="headerlink" href="#cmd-parse" title="Ссылка">¶</a></h3>
+            <p>Токенизирует и парсит исходный файл без загрузки импортов и без проверки типов, распечатывая построенное AST через <code>prog->toString()</code>. При синтаксических ошибках выводит диагностический отчёт с указанием строки, столбца и подсказкой.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Отладка парсера</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ parse app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-lex">Команда <code>lex</code> — токенизатор исходного кода<a class="headerlink" href="#cmd-lex" title="Ссылка">¶</a></h3>
+            <p>Запускает только лексический анализатор (<code>lexer::Lexer</code>) и выводит последовательность всех распознанных токенов с координатами (строка, столбец) и литералом. Поддерживает флаг <code>--dump</code>, который выводит табулированную таблицу <code>KIND\tLINE\tCOL\tHEX_BYTES</code> (удобно для автоматизированных тестов и проверки непечатных символов/BOM).</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Режимы команды lex</div>
+              <div class="highlight"><pre data-lang="bash">ulang++ lex app.upp
+ulang++ lex --dump app.upp</pre></div>
+            </div>
+
+            <h3 id="cmd-help">Команды <code>version</code>, <code>--help</code> и <code>--help-all</code><a class="headerlink" href="#cmd-help" title="Ссылка">¶</a></h3>
+            <ul>
+              <li><code>ulang++ version</code> или <code>ulang++ --version</code> — печатает точную версию компилятора (<code>ULang++ 2.4.4</code>) и завершается с кодом <code>0</code>.</li>
+              <li><code>ulang++ help</code> / <code>-h</code> / <code>--help</code> — краткая сводка команд.</li>
+              <li><code>ulang++ --help-all</code> — полная встроенная справка по всем командам, флагам, 12 таргетам, архитектурам, оптимизациям и примерам.</li>
+            </ul>
           </section>
 
           <section id="targets">
             <h2>3. Целевые платформы и архитектуры<a class="headerlink" href="#targets" title="Ссылка">¶</a></h2>
+            <p>Встроенные линкеры (<code>pe_writer</code>, <code>pe_arm64_writer</code>, <code>efi_writer</code>, <code>elf_writer</code>, <code>elf32_writer</code>, <code>elf64_arm64_writer</code>) генерируют бинарные форматы напрямую без внешних инструментов.</p>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th><code>--target</code></th><th>Формат</th><th>Назначение</th></tr></thead>
@@ -147,6 +232,7 @@ bash scripts/build_std_so.sh</pre></div>
 
           <section id="dll">
             <h2>4. Сборка разделяемых библиотек (<code>--dll</code>)<a class="headerlink" href="#dll" title="Ссылка">¶</a></h2>
+            <p>Флаг <code>--dll</code> (или расширение <code>.dll</code>/<code>.so</code> в <code>-o</code>) экспортирует все функции модуля с модификатором <code>pub</code>. На Windows создаётся полноценная PE32+ DLL с таблицей экспортов (EAT), секцией релокаций (<code>.reloc</code>) и точкой входа <code>DllMain</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Экспорт функций в DLL / .so</div>
               <div class="highlight"><pre data-lang="bash">ulang++ build --dll -o math_ext.dll math_ext.upp
@@ -156,9 +242,13 @@ ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></d
 
           <section id="pkg">
             <h2>5. Пакетный менеджер <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Ссылка">¶</a></h2>
+            <p>Локальный офлайн-установщик библиотек из <code>tools/lib_installer.upp</code> (без удалённых серверов). Устанавливает многомодульные пакеты в системную директорию <code>ProgramData/ULangLibs/libs/</code> (Windows) или <code>/var/lib/ULangLibs/libs/</code> (Linux), автоматически компилируя нативные модули <code>.dll</code>/<code>.so</code>.</p>
             <div class="highlight-block">
-              <div class="code-block-caption">Установка пользовательских пакетов в ULangLibs</div>
-              <div class="highlight"><pre data-lang="bash">ulang++ build -o ulang-lib tools/lib_installer.upp
+              <div class="code-block-caption">Сборка и команды ulang-lib</div>
+              <div class="highlight"><pre data-lang="bash"># Сборка утилиты ulang-lib
+ulang++ build -o ulang-lib tools/lib_installer.upp
+
+# Установка, просмотр и удаление локального пакета с манифестом ulang.pkg
 ulang-lib install ./my_pkg_dir
 ulang-lib list
 ulang-lib uninstall my_pkg</pre></div>
@@ -168,10 +258,10 @@ ulang-lib uninstall my_pkg</pre></div>
           <section id="pipeline">
             <h2>6. Конвейер компиляции<a class="headerlink" href="#pipeline" title="Ссылка">¶</a></h2>
             <ol>
-              <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — токенизация.</li>
+              <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — токенизация, суффиксы, строки и кавычки.</li>
               <li><strong>Parser</strong> (<code>compiler/src/parser/</code>) — построение AST.</li>
-              <li><strong>Module Resolver</strong> (<code>compiler/src/mod/</code>) — загрузка <code>std.*</code>, локальных модулей и DLL/SO.</li>
-              <li><strong>Typechecker</strong> (<code>compiler/src/typecheck/</code>) — проверка типов, union-сужение и перегрузки.</li>
+              <li><strong>Module Resolver</strong> (<code>compiler/src/mod/</code>) — загрузка <code>std.*</code>, локальных модулей, <code>ULangLibs</code> и DLL/SO.</li>
+              <li><strong>Typechecker</strong> (<code>compiler/src/typecheck/</code>) — проверка типов, union-сужение, dunder-константы и перегрузки.</li>
               <li><strong>IR Lowering &amp; Optimizer</strong> (<code>compiler/src/ir/</code>) — понижение в IR, мономорфизация дженериков, проверки границ, 9 проходов оптимизации.</li>
               <li><strong>Codegen &amp; Native Linker</strong> (<code>compiler/src/codegen/</code>, <code>compiler/src/link/</code>) — генерация кода x64/x86/ARM64 и запись PE/ELF/EFI/Multiboot.</li>
             </ol>

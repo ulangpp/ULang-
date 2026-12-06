@@ -127,13 +127,56 @@
   }
 
   function highlightShell(raw) {
+    const SH_CMDS = new Set([
+      "ulang++", "u++", "upp", "ulang-lib", "ulib", "qemu-system-x86_64",
+      "powershell", "make", "bash", "git", "Start-Process"
+    ]);
     return raw.split("\n").map(function (line) {
-      if (line.trim().startsWith("#")) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("#")) {
         return '<span class="tok-com">' + escHtml(line) + "</span>";
       }
-      return escHtml(line)
-        .replace(/\b(ulang\+\+|u\+\+|upp|ulang-lib|qemu-system-x86_64|powershell|make|bash|git)\b/g, '<span class="tok-kw">$1</span>')
-        .replace(/(--?[a-zA-Z0-9_-]+)/g, '<span class="tok-fn">$1</span>');
+      const out = [];
+      let i = 0;
+      const n = line.length;
+      while (i < n) {
+        const ch = line[i];
+        if (ch === '"' || ch === "'") {
+          const q = ch;
+          let j = i + 1;
+          while (j < n && line[j] !== q) j++;
+          if (j < n) j++;
+          out.push('<span class="tok-str">' + escHtml(line.slice(i, j)) + "</span>");
+          i = j;
+          continue;
+        }
+        if (ch === "#") {
+          out.push('<span class="tok-com">' + escHtml(line.slice(i)) + "</span>");
+          break;
+        }
+        if (ch === "-" && (i === 0 || /\s/.test(line[i - 1]))) {
+          let j = i + 1;
+          while (j < n && /[a-zA-Z0-9_-]/.test(line[j])) j++;
+          out.push('<span class="tok-fn">' + escHtml(line.slice(i, j)) + "</span>");
+          i = j;
+          continue;
+        }
+        if (/[a-zA-Z0-9_.\+]/.test(ch)) {
+          let j = i + 1;
+          while (j < n && /[a-zA-Z0-9_.\+-]/.test(line[j])) j++;
+          const tok = line.slice(i, j);
+          if (SH_CMDS.has(tok)) {
+            out.push('<span class="tok-kw">' + escHtml(tok) + "</span>");
+          } else {
+            out.push(escHtml(tok));
+          }
+          i = j;
+          continue;
+        }
+        out.push(escHtml(ch));
+        i++;
+      }
+      return out.join("");
     }).join("\n");
   }
 
@@ -298,30 +341,33 @@
       }
 
       container.innerHTML = list.map(function (m) {
-        const sigs = m.funcs.map(function (fn) {
+        const sigRows = m.funcs.map(function (fn) {
           if (typeof fn === "string") {
-            return "<li>" + highlightULang(fn) + "</li>";
+            return '<tr><td class="sig-col"><code>' + highlightULang(fn) + "</code></td><td>—</td></tr>";
           }
-          return "<li>" + highlightULang(fn.sig) +
-            (fn.doc ? ' <span style="font-family:var(--sans-serif-font-stack);opacity:0.82">— ' + escHtml(fn.doc) + "</span>" : "") +
-            "</li>";
+          return '<tr><td class="sig-col"><code>' + highlightULang(fn.sig) + "</code></td><td>" +
+            escHtml(fn.doc || "") + "</td></tr>";
         }).join("");
+        const sigTable = '<div class="responsive-table__container"><table class="docutils stdlib-table">' +
+          '<thead><tr><th>Функция / Константа</th><th>Описание</th></tr></thead>' +
+          "<tbody>" + sigRows + "</tbody></table></div>";
         const structsHtml = Array.isArray(m.structs) && m.structs.length
-          ? '<p style="margin:6px 0 4px"><strong>Структуры / типы:</strong> ' +
+          ? '<p style="margin:6px 0 8px"><strong>Структуры и типы:</strong> ' +
             m.structs.map(function (st) { return "<code>" + escHtml(st) + "</code>"; }).join(", ") + "</p>"
           : "";
         const notesHtml = m.notes
           ? '<div class="admonition note"><p class="admonition-title">Примечание</p><p>' + escHtml(m.notes) + "</p></div>"
           : "";
-        const ex = m.example
-          ? '<div class="highlight-block"><div class="code-block-caption">Пример: ' + escHtml(m.name) + '</div>' +
-            '<div class="highlight"><pre data-lang="ulang">' + escHtml(m.example) + "</pre></div></div>"
+        const exCode = m.example || (window.ULANG_STDLIB_EXAMPLES && window.ULANG_STDLIB_EXAMPLES[m.name]) || "";
+        const ex = exCode
+          ? '<div class="highlight-block"><div class="code-block-caption">Пример использования: ' + escHtml(m.name) + '</div>' +
+            '<div class="highlight"><pre data-lang="ulang">' + escHtml(exCode) + "</pre></div></div>"
           : "";
         const slug = "mod-" + m.name.replace(/[^a-zA-Z0-9]/g, "-");
         return '<dl class="py module" id="' + escHtml(slug) + '">' +
-          '<dt><code>' + escHtml(m.name) + '</code> <span style="font-weight:normal;font-size:85%">(' + escHtml(m.source) + ', ' + m.funcs.length + ' API)</span>' +
+          '<dt><code>' + escHtml(m.name) + '</code> <span class="mod-meta">[' + escHtml(m.source) + ', ' + m.funcs.length + ' API]</span>' +
           '<a class="headerlink" href="#' + escHtml(slug) + '" title="Ссылка на этот раздел">¶</a></dt>' +
-          '<dd><p>' + escHtml(m.desc) + "</p>" + structsHtml + '<ul class="sig-list">' + sigs + "</ul>" + notesHtml + ex + "</dd></dl>";
+          '<dd><p class="mod-desc">' + escHtml(m.desc) + "</p>" + structsHtml + sigTable + notesHtml + ex + "</dd></dl>";
       }).join("");
 
       enhanceCodeBlocks(container);
