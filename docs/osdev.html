@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bare-metal, OS Dev и UEFI — ULang++ 2.4.4</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script>(function(){var t=localStorage.getItem("ulang-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div class="top-strip">
+    <div class="top-strip-inner">
+      <div class="strip-links">
+        <a href="index.html">ULang++</a>
+        <a href="language.html">Спецификация языка</a>
+        <a href="stdlib.html">Stdlib (85+ модулей)</a>
+        <a href="examples.html">Примеры программ</a>
+        <a href="cli.html">CLI и компилятор</a>
+        <a href="osdev.html" class="active">OS Dev &amp; UEFI</a>
+      </div>
+      <div class="strip-meta">
+        <span class="version-pill">Версия 2.4.4 AOT</span>
+        <a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.svg" alt="ULang++" width="38" height="38">
+        <span>ULang++<span class="brand-sub">Docs &amp; Stdlib</span></span>
+      </a>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="index.html">Главная</a>
+        <a href="language.html">Язык</a>
+        <a href="stdlib.html">Библиотеки</a>
+        <a href="examples.html">Примеры</a>
+        <a href="cli.html">CLI</a>
+        <a href="osdev.html" class="active">OS Dev</a>
+      </nav>
+      <div class="header-actions">
+        <button class="search-trigger" type="button" data-open-search>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Поиск</span>
+          <span class="search-kbd">Ctrl+K</span>
+        </button>
+        <button class="theme-toggle" type="button" data-theme-toggle>Тёмная</button>
+        <button class="mobile-menu-btn" type="button" data-mobile-menu aria-label="Меню">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="page-banner">
+    <div class="page-banner-inner">
+      <div class="breadcrumb"><a href="index.html">Главная</a> <span>/</span> <span>Bare-metal и OS Dev</span></div>
+      <h1>Разработка операционных систем, ядер и UEFI</h1>
+      <p>ULang++ позволяет писать загрузочные ядра Multiboot 1+2, драйверы Ring-0 и UEFI-приложения напрямую из <code>.upp</code> файлов — без ассемблерных вставок, внешнего GNU ld и libc.</p>
+    </div>
+  </section>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="Оглавление OS Dev">
+      <div class="sidebar-group-title">Bare-metal &amp; UEFI</div>
+      <ul class="sidebar-nav">
+        <li><a href="#boot">1. Загрузочный путь Multiboot</a></li>
+        <li><a href="#intrinsics">2. Ring-0 интринсики и MMIO</a></li>
+        <li><a href="#drivers">3. Драйверы и прерывания</a></li>
+        <li><a href="#uefi">4. UEFI приложения (--efi)</a></li>
+        <li><a href="#qemu">5. Тестирование в QEMU</a></li>
+      </ul>
+    </aside>
+
+    <main class="docs-content">
+      <section class="doc-section" id="boot">
+        <h2>1. Загрузочный путь Multiboot 1+2</h2>
+        <p>При сборке с <code>--target freestanding-elf</code> или <code>--target linux/amd64/multiboot</code> линкер ULang++ создаёт образ ELF32 (<code>EM_386</code>), который содержит:</p>
+        <ul>
+          <li>Заголовок <strong>Multiboot 1</strong> (<code>0x1BADB002</code>) и заголовок <strong>Multiboot 2</strong> с контрольной суммой для GRUB и QEMU <code>-kernel</code>.</li>
+          <li>Плоскую 64-битную GDT и трамплин из 32-битного защищённого режима в 64-битный Long Mode (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>, far jump).</li>
+          <li>Таблицы страниц identity-mapping для первых 8 МБ (4 страницы по 2 МБ).</li>
+          <li>Встроенный free-list аллокатор кучи (<code>mem.alloc</code> / <code>mem.free</code>) и <code>println()</code>, пишущий одновременно в видеобуфер <strong>VGA (<code>0xB8000</code>)</strong> и <strong>COM1 (<code>0x3F8</code>)</strong>.</li>
+          <li>Вызов вашей функции <code>kernel_main()</code> (или <code>main()</code>) сразу после перехода в Long Mode.</li>
+        </ul>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">ULang++ — Минимальное ядро kernel.upp</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="ulang">use std.cpu
+use std.vga
+
+func kernel_main() {
+    cpu.cli()
+    attr := vga.make_color(14, 1) // Жёлтый текст на синем фоне
+    vga.clear_screen(attr)
+    println("Hello from ULang++ Ring-0 Kernel!")
+
+    loop {
+        cpu.hlt()
+    }
+}</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="intrinsics">
+        <h2>2. Ring-0 интринсики <code>std.cpu</code> и прямой доступ <code>std.mem</code></h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Категория</th><th>Интринсики</th><th>Инструкция / Назначение</th></tr></thead>
+            <tbody>
+              <tr><td>Прерывания и CPU</td><td><code>cpu.cli()</code>, <code>cpu.sti()</code>, <code>cpu.hlt()</code>, <code>cpu.pause()</code></td><td><code>cli</code>, <code>sti</code>, <code>hlt</code>, <code>pause</code></td></tr>
+              <tr><td>Порты ввода-вывода</td><td><code>cpu.in8/16/32(port)</code>, <code>cpu.out8/16/32(port, val)</code></td><td>Инструкции <code>in</code> / <code>out</code> (DX-адресация)</td></tr>
+              <tr><td>Управляющие регистры</td><td><code>cpu.read_cr0/cr2/cr3/cr4()</code>, <code>cpu.write_cr0/cr3/cr4(val)</code></td><td>Управление страничной адресацией и режимами CPU</td></tr>
+              <tr><td>TLB и MSR</td><td><code>cpu.invlpg(addr)</code>, <code>cpu.rdmsr(ecx)</code>, <code>cpu.wrmsr(ecx, val)</code></td><td>Сброс кэша страниц и чтение/запись MSR</td></tr>
+              <tr><td>Таблицы и идентификация</td><td><code>cpu.lgdt(addr)</code>, <code>cpu.lidt(addr)</code>, <code>cpu.ltr(sel)</code>, <code>cpu.cpuid(leaf, sub)</code></td><td>Загрузка GDT/IDT/TSS и опрос возможностей CPU</td></tr>
+              <tr><td>Userspace и возврат</td><td><code>cpu.iret()</code>, <code>cpu.swapgs()</code>, <code>cpu.sysretq()</code>, <code>cpu.enter_userspace(...)</code></td><td>Выход в Ring-3 и возврат из прерываний</td></tr>
+              <tr><td>ARM64 Kernel</td><td><code>cpu.dsb()</code>, <code>cpu.dmb()</code>, <code>cpu.isb()</code>, <code>cpu.wfi()</code>, <code>read/write_vbar_el1</code>, <code>ttbr0/1_el1</code></td><td>Системные регистры EL1 и барьеры памяти AArch64</td></tr>
+              <tr><td>MMIO и сырая память</td><td><code>mem.read_u8/16/32/64(addr, off)</code>, <code>mem.write_u8/16/32/64(addr, off, val)</code></td><td>Прямое чтение/запись по линейным адресам</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="doc-section" id="drivers">
+        <h2>3. Аппаратные модули и прерывания</h2>
+        <ul>
+          <li><code>std.vga</code> — вывод в текстовый режим 80x25, установка цвета и курсора.</li>
+          <li><code>std.serial</code> — инициализация и байтовый обмен UART COM1–COM4.</li>
+          <li><code>std.keyboard</code> — опрос контроллера PS/2 (<code>has_key</code>, <code>read_scancode</code>, <code>scancode_to_ascii</code>).</li>
+          <li><code>std.idt</code>, <code>std.pic</code>, <code>std.pit</code> — формирование шлюзов IDT (<code>write_gate</code>, <code>write_pointer</code>, <code>load</code>), переназначение IRQ 8259 PIC (<code>remap</code>, <code>send_eoi</code>) и программирование таймера PIT.</li>
+          <li><code>std.pci</code> — сканирование шины PCI (<code>get_vendor_id</code>, <code>get_device_id</code>, <code>read_config_u32</code>).</li>
+          <li><code>std.bitmap</code>, <code>std.fat32</code>, <code>std.iso9660</code>, <code>std.elf_loader</code> — битовые карты для физического менеджера страниц и парсеры заголовков ФС/ELF.</li>
+        </ul>
+      </section>
+
+      <section class="doc-section" id="uefi">
+        <h2>4. Приложения UEFI (<code>--efi</code>)</h2>
+        <p>Компилятор поддерживает генерацию PE32+ подсистемы <code>EFI_APPLICATION</code> (под <code>x86_64</code> и <code>arm64</code>). Такой бинарник можно положить на FAT32 раздел как <code>EFI/BOOT/BOOTX64.EFI</code> и запустить напрямую из UEFI-прошивки или QEMU с OVMF.</p>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Сборка UEFI приложения</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># x86-64 UEFI
+ulang++ build --efi -o bootx64.efi uefi_app.upp
+
+# ARM64 UEFI
+ulang++ build --target windows/arm64/efi -o bootaa64.efi uefi_app.upp</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="qemu">
+        <h2>5. Сборка и запуск ядра в QEMU</h2>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Запуск в QEMU + smoke-тест репозитория</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># Сборка ядра и запуск без графического окна с выводом COM1 в консоль
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
+
+# Встроенный smoke-тест репозитория (собирает и проверяет ядро в QEMU)
+bash scripts/test_boot.sh</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Поиск по документации">
+    <div class="modal">
+      <div class="modal-search-head">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="global-search-input" type="search" placeholder="Поиск по языку, stdlib модулям, функциям и примерам...">
+        <span class="search-kbd">Esc</span>
+      </div>
+      <div id="global-search-results" class="modal-results"></div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-col">
+        <h4>ULang++ 2.4.4</h4>
+        <p style="font-size:14px;margin:0;line-height:1.6">Нативная разработка ядер ОС и загрузочных приложений UEFI без внешних линковщиков.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Документация</h4>
+        <ul>
+          <li><a href="language.html">Спецификация языка</a></li>
+          <li><a href="stdlib.html">Стандартная библиотека</a></li>
+          <li><a href="examples.html">Примеры программ</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Инструменты</h4>
+        <ul>
+          <li><a href="cli.html">CLI и флаги сборки</a></li>
+          <li><a href="osdev.html">Bare-metal и UEFI</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Репозиторий</h4>
+        <ul>
+          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub ULang++</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+      <span><a href="examples.html" style="color:var(--py-gold)">Смотреть все 33 примера</a></span>
+    </div>
+  </footer>
+
+  <script src="assets/js/stdlib-data.js"></script>
+  <script src="assets/js/examples-data.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

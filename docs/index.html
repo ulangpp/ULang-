@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ULang++ 2.4.4 — Документация языка и стандартной библиотеки</title>
+  <meta name="description" content="Официальная документация ULang++ 2.4.4: нативный AOT-компилятор, полный справочник языка, 85+ модулей стандартной библиотеки, примеры программ, CLI и OS Dev.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script>(function(){var t=localStorage.getItem("ulang-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div class="top-strip">
+    <div class="top-strip-inner">
+      <div class="strip-links">
+        <a href="index.html" class="active">ULang++</a>
+        <a href="language.html">Спецификация языка</a>
+        <a href="stdlib.html">Stdlib (85+ модулей)</a>
+        <a href="examples.html">Примеры программ</a>
+        <a href="cli.html">CLI и компилятор</a>
+        <a href="osdev.html">OS Dev &amp; UEFI</a>
+      </div>
+      <div class="strip-meta">
+        <span class="version-pill">Версия 2.4.4 AOT</span>
+        <a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.svg" alt="ULang++" width="38" height="38">
+        <span>ULang++<span class="brand-sub">Docs &amp; Stdlib</span></span>
+      </a>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="index.html" class="active">Главная</a>
+        <a href="language.html">Язык</a>
+        <a href="stdlib.html">Библиотеки</a>
+        <a href="examples.html">Примеры</a>
+        <a href="cli.html">CLI</a>
+        <a href="osdev.html">OS Dev</a>
+      </nav>
+      <div class="header-actions">
+        <button class="search-trigger" type="button" data-open-search>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Поиск</span>
+          <span class="search-kbd">Ctrl+K</span>
+        </button>
+        <button class="theme-toggle" type="button" data-theme-toggle>Тёмная</button>
+        <button class="mobile-menu-btn" type="button" data-mobile-menu aria-label="Меню">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <div class="hero-badge">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Нативный AOT-компилятор без внешних линковщиков и libc</span>
+        </div>
+        <h1>Системный язык со скоростью <span>нативного кода</span> и читаемостью Python</h1>
+        <p class="hero-lead">
+          <strong>ULang++ 2.4.4</strong> компилирует <code>.upp</code> исходники напрямую в машинный код
+          <strong>x86-64</strong>, <strong>x86-32</strong> и <strong>ARM64</strong> — создавая исполняемые файлы
+          PE32+ (<code>.exe</code> / <code>.dll</code>), ELF64 (<code>.so</code>), приложения UEFI и Multiboot-ядра ОС.
+        </p>
+        <div class="hero-buttons">
+          <a class="btn btn-gold" href="language.html">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Изучить язык</span>
+          </a>
+          <a class="btn btn-outline-light" href="stdlib.html">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>Справочник Stdlib</span>
+          </a>
+          <a class="btn btn-outline-light" href="examples.html">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>33 примера программ</span>
+          </a>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat"><strong>3 архитектуры</strong><span>x86_64, x86_32, ARM64</span></div>
+          <div class="hero-stat"><strong>12 таргетов</strong><span>PE, ELF, DLL/SO, EFI, Multiboot</span></div>
+          <div class="hero-stat"><strong>85+ модулей</strong><span>Crypto, HTTP, TLS, SQLite3, Ring-0</span></div>
+          <div class="hero-stat"><strong>3.1 мс старт</strong><span>Без VM и рантайм-зависимостей</span></div>
+        </div>
+      </div>
+
+      <div class="hero-terminal">
+        <div class="hero-term-tabs" role="tablist">
+          <div class="term-dots" aria-hidden="true"><span class="term-dot r"></span><span class="term-dot y"></span><span class="term-dot g"></span></div>
+          <button class="hero-tab active" type="button" data-tab="hello">Hello World</button>
+          <button class="hero-tab" type="button" data-tab="generics">Generics &amp; RAII</button>
+          <button class="hero-tab" type="button" data-tab="crypto">Криптография</button>
+          <button class="hero-tab" type="button" data-tab="async">Async</button>
+          <button class="hero-tab" type="button" data-tab="kernel">Ring-0 Kernel</button>
+        </div>
+        <div class="hero-term-body">
+          <pre id="hero-code-pre" data-lang="ulang"></pre>
+        </div>
+        <div class="hero-term-footer">
+          <span id="hero-term-cmd">$ ulang++ run hello.upp</span>
+          <button class="copy-btn" type="button">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Копировать</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- python.org style 4-column feature cards -->
+  <section class="section">
+    <div class="container">
+      <div class="grid-4">
+        <div class="card gold-top">
+          <h3 class="card-title">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Быстрый старт</span>
+          </h3>
+          <p>Один исполняемый файл <code>ulang++</code> (алиасы <code>u++</code>, <code>upp</code>) собирает и запускает программы за миллисекунды.</p>
+          <ul class="card-links">
+            <li><a href="cli.html#install">Установка на Windows и Linux</a></li>
+            <li><a href="cli.html#commands">Команды build, run, check, ir</a></li>
+            <li><a href="cli.html#pkg">Менеджер пакетов ulang-lib</a></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Документация языка</span>
+          </h3>
+          <p>Статическая типизация с выводом <code>:=</code>, фигурные скобки без <code>;</code>, дженерики, ООП, RAII и <code>try/catch</code>.</p>
+          <ul class="card-links">
+            <li><a href="language.html#types">Типы данных и Union A | B</a></li>
+            <li><a href="language.html#functions">Функции, Generics и TCO</a></li>
+            <li><a href="language.html#errors">Исключения, defer и ?&gt;&gt;&gt;</a></li>
+          </ul>
+        </div>
+
+        <div class="card gold-top">
+          <h3 class="card-title">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>Стандартная библиотека</span>
+          </h3>
+          <p>Более 85 модулей без зависимости от libc: от ChaCha20, TLS и SQLite3 до драйверов VGA, IDT и PCI.</p>
+          <ul class="card-links">
+            <li><a href="stdlib.html?q=crypto">Криптография: std.crypto / hmac</a></li>
+            <li><a href="stdlib.html?q=http">Сеть и веб: std.net / http / ssl</a></li>
+            <li><a href="stdlib.html?q=asyncio">Потоки и async: threading / asyncio</a></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+            <span>Bare-metal и OS Dev</span>
+          </h3>
+          <p>Компиляция загрузочных ядер Multiboot 1+2 и UEFI-приложений прямо из исходников с Ring-0 интринсиками.</p>
+          <ul class="card-links">
+            <li><a href="osdev.html#boot">Multiboot ELF и запуск в QEMU</a></li>
+            <li><a href="osdev.html#intrinsics">Интринсики std.cpu и MMIO</a></li>
+            <li><a href="osdev.html#uefi">UEFI приложения (--efi)</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quickstart + Benchmarks -->
+  <section class="section section-subtle">
+    <div class="container">
+      <div class="grid-2">
+        <div>
+          <div class="section-header" style="margin-bottom:16px">
+            <div>
+              <h2>
+                <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                <span>Установка и первый запуск</span>
+              </h2>
+              <p>Полный цикл от исходного кода до нативного исполняемого файла</p>
+            </div>
+          </div>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-lang">powershell — Windows</span>
+              <button class="copy-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Копировать</span>
+              </button>
+            </div>
+            <pre data-lang="powershell"># Сборка компилятора и прогон всех 90 тестов
+powershell -ExecutionPolicy Bypass -File compiler/build.ps1
+.\compiler\build\ulang_tests.exe
+
+# Сборка и запуск программы
+.\compiler\build\ulang++.exe run examples\hello.upp</pre>
+          </div>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-lang">bash — Linux</span>
+              <button class="copy-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Копировать</span>
+              </button>
+            </div>
+            <pre data-lang="bash"># Сборка компилятора, libulang.so и stdlib .so
+make -C compiler all lib test
+bash scripts/build_std_so.sh
+
+# Сборка нативного ELF64 и кросс-компиляция под ARM64
+./compiler/build/ulang++ build --arch arm64 --target linux/arm64 main.upp</pre>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-header" style="margin-bottom:16px">
+            <div>
+              <h2>
+                <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                <span>Производительность и старт</span>
+              </h2>
+              <p>Сравнительные замеры времени холодного старта и базового RSS</p>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px">
+            <h4 style="margin:0 0 10px">Время холодного запуска (меньше — лучше)</h4>
+            <div class="bench-row"><span><strong>ULang++ AOT</strong></span><div class="bench-track"><div class="bench-fill ulang" style="width:4%"></div></div><strong>3.1 мс</strong></div>
+            <div class="bench-row"><span>Go 1.26</span><div class="bench-track"><div class="bench-fill" style="width:6%"></div></div><span>4.4 мс</span></div>
+            <div class="bench-row"><span>Python 3.12</span><div class="bench-track"><div class="bench-fill" style="width:40%"></div></div><span>34.2 мс</span></div>
+            <div class="bench-row"><span>Node.js 20</span><div class="bench-track"><div class="bench-fill" style="width:100%"></div></div><span>84.5 мс</span></div>
+          </div>
+
+          <div class="card">
+            <h4 style="margin:0 0 10px">Базовая память RSS на «Hello World»</h4>
+            <div class="bench-row"><span><strong>ULang++ AOT</strong></span><div class="bench-track"><div class="bench-fill ulang" style="width:6%"></div></div><strong>2.8 МБ</strong></div>
+            <div class="bench-row"><span>Go 1.26</span><div class="bench-track"><div class="bench-fill" style="width:10%"></div></div><span>4.6 МБ</span></div>
+            <div class="bench-row"><span>Python 3.12</span><div class="bench-track"><div class="bench-fill" style="width:35%"></div></div><span>16.4 МБ</span></div>
+            <div class="bench-row"><span>Node.js 20</span><div class="bench-track"><div class="bench-fill" style="width:100%"></div></div><span>46.2 МБ</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Architecture & Pipeline overview -->
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>
+            <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+            <span>Архитектура компилятора</span>
+          </h2>
+          <p>Полный независимый стек от лексера до генерации исполняемых форматов</p>
+        </div>
+        <a class="btn btn-secondary" href="cli.html#pipeline">Подробнее о конвейере</a>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <h3 class="card-title">Фронтенд и типизация</h3>
+          <p>Лексер с поддержкой отступов, сырых и f-строк, рекурсивный парсер, статический тайпчекер с union-типами, проверкой <code>const</code>/<code>constexpr</code> и мономорфизацией дженериков.</p>
+        </div>
+        <div class="card">
+          <h3 class="card-title">IR и 9-проходный оптимизатор</h3>
+          <p>Свёртка констант, алгебраические тождества, strength reduction, распространение копий, локальный CSE, оптимизация хвостовой рекурсии (TCO), удаление мёртвого кода.</p>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Бэкенды и встроенный линкер</h3>
+          <p>Прямая генерация машинного кода x86-64, x86-32 и ARM64 и встроенные писатели PE32+, DLL (с <code>.reloc</code>), ELF32/ELF64, <code>.so</code>, UEFI и Multiboot 1+2.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Global Search Modal -->
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Поиск по документации">
+    <div class="modal">
+      <div class="modal-search-head">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="global-search-input" type="search" placeholder="Поиск по языку, stdlib модулям, функциям и примерам...">
+        <span class="search-kbd">Esc</span>
+      </div>
+      <div id="global-search-results" class="modal-results"></div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-col">
+        <h4>ULang++ 2.4.4</h4>
+        <p style="font-size:14px;margin:0;line-height:1.6">Статически типизированный системный язык программирования с нативным AOT-компилятором, встроенным линкером и стандартной библиотекой без libc.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Документация</h4>
+        <ul>
+          <li><a href="language.html">Спецификация языка</a></li>
+          <li><a href="stdlib.html">Стандартная библиотека</a></li>
+          <li><a href="examples.html">Примеры программ</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Инструменты</h4>
+        <ul>
+          <li><a href="cli.html">CLI и флаги сборки</a></li>
+          <li><a href="cli.html#pkg">Пакеты ulang-lib</a></li>
+          <li><a href="osdev.html">Bare-metal и UEFI</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Репозиторий</h4>
+        <ul>
+          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub ULang++</a></li>
+          <li><a href="https://github.com/ulangpp/ULang-/blob/master/LICENSE" target="_blank" rel="noopener">Лицензия Apache-2.0</a></li>
+          <li><a href="https://github.com/ulangpp/ULang-/blob/master/CHANGELOG.md" target="_blank" rel="noopener">История изменений</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+      <span>Документация для GitHub Pages</span>
+    </div>
+  </footer>
+
+  <script src="assets/js/stdlib-data.js"></script>
+  <script src="assets/js/examples-data.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

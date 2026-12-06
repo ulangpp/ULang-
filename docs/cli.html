@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CLI, сборка и кросс-компиляция — ULang++ 2.4.4</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script>(function(){var t=localStorage.getItem("ulang-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div class="top-strip">
+    <div class="top-strip-inner">
+      <div class="strip-links">
+        <a href="index.html">ULang++</a>
+        <a href="language.html">Спецификация языка</a>
+        <a href="stdlib.html">Stdlib (85+ модулей)</a>
+        <a href="examples.html">Примеры программ</a>
+        <a href="cli.html" class="active">CLI и компилятор</a>
+        <a href="osdev.html">OS Dev &amp; UEFI</a>
+      </div>
+      <div class="strip-meta">
+        <span class="version-pill">Версия 2.4.4 AOT</span>
+        <a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.svg" alt="ULang++" width="38" height="38">
+        <span>ULang++<span class="brand-sub">Docs &amp; Stdlib</span></span>
+      </a>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="index.html">Главная</a>
+        <a href="language.html">Язык</a>
+        <a href="stdlib.html">Библиотеки</a>
+        <a href="examples.html">Примеры</a>
+        <a href="cli.html" class="active">CLI</a>
+        <a href="osdev.html">OS Dev</a>
+      </nav>
+      <div class="header-actions">
+        <button class="search-trigger" type="button" data-open-search>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Поиск</span>
+          <span class="search-kbd">Ctrl+K</span>
+        </button>
+        <button class="theme-toggle" type="button" data-theme-toggle>Тёмная</button>
+        <button class="mobile-menu-btn" type="button" data-mobile-menu aria-label="Меню">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="page-banner">
+    <div class="page-banner-inner">
+      <div class="breadcrumb"><a href="index.html">Главная</a> <span>/</span> <span>CLI и компилятор</span></div>
+      <h1>Интерфейс командной строки, таргеты и сборка</h1>
+      <p>Полное руководство по утилитам <code>ulang++</code> (<code>u++</code>, <code>upp</code>), кросс-компиляции на 12 платформ, сборке из исходников и пакетному менеджеру <code>ulang-lib</code>.</p>
+    </div>
+  </section>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="Оглавление CLI">
+      <div class="sidebar-group-title">CLI Toolchain</div>
+      <ul class="sidebar-nav">
+        <li><a href="#install">Установка и сборка компилятора</a></li>
+        <li><a href="#commands">Команды ulang++</a></li>
+        <li><a href="#targets">Целевые платформы и архитектуры</a></li>
+        <li><a href="#dll">Сборка DLL / Shared Library</a></li>
+        <li><a href="#pkg">Менеджер пакетов ulang-lib</a></li>
+        <li><a href="#pipeline">Конвейер компиляции</a></li>
+      </ul>
+    </aside>
+
+    <main class="docs-content">
+      <section class="doc-section" id="install">
+        <h2>Установка и сборка из исходников</h2>
+        <p>Компилятор ULang++ написан на C++17 без сторонних зависимостей (требуется только компилятор C++17, например <code>g++</code>). После сборки создаются три идентичных бинарника: <code>ulang++</code>, <code>u++</code> и <code>upp</code>.</p>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">powershell — Windows</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="powershell"># 1. Сборка компилятора и модульных тестов
+powershell -ExecutionPolicy Bypass -File compiler/build.ps1
+.\compiler\build\ulang_tests.exe
+
+# 2. Сборка графического инсталлятора Windows (опционально)
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
+Start-Process .\ULangSetup.exe -Verb RunAs</pre>
+        </div>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Linux</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># Сборка компилятора, libulang.so и прогон тестов
+make -C compiler all lib test
+
+# Сборка .so модулей стандартной библиотеки в result/std/
+bash scripts/build_std_so.sh</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="commands">
+        <h2>Команды <code>ulang++</code></h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Команда</th><th>Синтаксис</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><code>build</code></td><td><code>ulang++ build [options] &lt;file.upp&gt;</code></td><td>Компиляция в нативный исполняемый файл, DLL/SO, EFI или Multiboot ELF</td></tr>
+              <tr><td><code>run</code></td><td><code>ulang++ run &lt;file.upp&gt;</code></td><td>Компиляция во временный бинарник и немедленный запуск</td></tr>
+              <tr><td><code>check</code></td><td><code>ulang++ check &lt;file.upp&gt;</code></td><td>Быстрая проверка синтаксиса и типов без генерации бинарника</td></tr>
+              <tr><td><code>ir</code></td><td><code>ulang++ ir &lt;file.upp&gt;</code></td><td>Вывод промежуточного представления (IR) после понижения</td></tr>
+              <tr><td><code>parse</code></td><td><code>ulang++ parse &lt;file.upp&gt;</code></td><td>Разбор файла и вывод абстрактного синтаксического дерева (AST)</td></tr>
+              <tr><td><code>lex</code></td><td><code>ulang++ lex [--dump] &lt;file.upp&gt;</code></td><td>Токенизация исходника (<code>--dump</code> выводит сырой формат)</td></tr>
+              <tr><td><code>version</code></td><td><code>ulang++ version</code> / <code>--version</code></td><td>Печать версии компилятора (<code>ULang++ 2.4.4</code>)</td></tr>
+              <tr><td><code>--help-all</code></td><td><code>ulang++ --help-all</code></td><td>Полная встроенная справка по всем флагам и таргетам</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Флаги команды <code>build</code></h3>
+        <ul>
+          <li><code>-o &lt;output&gt;</code> — имя выходного файла.</li>
+          <li><code>--target &lt;target&gt;</code> — целевая платформа (см. таблицу ниже).</li>
+          <li><code>--arch &lt;arch&gt;</code> — архитектура процессора: <code>x86_64</code> (по умолчанию), <code>x86_32</code> (или <code>i386</code>), <code>arm64</code> (или <code>aarch64</code>).</li>
+          <li><code>--gui</code> — сборка Windows-приложения с подсистемой GUI (без консольного окна).</li>
+          <li><code>--dll</code> / <code>--shared</code> — сборка разделяемой библиотеки (<code>.dll</code> на Windows, <code>.so</code> на Linux).</li>
+          <li><code>--efi</code> — сборка загрузочного UEFI-приложения (<code>EFI_APPLICATION</code>).</li>
+          <li><code>--multiboot</code> — сборка Multiboot 1+2 ELF32-образа для ядер ОС.</li>
+          <li><code>--freestanding</code> — сборка без стандартного рантайма и CRT.</li>
+        </ul>
+      </section>
+
+      <section class="doc-section" id="targets">
+        <h2>Целевые платформы и архитектуры</h2>
+        <p>Встроенный линкер генерирует бинарные форматы напрямую, поэтому вы можете компилировать под Linux, Windows, ARM64, UEFI и Multiboot с любой хост-машины без установки кросс-тулчейнов.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Значение <code>--target</code></th><th>Формат</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><code>windows/amd64</code></td><td>PE32+ (x86-64)</td><td>Исполняемые файлы Windows 64-bit и DLL</td></tr>
+              <tr><td><code>windows/arm64</code></td><td>PE32+ (ARM64)</td><td>Исполняемые файлы Windows on ARM64</td></tr>
+              <tr><td><code>linux/amd64</code></td><td>ELF64 (x86-64)</td><td>Статические и динамические бинарники Linux x86-64</td></tr>
+              <tr><td><code>linux/arm64</code></td><td>ELF64 (AArch64)</td><td>Бинарники Linux ARM64 (серверы, Raspberry Pi, SBC)</td></tr>
+              <tr><td><code>windows/amd64/efi</code></td><td>PE32+ EFI</td><td>UEFI-приложение x86-64 (<code>bootx64.efi</code>)</td></tr>
+              <tr><td><code>windows/arm64/efi</code></td><td>PE32+ EFI ARM64</td><td>UEFI-приложение ARM64 (<code>bootaa64.efi</code>)</td></tr>
+              <tr><td><code>linux/amd64/multiboot</code></td><td>ELF32 + Multiboot 1+2</td><td>Ядро ОС x86-64 с трамплином в Long Mode для QEMU/GRUB</td></tr>
+              <tr><td><code>linux/arm64/multiboot</code></td><td>ELF64 Kernel</td><td>Bare-metal образ ядра ARM64</td></tr>
+              <tr><td><code>linux/amd64/freestanding</code></td><td>Freestanding ELF</td><td>Автономный бинарник Linux x86-64 без stdlib/CRT</td></tr>
+              <tr><td><code>linux/arm64/freestanding</code></td><td>Freestanding ELF</td><td>Автономный бинарник Linux ARM64 без stdlib/CRT</td></tr>
+              <tr><td><code>windows/amd64/freestanding</code></td><td>Freestanding PE</td><td>Автономный PE x86-64 без stdlib/CRT</td></tr>
+              <tr><td><code>windows/arm64/freestanding</code></td><td>Freestanding PE</td><td>Автономный PE ARM64 без stdlib/CRT</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Примеры кросс-компиляции</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># Linux ELF64 с Windows-машины
+ulang++ build --target linux/amd64 -o server app.upp
+
+# Linux ARM64
+ulang++ build --target linux/arm64 -o agent_arm64 agent.upp
+
+# 32-битный ELF32 (x86_32)
+ulang++ build --arch x86_32 --target linux/amd64 -o app32 app.upp
+
+# Windows GUI без консольного окна
+ulang++ build --gui -o notepad.exe gui_app.upp</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="dll">
+        <h2>Сборка DLL и разделяемых библиотек (<code>--dll</code>)</h2>
+        <p>При передаче флага <code>--dll</code> (или выходного файла <code>*.dll</code> / <code>*.so</code>) компилятор экспортирует все функции и константы модуля, помеченные ключевым словом <code>pub</code>. На Windows генерируется полноценный PE32+ DLL с таблицей экспортов (EAT), базовыми релокациями (<code>.reloc</code>) и точкой входа <code>DllMain</code>.</p>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Сборка и использование DLL/.so</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># Компиляция библиотеки на Windows и Linux
+ulang++ build --dll -o math_ext.dll math_ext.upp
+ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="pkg">
+        <h2>Пакетный менеджер <code>ulang-lib</code> (<code>ulang.pkg</code>)</h2>
+        <p>В каталоге <code>tools/lib_installer.upp</code> поставляется нативный установщик библиотек <code>ulang-lib</code>. Он устанавливает пакеты с файлом манифеста <code>ulang.pkg</code> в системный путь <code>ProgramData/ULangLibs/libs/</code> (Windows) или <code>/var/lib/ULangLibs/libs/</code> (Linux), чтобы их можно было подключать через <code>use my_pkg</code> из любого проекта.</p>
+        <div class="code-block">
+          <div class="code-header"><span class="code-lang">bash — Манифест ulang.pkg и команды ulang-lib</span><button class="copy-btn" type="button"><span>Копировать</span></button></div>
+          <pre data-lang="bash"># Сборка утилиты ulang-lib
+ulang++ build -o ulang-lib tools/lib_installer.upp
+
+# Пример файла ulang.pkg:
+# name = my_pkg
+# version = 1.2.3
+# entry = my_pkg.upp
+
+ulang-lib install ./my_pkg_dir
+ulang-lib list
+ulang-lib uninstall my_pkg</pre>
+        </div>
+      </section>
+
+      <section class="doc-section" id="pipeline">
+        <h2>Внутренний конвейер компилятора</h2>
+        <ol>
+          <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — токенизация с учётом <code>INDENT</code>/<code>DEDENT</code>, BOM, Windows/Unix переводов строк и f-строк.</li>
+          <li><strong>Parser</strong> (<code>compiler/src/parser/</code>) — построение AST, поддержка единых конструкций со скобками и отступами.</li>
+          <li><strong>Module Resolver</strong> (<code>compiler/src/mod/</code>) — разрешение <code>std.*</code>, локальных файлов, DLL/SO и пакетов <code>ULangLibs</code>.</li>
+          <li><strong>Typechecker</strong> (<code>compiler/src/typecheck/</code>) — проверка типов, <code>const</code>, union-сужение, перегрузки, сигнатуры встроенных и внешних модулей.</li>
+          <li><strong>IR Lowering &amp; Optimizer</strong> (<code>compiler/src/ir/</code>) — понижение AST в трёхадресный IR, мономорфизация дженериков, раскрутка деструкторов/<code>defer</code>, проверка границ списков и 9-проходная оптимизация.</li>
+          <li><strong>Codegen &amp; Linker</strong> (<code>compiler/src/codegen/</code>, <code>compiler/src/link/</code>) — генерация машинного кода x64 / x86 / ARM64 и прямая запись PE32+ / ELF / EFI / Multiboot с потокобезопасным аллокатором кучи <code>heap_helpers.h</code>.</li>
+        </ol>
+      </section>
+    </main>
+  </div>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Поиск по документации">
+    <div class="modal">
+      <div class="modal-search-head">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="global-search-input" type="search" placeholder="Поиск по языку, stdlib модулям, функциям и примерам...">
+        <span class="search-kbd">Esc</span>
+      </div>
+      <div id="global-search-results" class="modal-results"></div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-col">
+        <h4>ULang++ 2.4.4</h4>
+        <p style="font-size:14px;margin:0;line-height:1.6">Один бинарник компилятора для Windows, Linux, ARM64, UEFI и ядер ОС.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Документация</h4>
+        <ul>
+          <li><a href="language.html">Спецификация языка</a></li>
+          <li><a href="stdlib.html">Стандартная библиотека</a></li>
+          <li><a href="examples.html">Примеры программ</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Инструменты</h4>
+        <ul>
+          <li><a href="cli.html">CLI и флаги сборки</a></li>
+          <li><a href="osdev.html">Bare-metal и UEFI</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Репозиторий</h4>
+        <ul>
+          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub ULang++</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+      <span><a href="osdev.html" style="color:var(--py-gold)">Далее: OS Dev &amp; UEFI</a></span>
+    </div>
+  </footer>
+
+  <script src="assets/js/stdlib-data.js"></script>
+  <script src="assets/js/examples-data.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

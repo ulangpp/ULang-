@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Примеры программ — ULang++ 2.4.4</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script>(function(){var t=localStorage.getItem("ulang-docs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div class="top-strip">
+    <div class="top-strip-inner">
+      <div class="strip-links">
+        <a href="index.html">ULang++</a>
+        <a href="language.html">Спецификация языка</a>
+        <a href="stdlib.html">Stdlib (85+ модулей)</a>
+        <a href="examples.html" class="active">Примеры программ</a>
+        <a href="cli.html">CLI и компилятор</a>
+        <a href="osdev.html">OS Dev &amp; UEFI</a>
+      </div>
+      <div class="strip-meta">
+        <span class="version-pill">Версия 2.4.4 AOT</span>
+        <a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.svg" alt="ULang++" width="38" height="38">
+        <span>ULang++<span class="brand-sub">Docs &amp; Stdlib</span></span>
+      </a>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="index.html">Главная</a>
+        <a href="language.html">Язык</a>
+        <a href="stdlib.html">Библиотеки</a>
+        <a href="examples.html" class="active">Примеры</a>
+        <a href="cli.html">CLI</a>
+        <a href="osdev.html">OS Dev</a>
+      </nav>
+      <div class="header-actions">
+        <button class="search-trigger" type="button" data-open-search>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>Поиск</span>
+          <span class="search-kbd">Ctrl+K</span>
+        </button>
+        <button class="theme-toggle" type="button" data-theme-toggle>Тёмная</button>
+        <button class="mobile-menu-btn" type="button" data-mobile-menu aria-label="Меню">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="page-banner">
+    <div class="page-banner-inner">
+      <div class="breadcrumb"><a href="index.html">Главная</a> <span>/</span> <span>Примеры программ</span></div>
+      <h1>Библиотека примеров программ на ULang++</h1>
+      <p>33 готовые, структурированные программы с командами запуска и ожидаемым выводом: от базового синтаксиса и алгоритмов до криптографии, TCP/HTTP, SQLite3, многопоточности и ядра ОС.</p>
+    </div>
+  </section>
+
+  <main class="section">
+    <div class="container">
+      <div class="toolbar">
+        <div class="search-row">
+          <div class="input-wrap">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="examples-search" class="search-input" type="search" placeholder="Поиск по примерам: quicksort, tco, sqlite3, tcp, kernel, defer, chacha20...">
+          </div>
+          <span id="examples-count" class="badge gold"></span>
+        </div>
+        <div class="filter-pills">
+          <button class="pill active" type="button" data-ex-cat="all">Все программы (33)</button>
+          <button class="pill" type="button" data-ex-cat="basics">Основы и алгоритмы</button>
+          <button class="pill" type="button" data-ex-cat="oop">ООП, Generics, RAII</button>
+          <button class="pill" type="button" data-ex-cat="data">Данные и структуры</button>
+          <button class="pill" type="button" data-ex-cat="security">Крипто, файлы, SQLite3</button>
+          <button class="pill" type="button" data-ex-cat="network">Сеть, Async, Потоки</button>
+          <button class="pill" type="button" data-ex-cat="osdev">Bare-metal и UEFI</button>
+        </div>
+      </div>
+
+      <div id="examples-container" class="example-grid"></div>
+    </div>
+  </main>
+
+  <div id="search-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Поиск по документации">
+    <div class="modal">
+      <div class="modal-search-head">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="global-search-input" type="search" placeholder="Поиск по языку, stdlib модулям, функциям и примерам...">
+        <span class="search-kbd">Esc</span>
+      </div>
+      <div id="global-search-results" class="modal-results"></div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-col">
+        <h4>ULang++ 2.4.4</h4>
+        <p style="font-size:14px;margin:0;line-height:1.6">Все примеры готовы к сборке и запуску через <code>ulang++ run</code> или <code>ulang++ build</code>.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Документация</h4>
+        <ul>
+          <li><a href="language.html">Спецификация языка</a></li>
+          <li><a href="stdlib.html">Стандартная библиотека</a></li>
+          <li><a href="examples.html">Примеры программ</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Инструменты</h4>
+        <ul>
+          <li><a href="cli.html">CLI и флаги сборки</a></li>
+          <li><a href="osdev.html">Bare-metal и UEFI</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Репозиторий</h4>
+        <ul>
+          <li><a href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">GitHub ULang++</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+      <span><a href="index.html" style="color:var(--py-gold)">На главную</a></span>
+    </div>
+  </footer>
+
+  <script src="assets/js/stdlib-data.js"></script>
+  <script src="assets/js/examples-data.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>
