@@ -1,411 +1,539 @@
-# ULang++uage Specification & Reference
+# ULang++ Language Specification
 
-ULang++ is a statically typed, memory-safe systems automation language. It combines clean scripting syntax with static analysis, fast bytecode VM execution, multi-tier JIT acceleration, and capability-based sandboxing.
+[English](language_EN.md) | [Русский](language_RU.md)
+
+ULang++ is a statically-typed systems programming language with a native AOT compiler written in C++. It supports bare-metal OS development, native binary compilation (PE32+, ELF32/ELF64, UEFI), and includes a built-in standard library.
 
 ---
 
-## 1. Program Structure & Syntax
+## 1. Program Structure
 
-A program is a sequence of statements.
-- **Statement Termination**: Statements terminate with a semicolon (`;`).
-- **Block Enclosure**: Blocks may be enclosed either in canonical curly braces (`{ ... }`) or with a colon (`:`) followed by an indented suite.
-- **Comments**: Single-line comments start with `//`. Multi-line comments use `/* ... */`.
+A ULang++ program consists of statements. The language supports two block syntaxes:
+- Curly braces: `{ ... }`
+- Indentation with colon: `:` + 4 spaces (Python-like)
 
-```ulang++
+### Examples
+
+```ulang
 use std.math
 
-// Canonical brace syntax
-fn calculate(r: float) -> float {
-    if r <= 0.0 {
-        return 0.0
-    }
+// Brace syntax
+func area(r: float) -> float {
     return math.PI * r * r
 }
 
-// Colon and indentation syntax is also supported
-fn greeting(name: string) {
-    if len(name) == 0 {
+// Indentation syntax
+func greeting(name: string):
+    if len(name) == 0:
         println("Hello, Guest!")
-    }
-    else {
+    else:
         println("Hello, " + name + "!")
-    }
-}
 ```
 
-### Module Imports
-Modules are imported using `use`:
-- `use std.math;` — imports a standard library module under its namespace `math`.
-- `use "./utils.al";` — imports a relative local file.
-- All imported declarations are statically checked against the importing program.
+### Comments
+- Single-line: `// comment`
+- Multi-line: `/* comment */`
 
 ---
 
-## 2. Type System
+## 2. Variables and Types
 
-ULang++ enforces **strict static typing** with bidirectional inference. Implicit narrowing, widening, or silent coercion is strictly prohibited.
+### Variable Declaration
+
+```ulang
+// Explicit type annotation
+x: int = 42
+y: float = 3.14
+name: string = "ULang++"
+flag: bool = true
+
+// Type inference (:=)
+value := 100           // int
+msg := "hello"         // string
+items := [1, 2, 3]     // list[int]
+
+// Assignment (doesn't change type)
+x = 50
+```
 
 ### Built-in Types
-- **Primitive types**: `int`, `float`, `string`, `bool`
-- **Unit type**: `void`
-- **Dynamic escape hatch**: `json` (the only dynamically typed value; requires conversion before use in typed contexts)
-- **Nullability**: `T | null` (values of type `T` cannot be `null` unless explicitly typed as nullable)
-- **Collections**: `list[T]`, `map[K, V]`
-- **Functions**: `func`
-- **Errors**: `error`
-- **User-defined**: `struct`, `class`, `enum`, `interface`
 
-### Variable Declarations & Immutability
-```ulang++
-// Explicit typing
-count: int = 10
-price: float = 99.95
-name: string = "ULang++"
-active: bool = true
+- `int` — 64-bit integer
+- `float` — floating-point number
+- `string` — UTF-8 string
+- `bool` — boolean value (`true`, `false`)
+- `null` — absence of value
+- `list[T]` — dynamic array (e.g., `list[int]`)
+- `map[K, V]` — associative array (e.g., `map[string, int]`)
+- `func` — function type
 
-// Type inference (inferred once at compile time, never becomes dynamic)
-ratio := 1.75             // float
-items := ["apple", "pear"] // list[string]
+### Union Types
 
-// Shadowing is rejected at compile time:
-// count: int = 20;        // ERROR: variable 'count' already declared
-count = 20                // OK: variable assignment
+```ulang
+// Variable can be int or string
+data: int | string = "text"
+
+// Nullable type
+value: int | null = null
 ```
 
-### Strict Type Arithmetic
-Numbers do not coerce silently:
-```ulang++
-a: int = 5
-b: float = 2.5
+### Const and Constexpr
 
-// c := a + b;             // ERROR: operator '+' cannot be applied to int and float
-c := float(a) + b         // OK: 7.5
-quotient := float(a) / 2.0// Float division: 2.5
-int_div := a / 2          // Integer division truncates towards zero: 2
-```
+```ulang
+// Constant (cannot be reassigned)
+const MAX_SIZE: int = 100
 
-### Null-Safety & Type Narrowing
-```ulang++
-maybe_user: string | null = null
-
-// Property access directly on nullable types is rejected by type checker
-if maybe_user != null {
-    // Within this block, maybe_user is safely narrowed to string
-    println("User is: " + maybe_user)
-}
+// Compile-time constant (evaluated at compilation)
+constexpr BUFFER_SIZE: int = 1024 * 8
 ```
 
 ---
 
-## 3. Operators
+## 3. Structs and Classes
 
-### Arithmetic & Strings
-- `+`, `-`, `*`, `/`, `%`, `**` (exponentiation).
-- `+` on strings performs concatenation.
+### Structs
 
-### Comparisons & Identity
-- Value equality: `==` and `!=` perform structural value comparison. Comparing incompatible types (e.g. `"1" == 1`) is rejected at compile time.
-- Identity: `===` and `!==` perform strict reference/pointer identity checks.
-- Ordering: `<`, `<=`, `>`, `>=`.
-
-### Boolean Logic
-- Logical AND: `and` or `&&`
-- Logical OR: `or` or `||`
-- Logical NOT: `not` or `!`
-
-### Ranges
-- Half-open range: `a..b` (`[a, b)`): iterates from `a` up to `b - 1` (e.g., `0..3` produces `0, 1, 2`).
-- Inclusive range: `a..=b` (`[a, b]`): iterates from `a` up to and including `b` (e.g., `0..=3` produces `0, 1, 2, 3`).
-
-### Functional Pipelines (`|>`)
-The forward pipe operator `x |> f(...)` evaluates `x` and passes it as the first argument to `f(...)`:
-```ulang++
-val := 10 |> double |> add(5) // add(double(10), 5) -> 25
-```
-
-### Stream Pipelines (`>>`, `>!`, `>>>`, `<<`, `&>>`, `?>>`, `?>>>`)
-ULang++ provides native stream operators for piping data between variables, files, network sockets, and consoles:
-- `data >> "file.log"`: Append content to file or POST payload to URL (`STREAM_APPEND`).
-- `data >! "file.txt"`: Overwrite file with content (`STREAM_OVERWRITE`).
-- `expr >>> var_name`: Stream result directly into an environment variable (`STREAM_VAR`).
-- `var_name << "file.txt"` or `var_name << console`: Stream read from file or stdin (`STREAM_IN`).
-- `data &>> "file.log"`: Non-blocking asynchronous background stream append (`STREAM_ASYNC`).
-- `data &&>> "https://..."`: Asynchronous background stream to network socket (`STREAM_THREAD`).
-- `expr ?>> "errors.log"`: Stream error details to log file if `expr` produces an error.
-- `expr ?>>> err_var`: Capture runtime error into variable of type `error | null` without throwing.
-- Discarding output: piping to `null`, `"/dev/null"`, or `"NUL"` drops stream output silently.
-
-### Membership
-- `item in collection` evaluates whether `item` is an element of a list, map key, or substring.
-
----
-
-## 4. Control Flow
-
-### If / Elif / Else
-Conditions must strictly evaluate to `bool` (no "truthy/falsy" values):
-```ulang++
-if score >= 90 {
-    println("Grade: A")
-} elif score >= 75 {
-    println("Grade: B")
-} else {
-    println("Grade: C")
-}
-```
-
-### Loops: For & While
-```ulang++
-// Iterating ranges
-for i in 0..5 {
-    if i == 2 {
-        continue
-    }
-    println(i)
-}
-
-// Iterating collections
-names := ["Alice", "Bob", "Charlie"]
-for name in names {
-    println("Hello, " + name)
-}
-
-// While loop
-counter := 3
-while counter > 0 {
-    counter = counter - 1
-}
-```
-
----
-
-## 5. Functions, Closures, and Async/Await
-
-### Function Signatures
-Functions can be declared using `fn` or `func`:
-```ulang++
-pub fn multiply(x: int, y: int = 1) -> int {
-    return x * y
-}
-
-// Void functions (no return value)
-void log_info(msg: string) {
-    println("[INFO] " + msg)
-}
-```
-
-### First-Class Functions and Closures
-```ulang++
-fn make_adder(base: int) -> func {
-    fn add(n: int) -> int {
-        return base + n
-    }
-    return add
-}
-
-add10 := make_adder(10)
-assert add10(5) == 15
-```
-
-### Cooperative Async / Await Parity
-Both the Bytecode VM and reference Interpreter provide complete parity for `async` function definitions and `await` expressions:
-```ulang++
-async fn fetch_status(endpoint: string) -> string {
-    return "200 OK from " + endpoint
-}
-
-status := await fetch_status("https://api.ulang++.org")
-assert status == "200 OK from https://api.ulang++.org"
-```
-
-### Background Execution (`@ba`, `@threads`)
-- Spawning background worker tasks:
-```ulang++
-ba(timeout=5s) {
-    println("Background calculation running")
-}
-```
-- Multi-threaded execution pools:
-```ulang++
-threads 4 {
-    println("Running across worker pool")
-}
-```
-
----
-
-## 6. Structs, Classes, and Interfaces
-
-### Structs (Lightweight Value Types)
-```ulang++
+```ulang
 struct Point {
     x: int
     y: int = 0
 }
 
 p := Point(10, 20)
-p.x = 15
-assert p.x == 15
+println(p.x)
 ```
 
-### Classes and Single Inheritance
-```ulang++
-class Account {
-    pub owner: string
-    private balance: float = 0.0
+### Classes and Inheritance
 
-    pub fn deposit(amount: float) -> void {
-        self.balance = self.balance + amount
-    }
+```ulang
+class Animal {
+    pub name: string
 
-    pub fn get_balance() -> float {
-        return self.balance
+    pub func speak() -> string {
+        return "..."
     }
 }
 
-class PremiumAccount extends Account {
-    pub bonus_rate: float = 0.05
-
-    pub fn deposit_with_bonus(amount: float) -> void {
-        bonus := amount * self.bonus_rate
-        super.deposit(amount + bonus)
+class Dog extends Animal {
+    pub func speak() -> string {
+        return "Woof!"
     }
 }
 
-acc := PremiumAccount("Alice", 100.0, 0.1)
-acc.deposit_with_bonus(100.0)
-assert acc.get_balance() == 210.0
+dog := Dog("Buddy")
+println(dog.speak())
 ```
 
-### Enums & Pattern Matching
-```ulang++
-enum OrderStatus {
-    Pending,
-    Processing = 1,
-    Shipped,
-    Delivered,
+### Destructors
+
+```ulang
+struct Buffer {
+    data: int | null = null
+
+    func ~Buffer(self: Buffer) {
+        if self.data != null {
+            mem.free(self.data)
+        }
+    }
+}
+```
+
+---
+
+## 4. Functions
+
+### Function Declaration
+
+```ulang
+// Simple function
+func add(a: int, b: int) -> int {
+    return a + b
 }
 
-status := OrderStatus.Shipped
-match status {
-    case OrderStatus.Pending {
-        println("Awaiting payment")
+// Function with default parameter
+func greet(name: string, prefix: string = "Hello") -> string {
+    return prefix + ", " + name
+}
+
+// Public function (exported from module)
+pub func public_func() -> int {
+    return 42
+}
+```
+
+### Generics
+
+```ulang
+func identity[T](x: T) -> T {
+    return x
+}
+
+i := identity(42)       // identity_int
+s := identity("text")   // identity_string
+```
+
+### Function Overloading
+
+```ulang
+func process(x: int) -> string {
+    return "int: " + string(x)
+}
+
+func process(x: string) -> string {
+    return "string: " + x
+}
+```
+
+### Function Pointers
+
+```ulang
+func add(a: int, b: int) -> int {
+    return a + b
+}
+
+f := add
+result := f(10, 20)
+```
+
+---
+
+## 5. Control Flow
+
+### If / Elif / Else
+
+```ulang
+if score >= 90 {
+    println("Excellent")
+} elif score >= 75 {
+    println("Good")
+} else {
+    println("Satisfactory")
+}
+```
+
+### Loops
+
+```ulang
+// For with half-open range [1, 10)
+for i in 1..10 {
+    println(i)
+}
+
+// For with inclusive range [1, 10]
+for i in 1..=10 {
+    println(i)
+}
+
+// For over collection
+items := ["a", "b", "c"]
+for item in items {
+    println(item)
+}
+
+// While
+while condition {
+    // ...
+}
+
+// Loop (infinite)
+loop {
+    if should_break {
+        break
     }
-    case OrderStatus.Shipped {
-        println("Item is in transit")
+}
+
+// Continue
+for i in 0..10 {
+    if i == 5 {
+        continue
+    }
+    println(i)
+}
+```
+
+### Match
+
+```ulang
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+c := Color.Red
+match c {
+    case Color.Red {
+        println("Red")
+    }
+    case Color.Green {
+        println("Green")
     }
     else {
-        println("Status updated")
+        println("Other")
     }
 }
 ```
 
-### Interfaces (Structural Polymorphism)
-```ulang++
-interface Notifier {
-    fn notify(msg: string) -> bool
+---
+
+## 6. Operators
+
+### Arithmetic
+- `+`, `-`, `*`, `/`, `%` (modulo)
+- `**` (power)
+
+### Comparison
+- `==` — structural equality
+- `===` — strict equality (identity)
+- `!=`, `<`, `<=`, `>`, `>=`
+
+### Logical
+- `and`, `or`, `not`
+
+### Bitwise
+- `&`, `|`, `^`, `~`, `<<`, `>>`
+
+### Other
+- `..` — half-open range `[a, b)`
+- `..=` — inclusive range `[a, b]`
+- `|` — union types
+
+---
+
+## 7. Error Handling
+
+### Creating Errors
+
+```ulang
+err("Error message", code=1)
+```
+
+### Error Capture
+
+```ulang
+func safe_div(a: int, b: int) -> int {
+    if b === 0 {
+        err("Division by zero", code=1)
+        return 0
+    }
+    return a / b
 }
 
-class EmailSender {
-    pub fn notify(msg: string) -> bool {
-        println("Email sent: " + msg)
+failure: error | null = null
+safe_div(10, 0) ?>>> failure
+
+if failure != null {
+    println("Error: " + failure.msg)
+}
+```
+
+### Try / Catch / Finally
+
+```ulang
+try {
+    // code that may raise an error
+} catch (e) {
+    // error handling
+} finally {
+    // always executed
+}
+```
+
+### Throw
+
+```ulang
+func validate(x: int) {
+    if x < 0 {
+        throw "x must be positive"
+    }
+}
+```
+
+---
+
+## 8. Modules and Imports
+
+### Importing Modules
+
+```ulang
+use std.math
+use std.crypto
+use std.json
+
+// Import with alias
+use std.path as p
+
+// Relative import
+use "./local_module.upp"
+```
+
+### Public Exports
+
+```ulang
+// Public function (exported from module)
+pub func exported_func() -> int {
+    return 42
+}
+
+// Private function (not exported)
+func private_func() -> int {
+    return 10
+}
+```
+
+---
+
+## 9. Built-in Functions
+
+### I/O
+- `print(...)` — output without newline
+- `println(...)` — output with newline
+- `input(prompt?)` — console input
+
+### Strings
+- `len(s)` — string length
+- `string(x)` — convert to string
+- `int(x)` — convert to int
+- `float(x)` — convert to float
+
+### Collections
+- `len(list)` — list length
+- `append(list, elem)` — append element
+- `push(list, elem)` — push to end
+- `pop(list)` — pop last element
+
+### Math
+- `abs(x)` — absolute value
+- `min(a, b)` — minimum
+- `max(a, b)` — maximum
+
+### System
+- `sleep(ms)` — sleep in milliseconds
+- `exit(code)` — exit program
+
+---
+
+## 10. Decorators
+
+```ulang
+@deprecated
+func old_func() -> int {
+    return 0
+}
+
+@version("1.0")
+class MyClass {
+    // ...
+}
+```
+
+---
+
+## 11. Interfaces
+
+```ulang
+interface Writer {
+    func write(data: string) -> bool
+}
+
+class FileWriter {
+    pub func write(data: string) -> bool {
+        // implementation
         return true
     }
 }
 
-sender: Notifier = EmailSender()
-sender.notify("System alert")
+w: Writer = FileWriter()
+w.write("hello")
 ```
 
 ---
 
-## 7. Error Handling & Stream Pipelines
+## 12. Compilation Targets
 
-ULang++ uses explicit error values instead of uncontrolled stack unwinding.
+### Target Platforms
 
-### Error Creation & Capture
-- Use `err(message, code=...)` to raise an error value.
-- Use `expr ?>>> target` to capture errors into an `error | null` variable without aborting the program:
+- `windows/amd64` — PE32+ exe (default on Windows)
+- `linux/amd64` — ELF64 (default on Linux)
+- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
+- `efi` — UEFI application
+- `raw` / `bin` — raw binary
 
-```ulang++
-use std.io
+### Architectures
 
-failure: error | null = null
-content := io.read_file("nonexistent.log") ?>>> failure
+- `x86_64` (default)
+- `x86_32` / `i386`
+- `arm64` / `aarch64`
 
-if failure != null {
-    println("Failed with code: " + string(failure.code))
-    println("Message: " + failure.msg)
+### DLL Compilation
+
+```bash
+ulang++ build --dll -o mylib.dll mylib.upp
+```
+
+---
+
+## 13. Bare-metal Development
+
+ULang++ supports bare-metal OS development with Ring-0 intrinsics:
+
+```ulang
+use std.cpu
+use std.mem
+use std.idt
+
+func kernel_main() {
+    println("Hello from ring 0")
+    cpu.cli()
+    cpu.hlt()
 }
 ```
 
-### Error Stream Redirection
-- `expr ?>> "errors.log"` redirects runtime error output directly to a file or stream.
-- Built-in error inspection functions: `is_permission_error(e)`, `io.is_permission_error(e)`.
+Supported intrinsics:
+- `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`, `cpu.pause()`
+- `cpu.in8(port)`, `cpu.out8(port, val)`
+- `cpu.read_cr0()`, `cpu.write_cr0(val)`
+- `cpu.lidt(addr)`, `cpu.iret()`
+- and more
 
 ---
 
-## 8. Global Built-in Functions & Variables
+## 14. Limitations
 
-Global built-ins are always available without importing any module:
-
-### I/O & Inspection
-- `print(...args) -> string`: prints arguments separated by spaces.
-- `println(...args) -> string`: prints arguments with trailing newline.
-- `input(prompt?: string) -> string`: reads line from standard input.
-- `len(x) -> int`: rune length of strings, elements count in lists/maps, byte count in blobs.
-- `type(x) -> string` / `typeof(x) -> string`: returns type name string (`"int"`, `"float"`, `"string"`, `"bool"`, `"list"`, `"map"`, `"func"`, `"null"`).
-
-### Explicit Type Constructors
-- `int(x) -> int`, `float(x) -> float`, `string(x) -> string`, `bool(x) -> bool`, `list(x) -> list`.
-
-### Collection Operations
-- `append(list, elem) -> list`: returns new list with appended element.
-- `push(list, elem) -> list`: in-place element push.
-- `pop(list) -> any`: pops and returns last element (or `null` if empty). Also available under `use std.list; list.pop(list)`.
-- `keys(map) -> list[string]`: list of dictionary keys.
-- `values(map) -> list[any]`: list of dictionary values.
-- `range(start, end, step? = 1) -> list[int]`: list of integers from `start` to `end`.
-
-### Math & Strings
-- `abs(x)`, `min(a, b)`, `max(a, b)`.
-- `str_trim(s)`, `str_upper(s)`, `str_lower(s)`, `str_contains(s, sub)`, `str_starts_with(s, prefix)`, `str_ends_with(s, suffix)`, `str_split(s, sep)`, `str_replace(s, old, new)`.
-
-### JSON Helpers (Zero-import)
-- `json_encode(val) -> string`: serializes a ULang++ value to compact JSON.
-- `json_decode(str) -> json`: parses a JSON string into a dynamic `json` value.
-- `json_prettify(val) -> string`: formats a ULang++ value as indented JSON.
-- `json_query(json, query) -> json`: queries a JSON document using dot/index path notation.
-*(For modular access, `use std.json;` provides `json.parse`, `json.encode` / `json.stringify`, `json.prettify`, `json.query`, and `json.validate`.)*
-
-### Process Execution
-- `sleep(ms: int | float)`: pause current thread.
-- `exit(code?: int)`: exit program with status code.
-- `time_now() -> string`: returns current UTC timestamp in RFC3339 format.
-- `exec(cmd_str) -> string`: executes host shell command (requires `--allow-run`).
-
-> [!NOTE]
-> Environment access is not global; import `std.env` and call `env.get_env(name)` and `env.set_env(name, val)`.
-> Former global aliases (such as `read_file`, `write_file`, `file_exists`, `uuid`, `sha256`, `cpu_count`, etc.) have been removed to preserve strict module boundaries and security capabilities; import them explicitly via `use std.io;`, `use std.crypto;`, `use std.process;`, and `use std.env;`. Calling removed aliases produces compile-time deprecation diagnostics.
-
-### Special Runtime Variables (Dunders)
-- `__file__`: absolute path to current source file.
-- `__dir__` / `__dirname__`: directory of current file.
-- `__line__`: current source line number.
-- `__name__`: module name or `"__main__"`.
-- `__version__`: ULang++ compiler/runtime version string.
+Currently NOT implemented:
+- Separate linker (no object files, symbol tables, relocations)
+- Mark-sweep GC (exists in runtime/ but not linked)
+- Green-thread scheduler (exists but not linked)
+- Value semantics (`T&` references)
+- Coroutines/atomics (beyond basic async/await)
+- Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems, syscalls, user mode (ring 3)
+- `float` values in `println()`
 
 ---
 
-## 9. Capability-Based Sandboxing
+## 15. Complete Example
 
-ULang++ scripts run by default in a non-permissive sandbox. Operations requiring elevated host resources must be explicitly enabled at invocation:
+```ulang
+use std.math
 
-- Filesystem: `--allow-read[=<path>]`, `--allow-write[=<path>]`
-- Network: `--allow-net[=<host[:port]>]`
-- Subprocesses: `--allow-run[=<cmd>]`
-- Environment: `--allow-env[=<var>]`
-- Native FFI: `--allow-ffi[=<lib>]`
-- Full access: `--allow-all`
+struct Counter {
+    value: int = 0
 
-Attempting an unpermitted operation returns an `error` with code `403` and records an event in the security audit log.
+    func increment(self: Counter) {
+        self.value = self.value + 1
+    }
+}
+
+func main() {
+    counter := Counter()
+    for i in 0..10 {
+        counter.increment()
+    }
+    println("Counter: " + string(counter.value))
+    println("Circle area: " + string(area(5.0)))
+}
+
+func area(r: float) -> float {
+    return math.PI * r * r
+}
+```

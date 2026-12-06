@@ -1,153 +1,322 @@
-# Command-Line Interface (CLI)
+# Command Line Interface (CLI)
 
-Build the CLI binary with:
+[English](cli_EN.md) | [Русский](cli_RU.md)
+
+ULang++ provides an AOT compiler for compiling `.upp` files to native binaries.
+
+---
+
+## Commands
+
 ```bash
-go build -o ulang++ ./compiler/src/cli
-```
-
-## Commands Overview
-
-```text
-ULang++ Programming Language CLI v1.7.9
-
-Usage:
-  ulang++ <command> [arguments]
-
-Commands:
-  run <file.al> [args...]     Run a ULang++ program (Bytecode VM with JIT acceleration)
-  build <file.al> [-o out]    Compile program into a standalone native executable
-        --protect, -p         protect binary: AES-256-GCM encryption + symbol obfuscation
-        --noconsole, --gui    build a GUI application without opening a console window
-        --target os/arch      cross-compile (e.g. linux/amd64, windows/arm64, darwin/arm64)
-        --runtime <file>      use a specific runtime binary for the target
-        --source              embed source instead of bytecode
-        --embed <path>        embed a project file or directory (repeatable)
-  init [name]                 Initialize a new ULang++ project
-  dll <src.c|cpp|al> [-o out] Compile native C/C++ or ULang++ source into a shared library (.dll / .so)
-  test <file.al>              Run test blocks and report PASS/FAIL
-  check <file.al>             Syntax + strict type check (CI friendly)
-  fmt [-w] <file.al>          Format the program (-w rewrites the file in place)
-  repl                        Interactive session
-  targets                     List build targets and which runtimes are installed
-  build-runtimes [--targets a,b] [--out dir] [--tags t]
-                              Build runtimes for cross-compilation (needs the Go toolchain)
-  lsp                         Language Server Protocol daemon for editors
-  version | help
+ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] <file>
+ulang++ run <file>
+ulang++ lex [--dump] <file>
+ulang++ parse <file>
+ulang++ check <file>
+ulang++ ir <file>
+ulang++ lib <cmd> [options]    # install, list, uninstall, init, build
+ulang++ version
 ```
 
 ---
 
-## 1. `ulang++ run`
+## 1. build — Compilation
+
+Compiles a `.upp` source file to a native executable or DLL.
+
+### Syntax
 
 ```bash
-ulang++ run [--vm|--interp|--jit] [capability flags] <file.al> [script args...]
+ulang++ build [-o <output>] [--target <target>] [--arch <arch>] [--gui] [--dll] <file.upp>
 ```
 
-- **Default engine**: Bytecode VM. High-speed register-based VM. If the code uses interpreter-only dynamic features (e.g. dynamic AST streaming), it cleanly falls back with a diagnostic note.
-- `--vm`: Forces the virtual machine. Rejects non-VM constructs with an error code.
-- `--interp`: Forces the reference AST tree-walking interpreter.
-- `--jit`: Enables multi-tier AMD64 JIT compilation for hot loops and functions.
-- Memory limits:
-  - `--max-memory=<size>`: Maximum resident memory (e.g. `128mb`, `1gb`).
-  - `--max-allocation=<size>`: Maximum cumulative memory allocations.
-- Script arguments after `<file.al>` are accessible inside the program via `cli.args()` from `std.cli`.
+### Options
+
+- `-o <output>` — output filename
+- `--target <target>` — target platform
+- `--arch <arch>` — CPU architecture
+- `--gui` / `--no-console` — GUI application without console window (Windows)
+- `--dll` / `--shared` — compile to DLL/SO
+
+### Target Platforms (--target)
+
+- `windows/amd64` — PE32+ exe (default on Windows)
+- `linux/amd64` — ELF64 (default on Linux)
+- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
+- `efi` — UEFI application
+- `raw` / `bin` — raw binary
+
+### Architectures (--arch)
+
+- `x86_64` (default)
+- `x86_32` / `i386`
+- `arm64` / `aarch64`
+
+### Examples
+
+```bash
+# Compile to exe
+ulang++ build main.upp
+
+# With output filename
+ulang++ build -o app.exe main.upp
+
+# Cross-compile for Linux
+ulang++ build --target linux/amd64 main.upp
+
+# Bare-metal kernel
+ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+
+# UEFI application
+ulang++ build --target efi -o bootx64.efi boot.upp
+
+# DLL
+ulang++ build --dll -o mylib.dll mylib.upp
+
+# GUI application
+ulang++ build --gui -o app.exe main.upp
+```
 
 ---
 
-## 2. `ulang++ check`
+## 2. run — Compile and Run
+
+Compiles and immediately runs the program.
+
+### Syntax
 
 ```bash
-ulang++ check <file.al>
+ulang++ run <file.upp>
 ```
 
-Parses and type-checks a file without executing it. Returns exit code `0` on clean check; prints compiler error diagnostics with line/column pointers and returns exit code `1` on failure. Ideal for CI pipelines and pre-commit hooks.
+### Example
+
+```bash
+ulang++ run main.upp
+```
 
 ---
 
-## 3. `ulang++ test`
+## 3. lex — Lexical Analysis
+
+Tokenizes the source file and outputs the token list.
+
+### Syntax
 
 ```bash
-ulang++ test [capability flags] <file.al>
+ulang++ lex [--dump] <file.upp>
 ```
 
-Discovers and executes top-level code and all `test "name" { ... }` blocks. Reports test count, passes, and failures. Exits with non-zero status if any assertion (`assert`) or test block fails.
+### Options
+
+- `--dump` — output tokens in readable format
+
+### Example
+
+```bash
+ulang++ lex main.upp
+ulang++ lex --dump main.upp
+```
 
 ---
 
-## 4. `ulang++ build`
+## 4. parse — Syntax Analysis
+
+Parses the source file and outputs the AST (Abstract Syntax Tree).
+
+### Syntax
 
 ```bash
-ulang++ build <file.al> [-o output] [--protect] [--gui] [--target os/arch] [--source] [--embed <path>]
+ulang++ parse <file.upp>
 ```
 
-Compiles a ULang++ program into a standalone, single-file native executable without external compiler dependencies:
-- **Windows**: Built-in native PE/COFF builder.
-- `--protect`, `-p`: Encrypts payload with AES-256-GCM and obfuscates symbols.
-- `--noconsole`, `--gui`: Sets the PE subsystem to GUI mode (avoids showing a console window on launch).
-- `--source`: Embeds original source code and local imports instead of compiled VM bytecode.
-- `--embed <path>`: Packages assets, templates, or databases directly into the executable (accessible at runtime via `use std.embed; embed.read(...)`). Can be repeated for multiple files/directories.
+### Example
+
+```bash
+ulang++ parse main.upp
+```
 
 ---
 
-## 5. `ulang++ dll`
+## 5. check — Type Checking
+
+Performs syntax analysis and type checking without compilation.
+
+### Syntax
 
 ```bash
-ulang++ dll <source> [-o output.dll]
+ulang++ check <file.upp>
 ```
 
-Compiles native C/C++ code or ULang++ exported symbols into a native dynamic library (`.dll` on Windows, `.so` on Linux) with zero third-party toolchains.
+### Example
+
+```bash
+ulang++ check main.upp
+```
 
 ---
 
-## 6. `ulang++ fmt`
+## 6. ir — Intermediate Representation
+
+Outputs ULang++ IR (Intermediate Representation) for the source file.
+
+### Syntax
 
 ```bash
-ulang++ fmt [-w|--write] <file.al>
+ulang++ ir <file.upp>
 ```
 
-Formats ULang++ code using canonical rules (4-space indentation, consistent statement layout, comment preservation). With `-w`, rewrites the file in place. Round-trips through the parser AST before writing to guarantee safety.
+### Example
+
+```bash
+ulang++ ir main.upp
+```
 
 ---
 
-## 7. `ulang++ repl`
+## 7. lib — Library Management
+
+Manages local libraries (install, list, uninstall, init, build).
+
+### Syntax
 
 ```bash
-ulang++ repl [capability flags]
+ulang++ lib <cmd> [options]
 ```
 
-Interactive REPL shell with incremental static type checking, multi-line blocks, persistent environment, and immediate expression evaluation. Type `exit` or `quit` to leave.
+### Commands
+
+- `install` — install a library
+- `list` — list installed libraries
+- `uninstall` — uninstall a library
+- `init` — initialize a new library project
+- `build` — build a library
+
+### Examples
+
+```bash
+ulang++ lib list
+ulang++ lib install mylib
+ulang++ lib uninstall mylib
+```
 
 ---
 
-## 8. `ulang++ lsp`
+## 8. version — Compiler Version
+
+Outputs the compiler version.
+
+### Syntax
 
 ```bash
-ulang++ lsp
+ulang++ version
 ```
 
-Starts an LSP (Language Server Protocol) server over standard input/output. Compatible with VS Code, Neovim, Helix, and Sublime Text. Provides completions, diagnostics, and hover information directly from `pkg/typecheck` and AST tables.
+### Example
+
+```bash
+ulang++ version
+# Output: ULang++ 2.4.4
+```
 
 ---
 
-## 9. Capability Sandbox Flags
+## Bare-metal Development
 
-By default, ULang++ programs execute in a restricted sandbox. The following flags explicitly grant permissions:
+### Compiling an OS Kernel
 
-| Flag | Description |
-| --- | --- |
-| `--allow-read` | Allow reading any file on the filesystem. |
-| `--allow-read=<path>` | Allow reading only the specified file or directory subtree. |
-| `--allow-write` | Allow writing/creating/deleting any file. |
-| `--allow-write=<path>` | Allow writing only within the specified path or subtree. |
-| `--allow-net` | Allow outbound and inbound network connections anywhere. |
-| `--allow-net=<host[:port]>` | Allow network access only to a specific host, port, or wildcard domain (`*.example.com`). |
-| `--allow-run` | Allow spawning subprocesses via `exec.Command` / `std.process`. |
-| `--allow-run=<cmd>` | Allow executing only the specified binary or executable name. |
-| `--allow-env` | Allow reading and writing all environment variables. |
-| `--allow-env=<var>` | Allow access only to the specified environment variable. |
-| `--allow-ffi` | Allow loading native dynamic libraries via FFI. |
-| `--allow-ffi=<lib>` | Allow loading only the specified library path. |
-| `--allow-all` | Unconditionally grant all capabilities (read, write, net, run, env, ffi). |
-| `--` | Terminates CLI flag processing; following tokens are passed to script arguments. |
+```bash
+ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+```
 
-Attempted access without the required capability raises a ULang++ runtime error (`code 403`) and logs an audit record via the security subsystem.
+Run in QEMU:
+
+```bash
+qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
+```
+
+### UEFI Development
+
+```bash
+ulang++ build --target efi -o BOOTX64.EFI boot.upp
+```
+
+Run in QEMU with OVMF:
+
+```bash
+qemu-system-x86_64 -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd \
+  -drive if=pflash,format=raw,file=OVMF_VARS.fd \
+  -drive format=raw,file=fat:uefi:ESP -nographic
+```
+
+---
+
+## Cross-compilation
+
+### Windows → Linux
+
+```bash
+ulang++ build --target linux/amd64 -o app main.upp
+```
+
+### x86_64 → ARM64
+
+```bash
+ulang++ build --arch arm64 -o app main.upp
+```
+
+---
+
+## DLL Compilation
+
+### Windows DLL
+
+```bash
+ulang++ build --dll -o mylib.dll mylib.upp
+```
+
+### Linux SO
+
+```bash
+ulang++ build --dll -o mylib.so mylib.upp
+```
+
+---
+
+## Library Locations
+
+### Windows
+
+Local libraries are searched in:
+- `ProgramData/ULangLibs/libs/`
+- Next to compiler `result/std/`
+
+### Linux
+
+Local libraries are searched in:
+- `/var/lib/ULangLibs/libs/`
+- Next to compiler `result/std/`
+
+---
+
+## Built-in Modules
+
+Some modules are built into the compiler (no .upp files):
+- `std.cpu` — CPU intrinsics
+- `std.mem` — memory management
+
+Other modules are loaded from `std/` folder:
+- `std.io` — VGA/serial I/O
+- `std.time` — time and sleep
+- `std.crypto` — cryptography
+- `std.json` — JSON
+- and 85+ other modules
+
+---
+
+## Exit Codes
+
+- `0` — success
+- `1` — compilation or execution error
+- `2` — command-line argument error

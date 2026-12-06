@@ -1,149 +1,207 @@
-# Спецификация и справочник языка ULang++
+# Спецификация языка ULang++
 
 [English](language_EN.md) | [Русский](language_RU.md)
 
-ULang++ — это статически типизированный язык программирования для системной автоматизации и нативной разработки. Он сочетает лаконичный синтаксис со статическим анализом типов, быстрым исполнением на виртуальной машине Bytecode VM, JIT-ускорением и гранулярной песочницей.
+ULang++ — это статически типизированный язык системного программирования с собственным AOT-компилятором на C++. Поддерживает bare-metal разработку ОС, компиляцию в нативные бинарники (PE32+, ELF32/ELF64, UEFI), и имеет встроенную стандартную библиотеку.
 
 ---
 
-## 1. Структура программы и синтаксис
+## 1. Структура программы
 
-Программа представляет собой последовательность инструкций.
-- **Окончание инструкций**: Простые инструкции заканчиваются точкой с запятой (`;`).
-- **Блоки кода**: Блоки могут быть заключены либо в канонические фигурные скобки (`{ ... }`), либо оформлены двоеточием (`:`) с 4-пробельным отступом.
-- **Комментарии**: Однострочные начинаются с `//`, многострочные обрамляются `/* ... */`.
+Программа на ULang++ состоит из инструкций. Язык поддерживает два синтаксиса блоков:
+- Фигурные скобки: `{ ... }`
+- Отступы с двоеточием: `:` + 4 пробела (как в Python)
 
-```ulang++
+### Примеры
+
+```ulang
 use std.math
 
-// Канонический синтаксис со скобками
-fn calculate(r: float) -> float {
-    if r <= 0.0 {
-        return 0.0
-    }
+// Синтаксис со скобками
+func area(r: float) -> float {
     return math.PI * r * r
 }
 
-// Синтаксис с двоеточием и отступами
-fn greeting(name: string) {
-    if len(name) == 0 {
+// Синтаксис с отступами
+func greeting(name: string):
+    if len(name) == 0:
         println("Привет, Гость!")
-    }
-    else {
+    else:
         println("Привет, " + name + "!")
-    }
-}
 ```
 
-### Импорт модулей
-- `use std.math;` — импорт модуля стандартной библиотеки в пространство имен `math`.
-- `use "./utils.al";` — импорт локального файла скрипта.
+### Комментарии
+- Однострочные: `// комментарий`
+- Многострочные: `/* комментарий */`
 
 ---
 
-## 2. Система типов
+## 2. Переменные и типы
 
-ULang++ реализует **строгую статическую типизацию** с двунаправленным выводом. Неявные расширения, сужения или тихие приведения типов строго запрещены.
+### Объявление переменных
+
+```ulang
+// Явное указание типа
+x: int = 42
+y: float = 3.14
+name: string = "ULang++"
+flag: bool = true
+
+// Вывод типа (:=)
+value := 100           // int
+msg := "hello"         // string
+items := [1, 2, 3]     // list[int]
+
+// Присваивание (не меняет тип)
+x = 50
+```
 
 ### Встроенные типы
-- **Примитивные**: `int`, `float`, `string`, `bool`.
-- **Тип отсутствия значения**: `void`.
-- **Динамический шлюз**: `json` (единственный динамический тип; требует приведения перед типизированным использованием).
-- **Null-безопасность**: `T | null` (значения типа `T` не могут содержать `null`, если тип не объявлен как nullable явно).
-- **Коллекции**: `list[T]`, `map[K, V]`.
-- **Функции**: `func`.
-- **Ошибки**: `error`.
-- **Пользовательские типы**: `struct`, `class`, `enum`, `interface`.
 
-### Объявления переменных и неизменяемость
-```ulang++
-// Явное объявление
-count: int = 10
-price: float = 99.95
-name: string = "ULang++"
-active: bool = true
+- `int` — 64-битное целое число
+- `float` — число с плавающей точкой
+- `string` — строка (UTF-8)
+- `bool` — булево значение (`true`, `false`)
+- `null` — отсутствие значения
+- `list[T]` — динамический массив (например, `list[int]`)
+- `map[K, V]` — ассоциативный массив (например, `map[string, int]`)
+- `func` — тип функции
 
-// Вывод типа (фиксируется один раз на этапе компиляции)
-ratio := 1.75              // float
-items := ["apple", "pear"] // list[string]
+### Union types
 
-// Повторное объявление переменной в той же или вложенной области запрещено:
-// count: int = 20;         // ОШИБКА: variable 'count' already declared
-count = 20                 // Корректно: присваивание нового значения
+```ulang
+// Переменная может быть int или string
+data: int | string = "text"
+
+// Nullable тип
+value: int | null = null
 ```
 
-### Строгая арифметика
-Числовые типы не смешиваются неявно:
-```ulang++
-a: int = 5
-b: float = 2.5
+### Const и Constexpr
 
-// c := a + b;              // ОШИБКА: operator '+' cannot be applied to int and float
-c := float(a) + b          // OK: 7.5
-quotient := float(a) / 2.0 // Деление с плавающей точкой: 2.5
-int_div := a / 2           // Целочисленное деление усекается к нулю: 2
+```ulang
+// Константа (нельзя переназначить)
+const MAX_SIZE: int = 100
+
+// Compile-time константа (вычисляется при компиляции)
+constexpr BUFFER_SIZE: int = 1024 * 8
 ```
 
-### Null-безопасность и сужение типов
-```ulang++
-maybe_user: string | null = null
+---
 
-// Прямой доступ к полям nullable-значений блокируется тайпчекером
-if maybe_user != null {
-    // Внутри блока тип maybe_user безопасно сужается до string
-    println("Пользователь: " + maybe_user)
+## 3. Структуры и классы
+
+### Структуры
+
+```ulang
+struct Point {
+    x: int
+    y: int = 0
+}
+
+p := Point(10, 20)
+println(p.x)
+```
+
+### Классы и наследование
+
+```ulang
+class Animal {
+    pub name: string
+
+    pub func speak() -> string {
+        return "..."
+    }
+}
+
+class Dog extends Animal {
+    pub func speak() -> string {
+        return "Гав!"
+    }
+}
+
+dog := Dog("Бобик")
+println(dog.speak())
+```
+
+### Деструкторы
+
+```ulang
+struct Buffer {
+    data: int | null = null
+
+    func ~Buffer(self: Buffer) {
+        if self.data != null {
+            mem.free(self.data)
+        }
+    }
 }
 ```
 
 ---
 
-## 3. Операторы
+## 4. Функции
 
-### Арифметика и строки
-- `+`, `-`, `*`, `/`, `%`, `**` (возведение в степень).
-- `+` для строк выполняет конкатенацию.
+### Объявление функций
 
-### Сравнения и идентичность
-- Равенство значений: `==` и `!=` (структурное сравнение содержимого). Несовместимые типы (например, `"1" == 1`) вызывают ошибку компиляции.
-- Идентичность: `===` и `!==` (строгая проверка равенства указателей в памяти).
-- Операторы порядка: `<`, `<=`, `>`, `>=`.
+```ulang
+// Простая функция
+func add(a: int, b: int) -> int {
+    return a + b
+}
 
-### Логические операторы
-- Логическое И: `and` или `&&`
-- Логическое ИЛИ: `or` или `||`
-- Логическое НЕ: `not` или `!`
+// Функция с дефолтным параметром
+func greet(name: string, prefix: string = "Привет") -> string {
+    return prefix + ", " + name
+}
 
-### Диапазоны (Ranges)
-- Полуоткрытый диапазон: `a..b` (`[a, b)`): от `a` до `b - 1` (например, `0..3` дает `0, 1, 2`).
-- Включительный диапазон: `a..=b` (`[a, b]`): от `a` до `b` включительно (например, `0..=3` дает `0, 1, 2, 3`).
-
-### Функциональные конвейеры (`|>`)
-Оператор `x |> f(...)` передает `x` в качестве первого аргумента в `f(...)`:
-```ulang++
-val := 10 |> double |> add(5) // add(double(10), 5) -> 25
+// Публичная функция (экспортируется из модуля)
+pub func public_func() -> int {
+    return 42
+}
 ```
 
-### Потоковые конвейеры ввода-вывода (`>>`, `>!`, `>>>`, `<<`, `&>>`, `?>>`, `?>>>`)
-- `data >> "file.log"`: Дозапись в конец файла или HTTP POST по сети (`STREAM_APPEND`).
-- `data >! "file.txt"`: Перезапись содержимого файла (`STREAM_OVERWRITE`).
-- `expr >>> var_name`: Сохранение результата выражения в переменную среды (`STREAM_VAR`).
-- `var_name << "file.txt"` или `var_name << console`: Чтение из файла или консоли (`STREAM_IN`).
-- `data &>> "file.log"`: Неблокирующая асинхронная запись в фоновом потоке (`STREAM_ASYNC`).
-- `data &&>> "https://..."`: Асинхронный сетевой стрим (`STREAM_THREAD`).
-- `expr ?>> "errors.log"`: Перенаправление ошибки в лог-файл.
-- `expr ?>>> err_var`: Перехват ошибки в переменную `error | null` без прерывания программы.
-- Сброс потока: отправка в `null`, `"/dev/null"` или `"NUL"` отбрасывает вывод.
+### Дженерики (Generics)
 
-### Принадлежность
-- `item in collection` проверяет наличие элемента в списке, ключа в словаре или подстроки в строке.
+```ulang
+func identity[T](x: T) -> T {
+    return x
+}
+
+i := identity(42)       // identity_int
+s := identity("text")   // identity_string
+```
+
+### Перегрузка функций
+
+```ulang
+func process(x: int) -> string {
+    return "int: " + string(x)
+}
+
+func process(x: string) -> string {
+    return "string: " + x
+}
+```
+
+### Указатели на функции
+
+```ulang
+func add(a: int, b: int) -> int {
+    return a + b
+}
+
+f := add
+result := f(10, 20)
+```
 
 ---
 
-## 4. Управляющие конструкции
+## 5. Управляющие конструкции
 
 ### If / Elif / Else
-Условия обязаны строго возвращать тип `bool`:
-```ulang++
+
+```ulang
 if score >= 90 {
     println("Отлично")
 } elif score >= 75 {
@@ -153,205 +211,329 @@ if score >= 90 {
 }
 ```
 
-### Циклы For и While
-```ulang++
-for i in 0..5 {
-    if i == 2 {
+### Циклы
+
+```ulang
+// For с диапазоном (half-open [1, 10))
+for i in 1..10 {
+    println(i)
+}
+
+// For с inclusive диапазоном ([1, 10])
+for i in 1..=10 {
+    println(i)
+}
+
+// For по коллекции
+items := ["a", "b", "c"]
+for item in items {
+    println(item)
+}
+
+// While
+while condition {
+    // ...
+}
+
+// Loop (бесконечный)
+loop {
+    if should_break {
+        break
+    }
+}
+
+// Continue
+for i in 0..10 {
+    if i == 5 {
         continue
     }
     println(i)
 }
-
-names := ["Алиса", "Борис", "Виктор"]
-for name in names {
-    println("Привет, " + name)
-}
-
-counter := 3
-while counter > 0 {
-    counter = counter - 1
-}
 ```
 
----
+### Match
 
-## 5. Функции, замыкания и асинхронность
-
-### Сигнатуры функций
-```ulang++
-pub fn multiply(x: int, y: int = 1) -> int {
-    return x * y
+```ulang
+enum Color {
+    Red,
+    Green,
+    Blue
 }
 
-void log_info(msg: string) {
-    println("[INFO] " + msg)
-}
-```
-
-### Замыкания (Closures)
-```ulang++
-fn make_adder(base: int) -> func {
-    fn add(n: int) -> int {
-        return base + n
+c := Color.Red
+match c {
+    case Color.Red {
+        println("Красный")
     }
-    return add
-}
-
-add10 := make_adder(10)
-assert add10(5) == 15
-```
-
-### Асинхронность (`async` / `await`)
-Полный паритет между Bytecode VM и интерпретатором:
-```ulang++
-async fn fetch_status(endpoint: string) -> string {
-    return "200 OK from " + endpoint
-}
-
-status := await fetch_status("https://api.ulang++.org")
-assert status == "200 OK from https://api.ulang++.org"
-```
-
-### Фоновые вычисления (`@ba`, `@threads`)
-```ulang++
-ba(timeout=5s) {
-    println("Фоновая задача исполняется...")
-}
-threads 4 {
-    println("Параллельная обработка в пуле потоков")
-}
-```
-
----
-
-## 6. Структуры, классы и интерфейсы
-
-### Структуры (`struct`)
-```ulang++
-struct Point {
-    x: int
-    y: int = 0
-}
-
-p := Point(10, 20)
-p.x = 15
-assert p.x == 15
-```
-
-### Классы и одиночное наследование
-```ulang++
-class Account {
-    pub owner: string
-    private balance: float = 0.0
-
-    pub fn deposit(amount: float) -> void {
-        self.balance = self.balance + amount
-    }
-
-    pub fn get_balance() -> float {
-        return self.balance
-    }
-}
-
-class PremiumAccount extends Account {
-    pub bonus_rate: float = 0.05
-
-    pub fn deposit_with_bonus(amount: float) -> void {
-        bonus := amount * self.bonus_rate
-        super.deposit(amount + bonus)
-    }
-}
-
-acc := PremiumAccount("Alice", 100.0, 0.1)
-acc.deposit_with_bonus(100.0)
-assert acc.get_balance() == 210.0
-```
-
-### Перечисления и сопоставление (`enum`, `match`)
-```ulang++
-enum OrderStatus {
-    Pending,
-    Processing = 1,
-    Shipped,
-    Delivered,
-}
-
-status := OrderStatus.Shipped
-match status {
-    case OrderStatus.Pending {
-        println("Ожидание оплаты")
-    }
-    case OrderStatus.Shipped {
-        println("Заказ отправлен")
+    case Color.Green {
+        println("Зелёный")
     }
     else {
-        println("Статус обновлен")
+        println("Другой")
     }
 }
 ```
 
-### Интерфейсы
-```ulang++
-interface Notifier {
-    fn notify(msg: string) -> bool
-}
+---
 
-class EmailSender {
-    pub fn notify(msg: string) -> bool {
-        println("Email sent: " + msg)
-        return true
-    }
-}
+## 6. Операторы
 
-sender: Notifier = EmailSender()
-sender.notify("Внимание!")
-```
+### Арифметические
+- `+`, `-`, `*`, `/`, `%` (деление с остатком)
+- `**` (возведение в степень)
+
+### Сравнения
+- `==` — структурное равенство
+- `===` — строгое равенство (идентичность)
+- `!=`, `<`, `<=`, `>`, `>=`
+
+### Логические
+- `and`, `or`, `not`
+
+### Побитовые
+- `&`, `|`, `^`, `~`, `<<`, `>>`
+
+### Другие
+- `..` — half-open диапазон `[a, b)`
+- `..=` — inclusive диапазон `[a, b]`
+- `|` — union types
 
 ---
 
 ## 7. Обработка ошибок
 
-- Создание ошибок: `err(message, code=...)`.
-- Перехват ошибок оператором `?>>>`:
-```ulang++
-use std.io
+### Создание ошибок
+
+```ulang
+err("Сообщение об ошибке", code=1)
+```
+
+### Перехват ошибок
+
+```ulang
+func safe_div(a: int, b: int) -> int {
+    if b === 0 {
+        err("Деление на ноль", code=1)
+        return 0
+    }
+    return a / b
+}
 
 failure: error | null = null
-content := io.read_file("missing.log") ?>>> failure
+safe_div(10, 0) ?>>> failure
 
 if failure != null {
-    println("Код ошибки: " + string(failure.code))
-    println("Сообщение: " + failure.msg)
+    println("Ошибка: " + failure.msg)
+}
+```
+
+### Try / Catch / Finally
+
+```ulang
+try {
+    // код, который может вызвать ошибку
+} catch (e) {
+    // обработка ошибки
+} finally {
+    // выполняется всегда
+}
+```
+
+### Throw
+
+```ulang
+func validate(x: int) {
+    if x < 0 {
+        throw "x должен быть положительным"
+    }
 }
 ```
 
 ---
 
-## 8. Глобальные встроенные функции и переменные
+## 8. Модули и импорт
 
-Доступны во всей программе без импорта модулей:
-- **Ввод/вывод:** `print(...args)`, `println(...args)`, `input(prompt?)`.
-- **Инспекция:** `len(x)`, `type(x)`, `typeof(x)`.
-- **Конструкторы:** `int(x)`, `float(x)`, `string(x)`, `bool(x)`, `list(x)`.
-- **Коллекции:** `append(list, elem)`, `push(list, elem)`, `pop(list)` (также доступна как `list.pop(list)` в `std.list`), `keys(map)`, `values(map)`, `range(start, end, step?)`.
-- **Математика:** `abs(x)`, `min(a, b)`, `max(a, b)`.
-- **Строки:** `str_trim`, `str_upper`, `str_lower`, `str_contains`, `str_starts_with`, `str_ends_with`, `str_split`, `str_replace`.
-- **JSON (zero-import):** `json_encode(val)`, `json_decode(str)`, `json_prettify(val)`, `json_query(json, query)`. (Модульный доступ доступен через `use std.json;`: `json.parse`, `json.encode` / `json.stringify`, `json.prettify`, `json.query`, `json.validate`).
-- **Управление процессом:** `sleep(ms)`, `exit(code?)`, `time_now()`, `exec(cmd_str)` (требует `--allow-run`).
-- **Dunder-переменные:** `__file__`, `__dir__`, `__dirname__`, `__line__`, `__name__`, `__version__`.
+### Импорт модулей
 
-> [!NOTE]
-> Переменные окружения доступны через модуль `use std.env;`: `env.get_env(name)` и `env.set_env(name, val)`.
-> Прежние глобальные шлюзовые псевдонимы (`read_file`, `write_file`, `file_exists`, `uuid`, `cpu_count` и др.) удалены из глобальной области для соблюдения строгих пространств имен и аудита безопасности; их необходимо импортировать из соответствующих модулей (`std.io`, `std.crypto`, `std.process`, `std.env`). Их вызов глобально генерирует ошибку компиляции.
+```ulang
+use std.math
+use std.crypto
+use std.json
+
+// Импорт с псевдонимом
+use std.path as p
+
+// Относительный импорт
+use "./local_module.upp"
+```
+
+### Публичные экспорты
+
+```ulang
+// Публичная функция экспортируется из модуля
+pub func exported_func() -> int {
+    return 42
+}
+
+// Приватная функция не экспортируется
+func private_func() -> int {
+    return 10
+}
+```
 
 ---
 
-## 9. Песочница на основе прав (Capabilities)
+## 9. Встроенные функции
 
-По умолчанию права доступа к ресурсам операционной системы заблокированы:
-- Файлы: `--allow-read[=<путь>]`, `--allow-write[=<путь>]`
-- Сеть: `--allow-net[=<хост[:порт]>]`
-- Подпроцессы: `--allow-run[=<команда>]`
-- Переменные окружения: `--allow-env[=<переменная>]`
-- Нативные библиотеки: `--allow-ffi[=<библиотека>]`
-- Полный доступ: `--allow-all`
+### Ввод/вывод
+- `print(...)` — вывод без новой строки
+- `println(...)` — вывод с новой строкой
+- `input(prompt?)` — ввод с консоли
+
+### Строки
+- `len(s)` — длина строки
+- `string(x)` — конвертация в строку
+- `int(x)` — конвертация в int
+- `float(x)` — конвертация в float
+
+### Коллекции
+- `len(list)` — длина списка
+- `append(list, elem)` — добавить элемент
+- `push(list, elem)` — добавить в конец
+- `pop(list)` — удалить последний элемент
+
+### Математика
+- `abs(x)` — абсолютное значение
+- `min(a, b)` — минимум
+- `max(a, b)` — максимум
+
+### Системные
+- `sleep(ms)` — пауза в миллисекундах
+- `exit(code)` — выход из программы
+
+---
+
+## 10. Декораторы
+
+```ulang
+@deprecated
+func old_func() -> int {
+    return 0
+}
+
+@version("1.0")
+class MyClass {
+    // ...
+}
+```
+
+---
+
+## 11. Интерфейсы
+
+```ulang
+interface Writer {
+    func write(data: string) -> bool
+}
+
+class FileWriter {
+    pub func write(data: string) -> bool {
+        // реализация
+        return true
+    }
+}
+
+w: Writer = FileWriter()
+w.write("hello")
+```
+
+---
+
+## 12. Особенности компиляции
+
+### Целевые платформы
+
+- `windows/amd64` — PE32+ exe (по умолчанию на Windows)
+- `linux/amd64` — ELF64 (по умолчанию на Linux)
+- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
+- `efi` — UEFI приложение
+- `raw` / `bin` — сырой бинарник
+
+### Архитектуры
+
+- `x86_64` (по умолчанию)
+- `x86_32` / `i386`
+- `arm64` / `aarch64`
+
+### DLL компиляция
+
+```bash
+ulang++ build --dll -o mylib.dll mylib.upp
+```
+
+---
+
+## 13. Bare-metal разработка
+
+ULang++ поддерживает bare-metal разработку ОС с Ring-0 интринсиками:
+
+```ulang
+use std.cpu
+use std.mem
+use std.idt
+
+func kernel_main() {
+    println("Hello from ring 0")
+    cpu.cli()
+    cpu.hlt()
+}
+```
+
+Поддерживаемые интринсики:
+- `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`, `cpu.pause()`
+- `cpu.in8(port)`, `cpu.out8(port, val)`
+- `cpu.read_cr0()`, `cpu.write_cr0(val)`
+- `cpu.lidt(addr)`, `cpu.iret()`
+- и другие
+
+---
+
+## 14. Ограничения
+
+На данный момент НЕ реализовано:
+- Отдельный линковщик (нет объектных файлов, таблиц символов, relocs)
+- Mark-sweep GC (существует в runtime/, но не линкуется)
+- Green-thread scheduler (существует, но не линкуется)
+- Value semantics (`T&` ссылки)
+- Корутины/атомики (кроме базового async/await)
+- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем, syscalls, user mode (ring 3)
+- Вывод `float` в `println()`
+
+---
+
+## 15. Пример полной программы
+
+```ulang
+use std.math
+
+struct Counter {
+    value: int = 0
+
+    func increment(self: Counter) {
+        self.value = self.value + 1
+    }
+}
+
+func main() {
+    counter := Counter()
+    for i in 0..10 {
+        counter.increment()
+    }
+    println("Счётчик: " + string(counter.value))
+    println("Площадь круга: " + string(area(5.0)))
+}
+
+func area(r: float) -> float {
+    return math.PI * r * r
+}
+```
