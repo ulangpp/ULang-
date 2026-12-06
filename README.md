@@ -52,6 +52,19 @@ ULang++ sits right in the sweet spot between **C** (raw hardware control, zero G
 - **Zero-cgo DLL / `.so` creation:** Building a native Windows DLL or Linux `.so` from ULang++ takes a single flag (`--dll`), exporting every `pub func` directly into PE32+ / ELF64 symbol tables.
 - **Language features Go leaves out:** Function & operator overloading, compile-time `constexpr`, `enum` + `match`, f-strings, RAII destructors, exceptions (`try/catch/finally`) alongside error values (`err()` + `?>>>`), and compile-time dunder constants (`__os__`, `__arch__`, `__line__`).
 
+### Speed, Compile Time & Binary Size (`benchmarks/` on Windows x86_64)
+
+Measured locally using the programs in `benchmarks/` (`ulang++ 2.4.4`, `g++ -O2`, `Go`):
+
+| Metric | **C++ (`g++ -O2`)** | **Go** | **ULang++ 2.4.4** |
+|---|---|---|---|
+| **Compile time (`fib`)** | 547.0 ms | 148.6 ms | **12.5 ms** (~12x faster than Go, ~44x faster than `g++`) |
+| **Output `.exe` size** | 40.6 KB | 2,447.5 KB (~2.4 MB) | **9.5 KB** (~4x smaller than C++, ~257x smaller than Go) |
+| **Constant-folded loop (`arithmetic`, 100k iter + startup)** | 10.5 ms | 10.0 ms | **6.2 ms** |
+| **Naive double recursion (`fib(40)`)** | 169.0 ms (`-O0`: 533.6 ms) | 490.0 ms | **903.7 ms** (no register allocator yet; tail recursion runs via TCO loop) |
+
+**Bottom line on speed:** ULang++ wins decisively on **compile latency (~12 ms)**, **cold startup (~6 ms end-to-end)**, and **tiny standalone binaries (9.5 KB)** — ideal for CLI tools, rapid iteration (`ulang++ run`), plugins/DLLs, and kernels. In pure compute-heavy tight loops (`fib(40)`), `gcc -O2` and Go are faster today (`~5x` and `~1.8x` on naive double recursion) because ULang++ uses a fast direct stack-slot codegen without SSA register allocation yet.
+
 ---
 
 ## Quick Start
