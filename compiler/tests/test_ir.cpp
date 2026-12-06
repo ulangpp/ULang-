@@ -537,3 +537,57 @@ MT_TEST(ir, os_full_kernel_primitives) {
     MT_CHECK(irStr.find("cpu_enter_user") != std::string::npos);
     MT_CHECK(irStr.find("cpu_sysretq") != std::string::npos);
 }
+
+MT_TEST(ir, optimizer_tco_updates_params) {
+    std::string source =
+        "func gcd(a: int, b: int) -> int {\n"
+        "    if b == 0 {\n"
+        "        return a\n"
+        "    }\n"
+        "    return gcd(b, a % b)\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("tco.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program);
+
+    std::string irStr = irRes.program->toString();
+    // Tail call should be converted to a loop back to block_0 after updating v0, v1
+    MT_CHECK(irStr.find("call @gcd(") == std::string::npos);
+    MT_CHECK(irStr.find("v0:i64 = copy") != std::string::npos);
+    MT_CHECK(irStr.find("v1:i64 = copy") != std::string::npos);
+}
+
+MT_TEST(ir, list_bounds_check_and_from_bytes) {
+    std::string source =
+        "use std.string\n"
+        "func f(xs: list[int], ptr: int, n: int) -> string {\n"
+        "    _ := xs[1]\n"
+        "    return string.from_bytes(ptr, n)\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("bounds.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    std::string irStr = irRes.program->toString();
+    MT_CHECK(irStr.find("list_chk_upper") != std::string::npos);
+    MT_CHECK(irStr.find("list_oob") != std::string::npos);
+    MT_CHECK(irStr.find("index out of bounds") != std::string::npos);
+    MT_CHECK(irStr.find("fb_cond") != std::string::npos);
+}

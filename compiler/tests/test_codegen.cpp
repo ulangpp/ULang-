@@ -1317,3 +1317,121 @@ MT_TEST(codegen, ulang_lib_path_multimodule_and_shared_resolve) {
     auto soPkg = mod::resolveDll("awesome_pkg", "unrelated.upp", ".so");
     MT_CHECK(soPkg.has_value());
 }
+
+MT_TEST(codegen, optimizer_tco_cse_bounds_and_heap_growth_execution) {
+    ensureBuildDir();
+    std::string source =
+        "use std.mem\n"
+        "use std.string\n"
+        "func gcd(a: int, b: int) -> int {\n"
+        "    if b == 0 { return a }\n"
+        "    return gcd(b, a % b)\n"
+        "}\n"
+        "func sum_acc(n: int, acc: int) -> int {\n"
+        "    if n <= 0 { return acc }\n"
+        "    return sum_acc(n - 1, acc + n)\n"
+        "}\n"
+        "func branch_cse(flag: int, x: int) -> int {\n"
+        "    res := 0\n"
+        "    if flag == 1 {\n"
+        "        a := x + 5\n"
+        "        res = a\n"
+        "    } else {\n"
+        "        b := x + 5\n"
+        "        res = b + 1\n"
+        "    }\n"
+        "    return res\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    if gcd(48, 18) != 6 {\n"
+        "        println(\"TCO_GCD_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    if sum_acc(1000, 0) != 500500 {\n"
+        "        println(\"TCO_SUM_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    if branch_cse(0, 10) != 16 {\n"
+        "        println(\"CSE_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    // Test >16MB heap growth + chunk split/reuse\n"
+        "    big1 := mem.alloc(20 * 1024 * 1024)\n"
+        "    big2 := mem.alloc(8 * 1024 * 1024)\n"
+        "    if big1 == 0 or big2 == 0 {\n"
+        "        println(\"HEAP_GROW_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    mem.write_u64(big1, 111, 0)\n"
+        "    mem.write_u64(big2, 222, 0)\n"
+        "    if mem.read_u64(big1, 0) != 111 or mem.read_u64(big2, 0) != 222 {\n"
+        "        println(\"HEAP_RW_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    blk := mem.alloc(256)\n"
+        "    mem.free(blk)\n"
+        "    s1 := mem.alloc(64)\n"
+        "    s2 := mem.alloc(64)\n"
+        "    if s1 == 0 or s2 == 0 or s1 == s2 {\n"
+        "        println(\"SPLIT_FAIL\")\n"
+        "        return 1\n"
+        "    }\n"
+        "    // Test string.from_bytes\n"
+        "    sb := mem.alloc(8)\n"
+        "    mem.write_u8(sb, 72, 0)\n"
+        "    mem.write_u8(sb, 73, 1)\n"
+        "    mem.write_u8(sb, 33, 2)\n"
+        "    st := string.from_bytes(sb, 3)\n"
+        "    mem.free(sb)\n"
+        "    if st != \"HI!\" {\n"
+        "        println(\"FB_FAIL:\" + st)\n"
+        "        return 1\n"
+        "    }\n"
+        "    // Test list bounds check caught by try/catch\n"
+        "    caught := \"\"\n"
+        "    try {\n"
+        "        xs := [10, 20]\n"
+        "        _ := xs[5]\n"
+        "        println(\"OOB_NOT_CAUGHT\")\n"
+        "        return 1\n"
+        "    } catch (e: string) {\n"
+        "        caught = e\n"
+        "    }\n"
+        "    if caught != \"index out of bounds\" {\n"
+        "        println(\"OOB_MSG_FAIL:\" + caught)\n"
+        "        return 1\n"
+        "    }\n"
+        "    println(\"ALL_HARDENING_OK\")\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("hardening.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::Win64, true);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::pe::linkPE(art, "compiler/build_bin/hardening.exe", false), true);
+
+    codegen::x64::CodeGenerator cgElf(codegen::x64::ABI::SysV, false);
+    auto artElf = cgElf.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(artElf, "compiler/build_bin/hardening.elf"), true);
+
+#ifdef _WIN32
+    FILE* pipe = _popen("compiler\\build_bin\\hardening.exe", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(_pclose(pipe), 0);
+    MT_CHECK(runOut.find("ALL_HARDENING_OK") != std::string::npos);
+#endif
+}
