@@ -111,10 +111,19 @@ Copy-Item $compilerExe (Join-Path $resultDir "upp.exe") -Force
 & powershell -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build_std_dlls.ps1")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Copy-Item $compilerExe (Join-Path $resultDir "ulang-lib.exe") -Force
-Copy-Item $compilerExe (Join-Path $resultDir "ulib.exe") -Force
-Copy-Item $compilerExe (Join-Path $payloadDir "ulang-lib.exe") -Force
-Copy-Item $compilerExe (Join-Path $payloadDir "ulib.exe") -Force
+# Build real ulang-lib / ulib offline package manager from tools/lib_installer.upp
+$libInstallerSrc = Join-Path $repo "tools\lib_installer.upp"
+$libExe = Join-Path $resultDir "ulang-lib.exe"
+$env:PATH = "$resultDir\std;$env:PATH"
+& $compilerExe build --static-std $libInstallerSrc -o $libExe
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[!] --static-std failed for lib_installer.upp, falling back to DLL std..." -ForegroundColor Yellow
+    & $compilerExe build $libInstallerSrc -o $libExe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+Copy-Item $libExe (Join-Path $resultDir "ulib.exe") -Force
+Copy-Item $libExe (Join-Path $payloadDir "ulang-lib.exe") -Force
+Copy-Item $libExe (Join-Path $payloadDir "ulib.exe") -Force
 
 $stdDllSrc = Join-Path $repo "result\std"
 $stdPayload = Join-Path $payloadDir "std"

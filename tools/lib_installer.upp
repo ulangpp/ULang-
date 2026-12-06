@@ -1026,7 +1026,7 @@ func cmd_uninstall(args: list[string]) -> int {
 }
 
 func cmd_init(args: list[string]) -> int {
-    dir := "."
+    dir := ""
     nameOv := ""
     i := 2
     while i < len(args) {
@@ -1034,10 +1034,12 @@ func cmd_init(args: list[string]) -> int {
             i = i + 1
             nameOv = args[i]
         } elif not string.starts_with(args[i], "-") {
-            dir = args[i]
+            if dir == "" { dir = args[i] }
+            else { dir = dir + " " + args[i] }
         }
         i = i + 1
     }
+    if dir == "" { dir = "." }
     fs.mkdir_p(dir)
     absDir := fs.abspath(dir)
     pkgName := sanitize_pkg_name(path_basename(absDir))
@@ -1089,7 +1091,7 @@ func cmd_init(args: list[string]) -> int {
         testTxt = testTxt + "use " + pkgName + ".core\n\n"
         testTxt = testTxt + "func main() -> int {\n"
         testTxt = testTxt + "    println(" + pkgName + ".greet(\"ULang++\"))\n"
-        testTxt = testTxt + "    assert " + pkgName + ".core.add_scaled(2, 3, 4) == 20\n"
+        testTxt = testTxt + "    assert core.add_scaled(2, 3, 4) == 20\n"
         testTxt = testTxt + "    return 0\n"
         testTxt = testTxt + "}\n"
         fs.write_text(testUpp, testTxt)

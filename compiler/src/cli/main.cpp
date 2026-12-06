@@ -146,6 +146,7 @@ int usage() {
         << "  parse <file>                          parse and print AST of a .upp file\n"
         << "  check <file>                          typecheck a .upp file\n"
         << "  ir <file>                             emit ULang++ IR for a .upp file\n"
+        << "  lib <cmd> [args...]                   manage local ULang++ libraries (init, build, install, ...)\n"
         << "  version                               print compiler version\n"
         << "  --help-all                            show detailed help for all commands and options\n";
     return 2;
@@ -538,6 +539,7 @@ int handleBuild(const std::vector<std::string>& args) {
     std::string arch = "x86_64";
     bool noConsole = false;
     bool buildDll = false;
+    bool staticStd = false;
 #ifndef _WIN32
     target = "linux/amd64";
 #endif
@@ -556,6 +558,8 @@ int handleBuild(const std::vector<std::string>& args) {
             noConsole = true;
         } else if (args[i] == "--dll" || args[i] == "--shared") {
             buildDll = true;
+        } else if (args[i] == "--static-std") {
+            staticStd = true;
         } else if (!args[i].empty() && args[i][0] == '-' && args[i] != "-") {
             std::cerr << "ulang++ build: unknown option '" << args[i] << "'\n";
             return 2;
@@ -624,7 +628,7 @@ int handleBuild(const std::vector<std::string>& args) {
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
     std::string modErr;
-    bool dllOnlyStd = (!isFreestanding && !isEfi && !isArm64);
+    bool dllOnlyStd = (!isFreestanding && !isEfi && !isArm64 && !staticStd);
     if (!loadImportedModules(prog, path, loadedFiles, dllOnlyStd, isWin, modErr)) {
         std::cerr << "ulang++ build error: " << modErr << '\n';
         return 1;
@@ -791,6 +795,82 @@ int handleRun(const std::vector<std::string>& args) {
     return runCode;
 }
 
+int handleLib(const std::vector<std::string>& args, const char* argv0) {
+    if (const char* guard = std::getenv("ULANG_IN_LIB"); guard && std::string_view(guard) == "1") {
+        std::cerr << "ulang++ lib: 'ulang-lib' points to compiler binary instead of lib manager tool\n";
+        return 1;
+    }
+#ifdef _WIN32
+    _putenv_s("ULANG_IN_LIB", "1");
+    auto rtDirs = ulang::mod::findRuntimeDllDirs("", ".dll");
+    if (!rtDirs.empty()) {
+        const char* oldPath = std::getenv("PATH");
+        std::string newPath;
+        for (const auto& d : rtDirs) {
+            if (!newPath.empty()) newPath += ';';
+            newPath += d;
+        }
+        if (oldPath && *oldPath) newPath += std::string(";") + oldPath;
+        _putenv_s("PATH", newPath.c_str());
+    }
+#else
+    setenv("ULANG_IN_LIB", "1", 1);
+#endif
+
+    std::filesystem::path selfDir;
+#ifdef _WIN32
+    char selfBuf[4096];
+    unsigned long nSelf = GetModuleFileNameA(nullptr, selfBuf, sizeof(selfBuf));
+    if (nSelf > 0 && nSelf < sizeof(selfBuf)) {
+        selfDir = std::filesystem::path(std::string(selfBuf, nSelf)).parent_path();
+    }
+#endif
+    if (selfDir.empty() && argv0 && *argv0) {
+        selfDir = std::filesystem::path(argv0).parent_path();
+    }
+
+    auto quoteArg = [](const std::string& s) -> std::string {
+        std::string out = "\"";
+        for (char c : s) {
+            if (c == '"') out += "\\\"";
+            else out += c;
+        }
+        out += '"';
+        return out;
+    };
+
+#ifdef _WIN32
+    const char* candidates[] = {"ulang-lib.exe", "ulib.exe"};
+#else
+    const char* candidates[] = {"ulang-lib", "ulib"};
+#endif
+    std::string toolPath;
+    if (!selfDir.empty()) {
+        for (const char* name : candidates) {
+            std::filesystem::path p = selfDir / name;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(p, ec)) {
+                toolPath = p.string();
+                break;
+            }
+        }
+    }
+    if (toolPath.empty()) {
+        toolPath = candidates[0];
+    }
+
+    std::string cmd = quoteArg(toolPath);
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        cmd += ' ';
+        cmd += quoteArg(args[i]);
+    }
+#ifdef _WIN32
+    cmd = "\"" + cmd + "\"";
+#endif
+    int rc = std::system(cmd.c_str());
+    return rc;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -833,6 +913,9 @@ int main(int argc, char** argv) {
     }
     if (command == "ir") {
         return handleIR(args);
+    }
+    if (command == "lib") {
+        return handleLib(args, argv[0]);
     }
 
     std::cerr << "ulang++: unknown command '" << command << "'\n";
