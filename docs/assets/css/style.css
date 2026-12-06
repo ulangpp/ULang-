@@ -310,6 +310,19 @@ div.sphinxsidebarwrapper {
   flex-grow: 1;
   padding: 12px 14px;
 }
+div.sphinxsidebar p.logo {
+  text-align: center;
+  margin: 2px 0 12px;
+}
+div.sphinxsidebar img.logo {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 210px;
+  height: auto;
+  border-radius: 5px;
+  border: 1px solid #555;
+}
 div.sphinxsidebar h3 {
   color: #444;
   font-size: 1.25em;
