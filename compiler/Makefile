@@ -2,6 +2,13 @@ CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Werror -fPIC
 INCLUDES  = -Isrc -Ithird_party
 PREFIX   ?= /usr/local
+# Only link -ldl on Linux (not Windows/MSYS2)
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Linux)
+    LDFLAGS = -ldl
+else
+    LDFLAGS =
+endif
 
 CORE_SRCS = \
 	src/token/token.cpp \
@@ -12,6 +19,7 @@ CORE_SRCS = \
 	src/dunder/dunder.cpp \
 	src/mod/mod.cpp \
 	src/mod/dll_mod.cpp \
+	src/pkg/lib_mgr.cpp \
 	src/typecheck/builtins_table.cpp \
 	src/typecheck/types.cpp \
 	src/typecheck/typecheck.cpp \
@@ -53,7 +61,7 @@ build/obj/%.o: %.cpp
 
 build/ulang++: $(CORE_OBJS) src/cli/main.cpp
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $(INCLUDES) $(CORE_OBJS) src/cli/main.cpp -o $@ -ldl
+	$(CXX) $(CXXFLAGS) $(INCLUDES) $(CORE_OBJS) src/cli/main.cpp -o $@ $(LDFLAGS)
 
 build/u++: build/ulang++
 	cp -f build/ulang++ build/u++
@@ -63,11 +71,11 @@ build/upp: build/ulang++
 
 build/libulang.so: $(CORE_OBJS) src/libulang.cpp
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -shared -DULANG_BUILD_DLL $(INCLUDES) $(CORE_OBJS) src/libulang.cpp -o $@ -ldl
+	$(CXX) $(CXXFLAGS) -shared -DULANG_BUILD_DLL $(INCLUDES) $(CORE_OBJS) src/libulang.cpp -o $@ $(LDFLAGS)
 
 build/ulang_tests: $(CORE_OBJS) $(TEST_SRCS)
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -DULANG_REPO_ROOT=\"$(abspath ..)\" $(CORE_OBJS) $(TEST_SRCS) -o $@ -ldl
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -DULANG_REPO_ROOT=\"$(abspath ..)\" $(CORE_OBJS) $(TEST_SRCS) -o $@ $(LDFLAGS)
 
 test: build/ulang_tests
 	./build/ulang_tests
@@ -78,6 +86,8 @@ install: build/ulang++ build/libulang.so
 	install -m 755 build/ulang++ "$(DESTDIR)$(PREFIX)/bin/ulang++"
 	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/u++"
 	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/upp"
+	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/ulang-lib"
+	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/ulib"
 	install -m 755 build/libulang.so "$(DESTDIR)$(PREFIX)/lib/ulang/libulang.so"
 
 uninstall:
