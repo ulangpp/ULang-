@@ -119,6 +119,7 @@ private:
     std::unordered_map<const ast::Expression*, TypePtr> types_;
     std::shared_ptr<Scope> global_;
     std::shared_ptr<FuncCtx> fn_;
+    bool inAsyncFunc_ = false;
     std::shared_ptr<StructType> class_;
     int loop_ = 0;
     int private_ = 0;

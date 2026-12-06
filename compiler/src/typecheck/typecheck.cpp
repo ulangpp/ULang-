@@ -887,6 +887,8 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
     auto inner = std::make_shared<Scope>(baseScope);
     auto oldFn = fn_;
     auto oldClass = class_;
+    auto oldAsync = inAsyncFunc_;
+    inAsyncFunc_ = fn->isAsync;
     auto fCtx = std::make_shared<FuncCtx>();
     fCtx->name = fn->name;
     fCtx->ret = fn->returnType ? resolve(fn->returnType, &tpMap) : getVoid();
@@ -929,6 +931,7 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
     private_--;
     class_ = oldClass;
     fn_ = oldFn;
+    inAsyncFunc_ = oldAsync;
 }
 
 TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr&, const std::shared_ptr<Scope>& sc) {
@@ -1012,6 +1015,10 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         return evalStructInstantiation(si, sc);
     }
     if (auto aw = std::dynamic_pointer_cast<ast::AwaitExpression>(e)) {
+        if (!inAsyncFunc_) {
+            addError(aw->token, "await can only be used inside async functions",
+                     "mark the function as 'async'");
+        }
         return expr(aw->expression, sc);
     }
     if (auto to = std::dynamic_pointer_cast<ast::TimeoutExpression>(e)) {
