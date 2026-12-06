@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>User Libraries — ULang++ 2.4.4 Documentation</title>
+  <link rel="icon" type="image/png" href="../assets/icon.png">
+  <script>(function(){var l=localStorage.getItem("ulang-docs-lang");if(l==="ru"){var f=location.pathname.split("/").pop()||"index.html";if(f.indexOf(".")===-1)f+=".html";location.replace("../"+f+location.search+location.hash);return;}var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <div class="mobile-nav">
+    <div class="nav-content">
+      <a href="index.html" class="nav-logo"><img src="../assets/icon.png" alt="" width="20" height="20"> ULang++ 2.4.4</a>
+      <form class="search" role="search"><input type="search" placeholder="Search..."><input type="submit" value="Go"></form>
+      <button type="button" class="mobile-menu-toggle" aria-label="Menu">Menu</button>
+    </div>
+  </div>
+  <div class="menu-wrapper">
+    <div class="menu">
+      <h3>Navigation</h3>
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="language.html">Language Reference</a></li>
+        <li><a href="stdlib.html">Standard Library</a></li>
+        <li><a href="userlibs.html">User Libraries</a></li>
+        <li><a href="examples.html">Code Examples</a></li>
+        <li><a href="cli.html">CLI &amp; Compilation</a></li>
+        <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
+      </ul>
+      <label class="theme-selector-label">Theme:
+        <select class="theme-selector">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="theme-selector-label">Language:
+        <select class="lang-selector" aria-label="Language selector">
+          <option value="ru">Русский</option>
+          <option value="en" selected>English</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="related top-related" role="navigation" aria-label="Related navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="examples.html">next</a></li>
+      <li class="right"><a href="stdlib.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="userlibs.html">User Libraries</a></li>
+      <li class="right">
+        <form class="inline-search" role="search">
+          <input type="search" placeholder="Quick search">
+          <input type="submit" value="Go">
+        </form>
+      </li>
+      <li class="right switchers">
+        <div>Language:
+          <select class="lang-selector" aria-label="Language selector">
+            <option value="ru">Русский</option>
+            <option value="en" selected>English</option>
+          </select>
+        </div>
+        <div>Theme:
+          <select class="theme-selector" aria-label="Theme selector">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <div class="document">
+    <div class="sphinxsidebar" role="navigation" aria-label="Main navigation">
+      <div class="sphinxsidebarwrapper">
+        <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
+        <h3>Table of Contents</h3>
+        <ul>
+          <li><a href="#overview">1. What Are User Libraries</a></li>
+          <li><a href="#architecture">2. Layout, Manifest &amp; Registry</a>
+            <ul>
+              <li><a href="#manifest">Manifest ulang.pkg / ulang.json</a></li>
+              <li><a href="#layout">Package Layout &amp; Submodules</a></li>
+              <li><a href="#storage">Storage Locations &amp; .registry</a></li>
+            </ul>
+          </li>
+          <li><a href="#creating">3. Creating Your Own Library</a></li>
+          <li><a href="#installing">4. ulang-lib Commands &amp; Flags</a>
+            <ul>
+              <li><a href="#install-modes">Install Modes &amp; Options</a></li>
+              <li><a href="#manage-cmds">Inspecting &amp; Uninstalling</a></li>
+            </ul>
+          </li>
+          <li><a href="#using">5. Importing &amp; Compiler Search Order</a></li>
+        </ul>
+        <h3>Previous / Next</h3>
+        <p class="topless"><a href="stdlib.html">← Standard Library</a></p>
+        <p class="topless"><a href="examples.html">→ Code Examples</a></p>
+      </div>
+      <div id="sidebarbutton" title="Collapse sidebar"><span>«</span></div>
+    </div>
+
+    <div class="documentwrapper">
+      <div class="bodywrapper">
+        <div class="body" role="main">
+          <div id="search-results-box"></div>
+
+          <h1 id="userlibs-top">User Libraries (<code>ULangLibs</code> &amp; <code>ulang-lib</code>)<a class="headerlink" href="#userlibs-top" title="Permalink">¶</a></h1>
+          <p>Alongside the standard library (<code>std.*</code>), ULang++ provides a dedicated user library system and local package manager <code>ulang-lib</code> (aliased as <code>ulib</code>), implemented in ULang++ itself (<a href="https://github.com/ulangpp/ULang-/blob/master/tools/lib_installer.upp" target="_blank" rel="noopener"><code>tools/lib_installer.upp</code></a>).</p>
+
+          <section id="overview">
+            <h2>1. What User Libraries Are<a class="headerlink" href="#overview" title="Permalink">¶</a></h2>
+            <p>A user library is a reusable third-party or in-house package consisting of one or more <code>.upp</code> source modules and/or compiled shared binaries (<code>.dll</code> on Windows, <code>.so</code> on Linux), installed into a user or system <code>ULangLibs</code> repository so any project can import it via <code>use my_lib</code> or <code>use my_lib.core</code>.</p>
+            <ul>
+              <li><strong>100% offline by design:</strong> <code>ulang-lib</code> operates without remote servers or external registries — installing directly from local project directories, standalone <code>.upp</code> files, precompiled <code>.dll</code>/<code>.so</code> libraries, or <code>-r requirements.txt</code> path lists.</li>
+              <li><strong>Automatic native compilation:</strong> during installation, the package manager topologically sorts internal <code>use</code> dependencies across modules and compiles each module into a shared library with <code>ulang++ build --dll</code>.</li>
+              <li><strong>Three package formats:</strong>
+                <ul>
+                  <li><em>Single-file module</em> (<code>my_utils.upp</code>) → <code>single-file</code> or <code>source-only</code> mode;</li>
+                  <li><em>Multi-module project</em> (directory with <code>ulang.pkg</code> and <code>src/*.upp</code>) → <code>multi-module</code> mode;</li>
+                  <li><em>Prebuilt shared binary</em> (<code>foo.dll</code> / <code>foo.so</code>, or installed with <code>--dll-only</code>) → <code>prebuilt-shared</code> mode.</li>
+                </ul>
+              </li>
+            </ul>
+          </section>
+
+          <section id="architecture">
+            <h2>2. How User Libraries Are Structured<a class="headerlink" href="#architecture" title="Permalink">¶</a></h2>
+
+            <h3 id="manifest">Package Manifest: <code>ulang.pkg</code> (or <code>ulang.json</code>)<a class="headerlink" href="#manifest" title="Permalink">¶</a></h3>
+            <p>A project directory defines metadata in <code>ulang.pkg</code> (INI format with a <code>[package]</code> section). If <code>ulang.pkg</code> is absent, <code>ulang-lib</code> falls back to <code>ulang.json</code>; if neither file exists, the package name defaults to the directory basename (with hyphens/dots/spaces normalized to <code>_</code>) and version <code>0.1.0</code>.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Sample ulang.pkg manifest</div>
+              <div class="highlight"><pre data-lang="ini">[package]
+name = "math_kit"
+version = "0.2.0"
+description = "Geometry and vector helpers for ULang++"
+entry = "math_kit.upp"</pre></div>
+            </div>
+
+            <h3 id="layout">Directory Layout &amp; Module Naming<a class="headerlink" href="#layout" title="Permalink">¶</a></h3>
+            <p>If a <code>src/</code> subdirectory containing <code>.upp</code> files exists, modules are collected relative to <code>src/</code>; otherwise the project root is scanned. Auxiliary folders (<code>.git</code>, <code>.registry</code>, <code>build</code>, <code>dist</code>, <code>target</code>, <code>tests</code>, <code>test</code>, <code>examples</code>, <code>.ulang_libs</code>, <code>node_modules</code>, <code>__pycache__</code>) are ignored.</p>
+            <ul>
+              <li><strong>Root module (<code>use math_kit</code>):</strong> selected via <code>entry</code> in the manifest, or auto-detected from <code>&lt;name&gt;.upp</code>, <code>lib.upp</code>, <code>init.upp</code>, <code>__init__.upp</code>, or <code>mod.upp</code>. If the entry file uses another name, root aliases <code>&lt;pkg&gt;.upp</code> / <code>&lt;pkg&gt;.dll</code> are generated automatically.</li>
+              <li><strong>Submodules (<code>use math_kit.vec</code>, <code>use math_kit.geo.aabb</code>):</strong> relative paths become dot-separated module names (e.g., <code>src/geo/aabb.upp</code> → <code>math_kit.geo.aabb</code>).</li>
+              <li><strong>Public API exports:</strong> functions, structs, and classes intended for consumers must be marked with <code>pub</code> (<code>pub func ...</code>).</li>
+            </ul>
+
+            <h3 id="storage">Where Libraries Live &amp; <code>.registry/</code> Metadata<a class="headerlink" href="#storage" title="Permalink">¶</a></h3>
+            <p>Installed packages are placed under a <code>libs/</code> directory, with a JSON receipt stored in <code>libs/.registry/&lt;name&gt;.json</code> (recording package name, version, mode, exported modules, and exact file paths for clean uninstallation).</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Scope</th><th>Windows</th><th>Linux</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>User-local (default)</strong><br>no admin/root required</td><td><code>%LOCALAPPDATA%\ULangLibs\libs\</code><br>(fallback: <code>%USERPROFILE%\.ulang\libs\</code>)</td><td><code>$XDG_DATA_HOME/ULangLibs/libs/</code><br>or <code>~/.local/share/ULangLibs/libs/</code></td></tr>
+                  <tr><td><strong>System-wide (<code>--system</code> / <code>-g</code>)</strong></td><td><code>%ProgramData%\ULangLibs\libs\</code><br>(<code>C:\ProgramData\ULangLibs\libs\</code>)</td><td><code>/usr/local/share/ULangLibs/libs/</code></td></tr>
+                  <tr><td><strong>Overrides (<code>ULANG_LIB_PATH</code> / flags)</strong></td><td colspan="2">First entry of <code>ULANG_LIB_PATH</code>, or <code>--prefix &lt;dir&gt;</code> (<code>&lt;dir&gt;/libs</code>), or <code>--target &lt;dir&gt;</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="creating">
+            <h2>3. Creating Your Own Library in 3 Steps<a class="headerlink" href="#creating" title="Permalink">¶</a></h2>
+            <p>Run <code>ulang-lib init</code> to scaffold a complete multi-module project with a ready smoke test:</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Scaffolding, building, and testing a library project</div>
+              <div class="highlight"><pre data-lang="bash"># 1. Scaffold a new multi-module library in my_kit/
+ulang-lib init my_kit --name my_kit
+
+# Generated layout:
+# my_kit/
+# ├── ulang.pkg
+# ├── src/
+# │   ├── my_kit.upp    (root module: use my_kit)
+# │   └── core.upp      (submodule: use my_kit.core)
+# └── tests/
+#     └── smoke.upp
+
+# 2. (Optional) Build .dll/.so locally into build/my_kit/
+ulang-lib build my_kit
+
+# 3. Install locally and run the smoke test
+ulang-lib install my_kit
+ulang++ run my_kit/tests/smoke.upp</pre></div>
+            </div>
+          </section>
+
+          <section id="installing">
+            <h2>4. Installing, Inspecting &amp; Uninstalling (<code>ulang-lib</code>)<a class="headerlink" href="#installing" title="Permalink">¶</a></h2>
+            <p><code>ulang-lib</code> (and its alias <code>ulib</code>) is bundled in the official installers (<code>ULangSetup.exe</code> / <code>install.sh</code>) and can also be compiled directly with <code>ulang++ build -o ulang-lib tools/lib_installer.upp</code>.</p>
+
+            <h3 id="install-modes">Install Scenarios &amp; Flags (<code>install</code>)<a class="headerlink" href="#install-modes" title="Permalink">¶</a></h3>
+            <div class="highlight-block">
+              <div class="code-block-caption">Common installation workflows</div>
+              <div class="highlight"><pre data-lang="bash"># Install a local directory project (copies .upp and compiles .dll/.so)
+ulang-lib install ./my_kit
+
+# Install system-wide for all users
+ulang-lib install ./my_kit --system
+
+# Install a single .upp file with explicit package name and version
+ulang-lib install ./helpers/str_extra.upp --name str_extra --version 1.2.0
+
+# Install .upp sources only without compiling native binaries
+ulang-lib install ./pure_headers --no-compile
+
+# Install compiled .dll/.so binaries only (strip .upp sources)
+ulang-lib install ./my_kit --dll-only
+
+# Install a prebuilt native binary (.dll or .so)
+ulang-lib install ./prebuilt/fast_hash.dll
+
+# Batch install local paths listed in a file
+ulang-lib install -r ./local_deps.txt
+
+# Install into a project-local folder
+ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
+            </div>
+
+            <h3 id="manage-cmds">Package Management Commands<a class="headerlink" href="#manage-cmds" title="Permalink">¶</a></h3>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Command</th><th>Aliases</th><th>Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td><code>ulang-lib install &lt;path&gt;</code></td><td><code>i</code>, <code>add</code></td><td>Install directory project, <code>.upp</code> file, or prebuilt <code>.dll</code>/<code>.so</code></td></tr>
+                  <tr><td><code>ulang-lib uninstall &lt;name&gt;</code></td><td><code>remove</code>, <code>rm</code></td><td>Uninstall package files recorded in <code>.registry</code> and delete <code>libs/&lt;name&gt;</code></td></tr>
+                  <tr><td><code>ulang-lib list</code></td><td><code>ls</code></td><td>Display table of installed packages (<code>--system</code> checks system scope)</td></tr>
+                  <tr><td><code>ulang-lib freeze</code></td><td>—</td><td>Print installed packages in <code>name==version</code> format</td></tr>
+                  <tr><td><code>ulang-lib show &lt;name&gt;</code></td><td><code>info</code></td><td>Inspect package metadata, exported modules (<code>use ...</code>), and files</td></tr>
+                  <tr><td><code>ulang-lib init [dir]</code></td><td><code>new</code></td><td>Scaffold a new multi-module library project</td></tr>
+                  <tr><td><code>ulang-lib build [dir]</code></td><td>—</td><td>Compile modules into <code>build/&lt;pkg&gt;/*.dll</code> (or <code>.so</code>) without installing</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="using">
+            <h2>5. Importing in Code &amp; Compiler Search Order<a class="headerlink" href="#using" title="Permalink">¶</a></h2>
+            <p>Once installed, user libraries are imported identically to standard library modules using <code>use</code>. The compiler resolvers (<code>mod.cpp</code> and <code>dll_mod.cpp</code>) search for matching <code>.upp</code> sources or <code>.dll</code>/<code>.so</code> shared binaries in priority order:</p>
+            <ol>
+              <li>Current source file's directory, parent directory, and current working directory (<code>cwd</code>);</li>
+              <li>Directories listed in the <code>ULANG_LIB_PATH</code> environment variable;</li>
+              <li>Directories adjacent to the <code>ulang++</code> binary (<code>std/</code>, <code>libs/</code>, <code>../lib/ulang/libs/</code>);</li>
+              <li>User-local storage (<code>%LOCALAPPDATA%\ULangLibs\libs</code> / <code>~/.local/share/ULangLibs/libs</code> / <code>~/.ulang/libs</code>);</li>
+              <li>System-wide storage (<code>C:\ProgramData\ULangLibs\libs</code> / <code>/usr/local/share/ULangLibs/libs</code> / <code>/var/lib/ULangLibs/libs</code>).</li>
+            </ol>
+            <div class="highlight-block">
+              <div class="code-block-caption">Using an installed user library in app.upp</div>
+              <div class="highlight"><pre data-lang="ulang">use my_kit
+use my_kit.core as kit_core
+
+func main() -> int {
+    println(my_kit.greet("ULang++"))
+    res := kit_core.add_scaled(10, 5, 3)
+    println("Scaled: " + string(res))
+    return 0
+}</pre></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="related bottom-related" role="navigation" aria-label="Bottom navigation">
+    <ul>
+      <li class="right" style="margin-right:10px"><a href="examples.html">next</a></li>
+      <li class="right"><a href="stdlib.html">previous</a> |</li>
+      <li class="nav-item-logo"><img class="root-icon" src="../assets/icon.png" alt=""> <a href="index.html">ULang++ 2.4.4 Documentation</a> » <a href="userlibs.html">User Libraries</a></li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    <a class="footer-github" href="https://github.com/ulangpp/ULang-" target="_blank" rel="noopener">
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <span>GitHub: ulangpp/ULang-</span>
+    </a>
+    <span>© Copyright 2026 ULang++ Programming Language. Apache-2.0 License.</span>
+  </div>
+
+  <script src="../assets/js/stdlib-data.js"></script>
+  <script src="../assets/js/examples-data.js"></script>
+  <script src="../assets/js/i18n-en.js"></script>
+  <script src="../assets/js/app.js"></script>
+</body>
+</html>

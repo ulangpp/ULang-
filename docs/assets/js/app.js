@@ -327,6 +327,8 @@
           { title: "CLI: Build, commands (build/run/check/ir/parse/lex)", sub: "cli.html#commands", url: "cli.html#commands" },
           { title: "CLI: Target platforms & architectures", sub: "cli.html#targets", url: "cli.html#targets" },
           { title: "CLI: Shared libraries (--dll) & ulang-lib packages", sub: "cli.html#pkg", url: "cli.html#pkg" },
+          { title: "User Libraries: Structure, ulang.pkg manifest, ULangLibs & ulang-lib", sub: "userlibs.html#overview", url: "userlibs.html#overview" },
+          { title: "User Libraries: Creating, installing (--system, -r) & search order", sub: "userlibs.html#installing", url: "userlibs.html#installing" },
           { title: "OS Dev: Multiboot 1+2, VGA 0xB8000, COM1 0x3F8", sub: "osdev.html#boot", url: "osdev.html#boot" },
           { title: "OS Dev: Ring-0 intrinsics std.cpu (incl. ud2) & MMIO", sub: "osdev.html#intrinsics", url: "osdev.html#intrinsics" },
           { title: "OS Dev: UEFI applications (--efi) & QEMU", sub: "osdev.html#uefi", url: "osdev.html#uefi" }
@@ -355,6 +357,8 @@
           { title: "CLI: Установка, команды build/run/check/ir/parse/lex", sub: "cli.html#commands", url: "cli.html#commands" },
           { title: "CLI: Целевые платформы и архитектуры", sub: "cli.html#targets", url: "cli.html#targets" },
           { title: "CLI: Сборка DLL и пакетный менеджер ulang-lib", sub: "cli.html#pkg", url: "cli.html#pkg" },
+          { title: "Пользовательские библиотеки: устройство, ulang.pkg и ULangLibs", sub: "userlibs.html#overview", url: "userlibs.html#overview" },
+          { title: "Пользовательские библиотеки: создание, установка ulang-lib и импорт", sub: "userlibs.html#installing", url: "userlibs.html#installing" },
           { title: "OS Dev: Multiboot 1+2, VGA 0xB8000, COM1 0x3F8", sub: "osdev.html#boot", url: "osdev.html#boot" },
           { title: "OS Dev: Ring-0 интринсики std.cpu (вкл. ud2) и MMIO", sub: "osdev.html#intrinsics", url: "osdev.html#intrinsics" },
           { title: "OS Dev: UEFI приложения (--efi) и QEMU", sub: "osdev.html#uefi", url: "osdev.html#uefi" }

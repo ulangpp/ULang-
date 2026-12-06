@@ -23,6 +23,7 @@
         <li><a href="index.html">Home</a></li>
         <li><a href="language.html">Language Reference</a></li>
         <li><a href="stdlib.html">Standard Library</a></li>
+        <li><a href="userlibs.html">User Libraries</a></li>
         <li><a href="examples.html">Code Examples</a></li>
         <li><a href="cli.html">CLI &amp; Compilation</a></li>
         <li><a href="osdev.html">Bare-metal &amp; UEFI</a></li>
@@ -297,7 +298,7 @@ ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></d
 
           <section id="pkg">
             <h2>6. Package Manager <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Permalink">¶</a></h2>
-            <p>Local offline library installer from <code>tools/lib_installer.upp</code> (no remote servers required). Installs multi-module packages into <code>ProgramData/ULangLibs/libs/</code> (Windows) or <code>/var/lib/ULangLibs/libs/</code> (Linux), automatically compiling native <code>.dll</code>/<code>.so</code> modules.</p>
+            <p>Local offline library installer (<a href="userlibs.html">see full guide in User Libraries</a>). Installs packages into <code>%LOCALAPPDATA%\ULangLibs\libs\</code> / <code>~/.local/share/ULangLibs/libs/</code> (or system-wide with <code>--system</code>), compiling modules into <code>.dll</code>/<code>.so</code> automatically.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Building and running ulang-lib</div>
               <div class="highlight"><pre data-lang="bash"># Build the ulang-lib CLI tool

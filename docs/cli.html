@@ -23,6 +23,7 @@
         <li><a href="index.html">Главная</a></li>
         <li><a href="language.html">Спецификация языка</a></li>
         <li><a href="stdlib.html">Стандартная библиотека</a></li>
+        <li><a href="userlibs.html">Пользовательские библиотеки</a></li>
         <li><a href="examples.html">Примеры программ</a></li>
         <li><a href="cli.html">CLI и компиляция</a></li>
         <li><a href="osdev.html">Bare-metal и UEFI</a></li>
@@ -297,7 +298,7 @@ ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></d
 
           <section id="pkg">
             <h2>6. Пакетный менеджер <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Ссылка">¶</a></h2>
-            <p>Локальный офлайн-установщик библиотек из <code>tools/lib_installer.upp</code> (без удалённых серверов). Устанавливает многомодульные пакеты в системную директорию <code>ProgramData/ULangLibs/libs/</code> (Windows) или <code>/var/lib/ULangLibs/libs/</code> (Linux), автоматически компилируя нативные модули <code>.dll</code>/<code>.so</code>.</p>
+            <p>Локальный офлайн-установщик пользовательских библиотек (<a href="userlibs.html">подробное руководство в разделе «Пользовательские библиотеки»</a>). Устанавливает пакеты в <code>%LOCALAPPDATA%\ULangLibs\libs\</code> / <code>~/.local/share/ULangLibs/libs/</code> (или системно с <code>--system</code>), автоматически компилируя модули в <code>.dll</code>/<code>.so</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Сборка и команды ulang-lib</div>
               <div class="highlight"><pre data-lang="bash"># Сборка утилиты ulang-lib
