@@ -543,14 +543,15 @@ void optimizeFunction(Function& fn) {
         for (const auto& b : fn.blocks) {
             std::unordered_map<int, ConstVal> localConsts;
             auto getConst = [&](const VReg& r) -> ConstVal {
-                if (r.id < 0 || r.id >= fn.nextVRegId) return {};
+                if (r.id < 0 || r.id >= static_cast<int>(globalConsts.size())) return {};
                 if (globalConsts[r.id].valid) return globalConsts[r.id];
                 auto it = localConsts.find(r.id);
                 if (it != localConsts.end()) return it->second;
                 return {};
             };
 
-            for (const auto& inst : b->instructions) {
+            for (size_t idx = 0; idx < b->instructions.size(); ++idx) {
+                Instruction* inst = b->instructions[idx].get();
                 if (inst->src1.id >= 0) {
                     VReg nr = resolveAlias(inst->src1);
                     if (nr.id != inst->src1.id) inst->src1 = nr;
@@ -692,9 +693,19 @@ void optimizeFunction(Function& fn) {
                                 uint64_t val = static_cast<uint64_t>(c2.val);
                                 while ((val & 1) == 0) { val >>= 1; shift++; }
                                 if (val == 1) {
+                                    VReg shiftReg = fn.newVReg(Type::I64);
+                                    auto shiftConst = std::make_unique<Instruction>();
+                                    shiftConst->op = Op::ConstInt;
+                                    shiftConst->dst = shiftReg;
+                                    shiftConst->intVal = shift;
+                                    localConsts[shiftReg.id] = {true, false, shift};
+                                    b->instructions.insert(b->instructions.begin() + static_cast<ptrdiff_t>(idx),
+                                                           std::move(shiftConst));
+                                    ++idx;
+                                    inst = b->instructions[idx].get();
                                     inst->op = Op::Shl;
-                                    inst->intVal = shift;
-                                    inst->src2 = VReg{};
+                                    inst->src2 = shiftReg;
+                                    inst->intVal = 0;
                                     changed = true;
                                 }
                             }
@@ -786,78 +797,108 @@ void optimizeFunction(Function& fn) {
 
     removeUnreachableBlocks(fn);
 
-    // Global Value Numbering (GVN) - track computed values across all blocks
-    // More powerful than local CSE - works across function
-    struct GVNHash {
-        size_t operator()(const std::tuple<Op, int, int, Type>& key) const {
-            size_t h = static_cast<size_t>(std::get<0>(key));
-            h ^= static_cast<size_t>(std::get<1>(key)) << 8;
-            h ^= static_cast<size_t>(std::get<2>(key)) << 16;
-            h ^= static_cast<size_t>(std::get<3>(key)) << 24;
+    // Local Common Subexpression Elimination (CSE) within each basic block.
+    // Clears at block boundaries and invalidates cached entries whenever any
+    // operand or cached result VReg is redefined (since IR is not strict SSA).
+    struct CSEKey {
+        Op op;
+        int s1;
+        int s2;
+        Type type;
+        bool operator==(const CSEKey& o) const {
+            return op == o.op && s1 == o.s1 && s2 == o.s2 && type == o.type;
+        }
+    };
+    struct CSEHash {
+        size_t operator()(const CSEKey& k) const {
+            size_t h = static_cast<size_t>(k.op);
+            h ^= static_cast<size_t>(k.s1) * 2654435761u;
+            h ^= static_cast<size_t>(k.s2) * 2246822519u;
+            h ^= static_cast<size_t>(k.type) << 24;
             return h;
         }
     };
-    
-    struct GVNEqual {
-        bool operator()(const std::tuple<Op, int, int, Type>& a,
-                        const std::tuple<Op, int, int, Type>& b) const {
-            return std::get<0>(a) == std::get<0>(b) && 
-                   std::get<1>(a) == std::get<1>(b) &&
-                   std::get<2>(a) == std::get<2>(b) &&
-                   std::get<3>(a) == std::get<3>(b);
-        }
-    };
 
-    std::unordered_map<std::tuple<Op, int, int, Type>, VReg, GVNHash, GVNEqual> gvnMap;
-    
     for (auto& b : fn.blocks) {
-        for (auto& inst : b->instructions) {
-            // Only track pure operations
-            if (inst->op == Op::Add || inst->op == Op::Mul || 
-                inst->op == Op::Sub || inst->op == Op::Div ||
-                inst->op == Op::BitAnd || inst->op == Op::BitOr || inst->op == Op::BitXor) {
-                
-                auto key = std::make_tuple(inst->op, inst->src1.id, inst->src2.id, inst->dst.type);
-                auto it = gvnMap.find(key);
-                if (it != gvnMap.end()) {
-                    // Replace with copy of previous result
-                    inst->op = Op::Copy;
-                    inst->src1 = it->second;
-                    inst->src2 = VReg{};
+        std::unordered_map<CSEKey, VReg, CSEHash> cseMap;
+        auto invalidateVReg = [&](int vregId) {
+            if (vregId < 0) return;
+            for (auto it = cseMap.begin(); it != cseMap.end(); ) {
+                if (it->first.s1 == vregId || it->first.s2 == vregId || it->second.id == vregId) {
+                    it = cseMap.erase(it);
                 } else {
-                    gvnMap[key] = inst->dst;
+                    ++it;
                 }
+            }
+        };
+
+        for (auto& inst : b->instructions) {
+            bool isPureCSE = (inst->op == Op::Add || inst->op == Op::Mul ||
+                              inst->op == Op::Sub || inst->op == Op::BitAnd ||
+                              inst->op == Op::BitOr || inst->op == Op::BitXor);
+            if (isPureCSE && inst->dst.id >= 0 && inst->dst.type != Type::F64) {
+                CSEKey key{inst->op, inst->src1.id, inst->src2.id, inst->dst.type};
+                auto it = cseMap.find(key);
+                if (it != cseMap.end()) {
+                    VReg cached = it->second;
+                    invalidateVReg(inst->dst.id);
+                    inst->op = Op::Copy;
+                    inst->src1 = cached;
+                    inst->src2 = VReg{};
+                    continue;
+                }
+                invalidateVReg(inst->dst.id);
+                if (inst->dst.id != inst->src1.id && inst->dst.id != inst->src2.id) {
+                    cseMap[key] = inst->dst;
+                }
+            } else {
+                invalidateVReg(inst->dst.id);
             }
         }
     }
 
     // Tail Call Optimization (TCO) - convert self-recursive tail calls to jumps
-    // This transforms recursion into iteration, eliminating stack growth
-    for (auto& b : fn.blocks) {
-        if (b->instructions.empty()) continue;
-        
-        // Look for patterns like: call; ret (tail call)
-        size_t instCount = b->instructions.size();
-        if (instCount >= 2) {
+    // with parallel parameter assignment before jumping to fn.blocks[0].
+    if (!fn.blocks.empty()) {
+        for (auto& b : fn.blocks) {
+            size_t instCount = b->instructions.size();
+            if (instCount < 2) continue;
+
             auto& secondLast = b->instructions[instCount - 2];
             auto& last = b->instructions[instCount - 1];
-            
-            // Check if we have a self-recursive call followed by return
-            if (secondLast->op == Op::Call && 
+
+            if (secondLast->op == Op::Call &&
                 secondLast->callName == fn.name &&
-                last->op == Op::Ret) {
-                
-                // This is a tail call - convert to jump to entry
-                // First, we need to update parameters if they differ
-                // For simplicity, we just convert to unconditional jump
-                secondLast->op = Op::Jmp;
-                secondLast->target = fn.blocks[0].get(); // Jump to entry
-                secondLast->callName.clear();
-                secondLast->args.clear();
-                secondLast->dst = VReg{};
-                
-                // Remove the ret instruction
-                last->op = Op::Nop;
+                last->op == Op::Ret &&
+                secondLast->args.size() == fn.params.size() &&
+                (last->src1.id < 0 || last->src1.id == secondLast->dst.id)) {
+
+                std::vector<VReg> callArgs = std::move(secondLast->args);
+                b->instructions.resize(instCount - 2);
+
+                // Stage into fresh temporaries first so parallel swaps (e.g. f(b, a)) work.
+                std::vector<VReg> temps;
+                temps.reserve(callArgs.size());
+                for (size_t i = 0; i < callArgs.size(); ++i) {
+                    VReg tmp = fn.newVReg(fn.params[i].type);
+                    auto cp = std::make_unique<Instruction>();
+                    cp->op = Op::Copy;
+                    cp->dst = tmp;
+                    cp->src1 = callArgs[i];
+                    b->instructions.push_back(std::move(cp));
+                    temps.push_back(tmp);
+                }
+                for (size_t i = 0; i < temps.size(); ++i) {
+                    auto cp = std::make_unique<Instruction>();
+                    cp->op = Op::Copy;
+                    cp->dst = fn.params[i];
+                    cp->src1 = temps[i];
+                    b->instructions.push_back(std::move(cp));
+                }
+                auto jmp = std::make_unique<Instruction>();
+                jmp->op = Op::Jmp;
+                jmp->target = fn.blocks[0].get();
+                b->instructions.push_back(std::move(jmp));
             }
         }
     }

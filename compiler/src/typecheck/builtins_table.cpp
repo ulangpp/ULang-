@@ -790,6 +790,7 @@ const std::unordered_map<std::string, std::unordered_map<std::string, std::strin
             {"count", "(string,string)->int"},
             {"ends_with", "(string,string)->bool"},
             {"format", "(string,any...)->string"},
+            {"from_bytes", "(int,int)->string"},
             {"from_code_point", "(int)->string"},
             {"index_of", "(string,string,int?)->int"},
             {"is_alpha", "(string)->bool"},

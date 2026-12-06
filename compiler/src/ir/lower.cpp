@@ -558,6 +558,7 @@ public:
     VReg emitStringSplit(VReg str, VReg sep);
     VReg emitStringJoin(VReg list, VReg sep);
     void emitCopyString(VReg dst, VReg dstIndex, VReg src, VReg count);
+    void emitListBoundsCheck(VReg listReg, VReg idxReg);
 };
 
 void LoweringContext::lowerStatement(const ast::Statement& stmt) {
@@ -906,8 +907,10 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                     scanNode(ifs->condition.get());
                     scanNode(ifs->consequence.get());
                     for (const auto& elif : ifs->alternatives) {
-                        scanNode(elif->condition.get());
-                        scanNode(elif->body.get());
+                        if (elif) {
+                            scanNode(elif->condition.get());
+                            scanNode(elif->body.get());
+                        }
                     }
                     scanNode(ifs->elseBlock.get());
                 } else if (auto* ws = dynamic_cast<const ast::WhileStatement*>(n)) {
@@ -1562,6 +1565,98 @@ void LoweringContext::emitByteStore(VReg str, VReg index, VReg value) {
     VReg addr = currentFn->newVReg(Type::Ptr);
     emit(Instruction{Op::Add, addr, str, index});
     emit(Instruction{Op::Store, {}, addr, value, 8});
+}
+
+void LoweringContext::emitListBoundsCheck(VReg listReg, VReg idxReg) {
+    if (!currentFn || !currentBlock) return;
+    VReg zero = emitIntConst(0);
+    VReg listLen = currentFn->newVReg(Type::I64);
+    emit(Instruction{Op::Load, listLen, listReg, {}, 8});
+
+    VReg isNeg = currentFn->newVReg(Type::I8);
+    emit(Instruction{Op::Lt, isNeg, idxReg, zero});
+
+    Block* checkUpper = currentFn->newBlock("list_chk_upper");
+    Block* oobBlock = currentFn->newBlock("list_oob");
+    Block* okBlock = currentFn->newBlock("list_ok");
+
+    Instruction brNeg;
+    brNeg.op = Op::Branch;
+    brNeg.src1 = isNeg;
+    brNeg.target = oobBlock;
+    brNeg.elseTgt = checkUpper;
+    emit(std::move(brNeg));
+
+    currentBlock = checkUpper;
+    VReg inRange = currentFn->newVReg(Type::I8);
+    emit(Instruction{Op::Lt, inRange, idxReg, listLen});
+    Instruction brUpper;
+    brUpper.op = Op::Branch;
+    brUpper.src1 = inRange;
+    brUpper.target = okBlock;
+    brUpper.elseTgt = oobBlock;
+    emit(std::move(brUpper));
+
+    currentBlock = oobBlock;
+    VReg errStr = currentFn->newVReg(Type::Ptr);
+    Instruction cs;
+    cs.op = Op::ConstStr;
+    cs.dst = errStr;
+    cs.strVal = "index out of bounds";
+    emit(std::move(cs));
+    emit(Instruction{Op::SetErr, {}, errStr});
+    Instruction tag;
+    tag.op = Op::SetErrType;
+    tag.intVal = typeTagHash("string");
+    emit(std::move(tag));
+
+    auto snapshot = snapshotActiveDestructors();
+    if (!catchTargets.empty()) {
+        emitDestructorCalls(snapshot);
+        Block* target = catchTargets.back();
+        auto thIt = catchTypeHashes.find(target);
+        if (thIt != catchTypeHashes.end()) {
+            VReg gotTag = currentFn->newVReg(Type::I64);
+            VReg wantTag = currentFn->newVReg(Type::I64);
+            VReg match = currentFn->newVReg(Type::I8);
+            emit(Instruction{Op::GetErrType, gotTag});
+            emit(Instruction{Op::ConstInt, wantTag, {}, {}, thIt->second});
+            emit(Instruction{Op::Eq, match, gotTag, wantTag});
+            Block* unhandled = currentFn->newBlock("list_oob_unhandled");
+            Instruction brCatch;
+            brCatch.op = Op::Branch;
+            brCatch.src1 = match;
+            brCatch.target = target;
+            brCatch.elseTgt = unhandled;
+            emit(std::move(brCatch));
+            currentBlock = unhandled;
+            if (currentFn->returnType != Type::Void) {
+                VReg exitCode = emitIntConst(currentFn->name == "main" ? 1 : 0);
+                emit(Instruction{Op::Ret, {}, exitCode});
+            } else {
+                emit(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
+            }
+        } else {
+            Instruction jmp;
+            jmp.op = Op::Jmp;
+            jmp.target = target;
+            emit(std::move(jmp));
+        }
+    } else {
+        if (currentFn->returnType != Type::Void) {
+            VReg exitCode = currentFn->newVReg(currentFn->returnType);
+            emit(Instruction{Op::ConstInt, exitCode, {}, {}, currentFn->name == "main" ? 1 : 0});
+            auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, exitCode});
+            retDestructors[inst.get()] = std::move(snapshot);
+            emit(std::move(inst));
+        } else {
+            auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
+            retDestructors[inst.get()] = std::move(snapshot);
+            emit(std::move(inst));
+        }
+    }
+
+    currentBlock = okBlock;
 }
 
 VReg LoweringContext::emitSubstring(VReg str, VReg start, VReg count) {
@@ -2933,7 +3028,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             return resVal;
         }
 
-        // List indexing
+        // List indexing (bounds checked)
+        emitListBoundsCheck(leftReg, idxReg);
         VReg dataPtr = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::Load, dataPtr, leftReg, {}, 0});
 
@@ -3194,7 +3290,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 return valReg;
             }
 
-            // List store
+            // List store (bounds checked)
+            emitListBoundsCheck(collReg, idxReg);
             VReg dataPtr = currentFn->newVReg(Type::Ptr);
             emit(Instruction{Op::Load, dataPtr, collReg, {}, 0});
             VReg scaleReg = currentFn->newVReg(Type::I64);
@@ -4465,6 +4562,97 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         emit(Instruction{Op::ConstInt, nul, {}, {}, 0});
                         emitByteStore(buf, one, nul);
                         return buf;
+                    }
+                    if (fnName == "from_bytes" && args.size() == 2) {
+                        VReg ptrReg = args[0];
+                        VReg lenReg = args[1];
+                        VReg zero = emitIntConst(0);
+                        VReg one = emitIntConst(1);
+                        VReg nine = emitIntConst(9);
+                        VReg result = currentFn->newVReg(Type::Ptr);
+
+                        Block* okBlock = currentFn->newBlock("fb_ok");
+                        Block* emptyBlock = currentFn->newBlock("fb_empty");
+                        Block* loopCond = currentFn->newBlock("fb_cond");
+                        Block* loopBody = currentFn->newBlock("fb_body");
+                        Block* finishBlock = currentFn->newBlock("fb_finish");
+                        Block* doneBlock = currentFn->newBlock("fb_done");
+
+                        VReg ptrNonNull = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Ne, ptrNonNull, ptrReg, zero});
+                        VReg lenPos = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Gt, lenPos, lenReg, zero});
+                        VReg valid = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::BitAnd, valid, ptrNonNull, lenPos});
+                        Instruction br;
+                        br.op = Op::Branch;
+                        br.src1 = valid;
+                        br.target = okBlock;
+                        br.elseTgt = emptyBlock;
+                        emit(std::move(br));
+
+                        currentBlock = emptyBlock;
+                        VReg emptyBuf = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Alloc, emptyBuf, nine});
+                        emit(Instruction{Op::Store, {}, emptyBuf, zero, 0});
+                        VReg nulEmpty = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstInt, nulEmpty, {}, {}, 0});
+                        emitByteStore(emptyBuf, zero, nulEmpty);
+                        emit(Instruction{Op::Copy, result, emptyBuf});
+                        Instruction jDoneEmpty;
+                        jDoneEmpty.op = Op::Jmp;
+                        jDoneEmpty.target = doneBlock;
+                        emit(std::move(jDoneEmpty));
+
+                        currentBlock = okBlock;
+                        VReg allocSz = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, allocSz, lenReg, nine});
+                        VReg buf = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Alloc, buf, allocSz});
+                        emit(Instruction{Op::Store, {}, buf, lenReg, 0});
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        Instruction jCond;
+                        jCond.op = Op::Jmp;
+                        jCond.target = loopCond;
+                        emit(std::move(jCond));
+
+                        currentBlock = loopCond;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, lenReg});
+                        Instruction brLoop;
+                        brLoop.op = Op::Branch;
+                        brLoop.src1 = more;
+                        brLoop.target = loopBody;
+                        brLoop.elseTgt = finishBlock;
+                        emit(std::move(brLoop));
+
+                        currentBlock = loopBody;
+                        VReg srcAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, srcAddr, ptrReg, idx});
+                        VReg bVal = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Load, bVal, srcAddr, {}, 0});
+                        emitByteStore(buf, idx, bVal);
+                        VReg nextIdx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextIdx, idx, one});
+                        emit(Instruction{Op::Copy, idx, nextIdx});
+                        Instruction jLoopBack;
+                        jLoopBack.op = Op::Jmp;
+                        jLoopBack.target = loopCond;
+                        emit(std::move(jLoopBack));
+
+                        currentBlock = finishBlock;
+                        VReg nulVal = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstInt, nulVal, {}, {}, 0});
+                        emitByteStore(buf, lenReg, nulVal);
+                        emit(Instruction{Op::Copy, result, buf});
+                        Instruction jDoneOk;
+                        jDoneOk.op = Op::Jmp;
+                        jDoneOk.target = doneBlock;
+                        emit(std::move(jDoneOk));
+
+                        currentBlock = doneBlock;
+                        return result;
                     }
                 }
 

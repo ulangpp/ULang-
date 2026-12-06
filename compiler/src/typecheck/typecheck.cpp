@@ -1426,21 +1426,6 @@ TypePtr Checker::evalDot(const std::shared_ptr<ast::DotExpression>& dot, const s
             }
         }
     }
-    if (auto fut = std::dynamic_pointer_cast<FutureType>(lt)) {
-        if (dot->field == "is_done" || dot->field == "is_cancelled" || dot->field == "cancel") {
-            auto ft = std::make_shared<FuncType>();
-            ft->ret = getBool();
-            return ft;
-        }
-        if (dot->field == "await") {
-            auto ft = std::make_shared<FuncType>();
-            ft->ret = fut->elem() ? fut->elem() : getVoid();
-            return ft;
-        }
-        addError(dot->token, "Future has no member \"" + dot->field + "\"",
-                 "available methods: is_done(), cancel(), is_cancelled(), await()");
-        return getInvalid();
-    }
     if (isEscapeHatch(lt)) return getJSON();
     addError(dot->token, "type \"" + lt->toString() + "\" has no member \"" + dot->field + "\"",
              "member access requires a struct, class, enum, or module");

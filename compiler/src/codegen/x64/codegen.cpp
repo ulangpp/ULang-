@@ -791,6 +791,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
                 Reg dstR = dstTargetReg(did);
+                if (s2id < 0 && inst->intVal >= 0 && inst->intVal < 64) {
+                    Reg s1R = regOrLoad(s1id, dstR);
+                    emitMovRR(dstR, s1R);
+                    emitShiftRI(inst->op == ir::Op::Shl ? 4 : 5, dstR, static_cast<uint8_t>(inst->intVal));
+                    emitStoreVReg(did, dstR);
+                    break;
+                }
                 if (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] &&
                     constValOf[s2id] >= 0 && constValOf[s2id] < 64) {
                     Reg s1R = regOrLoad(s1id, dstR);
