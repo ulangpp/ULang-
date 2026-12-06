@@ -50,9 +50,11 @@ g_fn_TLS_client_method := 0
 g_fn_SSL_CTX_new := 0
 g_fn_SSL_CTX_free := 0
 g_fn_SSL_CTX_set_default_verify_paths := 0
+g_fn_SSL_CTX_set_verify := 0
 g_fn_SSL_new := 0
 g_fn_SSL_set_fd := 0
 g_fn_SSL_ctrl := 0
+g_fn_SSL_set1_host := 0
 g_fn_SSL_connect := 0
 g_fn_SSL_write := 0
 g_fn_SSL_read := 0
@@ -110,12 +112,7 @@ func wh_wptr_to_str(ptr: int, maxWchars: int) -> string {
 }
 
 func wh_ptr_to_str(ptr: int, n: int) -> string {
-    if ptr == 0 or n <= 0 { return "" }
-    out := ""
-    for i in 0..n {
-        out = out + string.from_code_point(mem.read_u8(ptr, i))
-    }
-    return out
+    return string.from_bytes(ptr, n)
 }
 
 func wh_ensure_init() -> bool {
@@ -169,15 +166,17 @@ func http_ensure_ssl() -> bool {
     g_fn_SSL_CTX_new = __native_dlsym(g_http_ssl_lib, "SSL_CTX_new")
     g_fn_SSL_CTX_free = __native_dlsym(g_http_ssl_lib, "SSL_CTX_free")
     g_fn_SSL_CTX_set_default_verify_paths = __native_dlsym(g_http_ssl_lib, "SSL_CTX_set_default_verify_paths")
+    g_fn_SSL_CTX_set_verify = __native_dlsym(g_http_ssl_lib, "SSL_CTX_set_verify")
     g_fn_SSL_new = __native_dlsym(g_http_ssl_lib, "SSL_new")
     g_fn_SSL_set_fd = __native_dlsym(g_http_ssl_lib, "SSL_set_fd")
     g_fn_SSL_ctrl = __native_dlsym(g_http_ssl_lib, "SSL_ctrl")
+    g_fn_SSL_set1_host = __native_dlsym(g_http_ssl_lib, "SSL_set1_host")
     g_fn_SSL_connect = __native_dlsym(g_http_ssl_lib, "SSL_connect")
     g_fn_SSL_write = __native_dlsym(g_http_ssl_lib, "SSL_write")
     g_fn_SSL_read = __native_dlsym(g_http_ssl_lib, "SSL_read")
     g_fn_SSL_shutdown = __native_dlsym(g_http_ssl_lib, "SSL_shutdown")
     g_fn_SSL_free = __native_dlsym(g_http_ssl_lib, "SSL_free")
-    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0 and g_fn_SSL_connect != 0
+    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0 and g_fn_SSL_connect != 0 and g_fn_SSL_CTX_set_verify != 0 and g_fn_SSL_set1_host != 0
 }
 
 func http_hex_to_int(s: string) -> int {
@@ -201,7 +200,7 @@ func http_hex_to_int(s: string) -> int {
 }
 
 func http_decode_chunked(rawBody: string) -> string {
-    out := ""
+    parts: list[string] = []
     pos := 0
     total := string.length(rawBody)
     while pos < total {
@@ -218,13 +217,13 @@ func http_decode_chunked(rawBody: string) -> string {
         if chunkSz <= 0 { break }
         dataStart := eol + 2
         if dataStart + chunkSz > total {
-            out = out + string.substring(rawBody, dataStart, total - dataStart)
+            push(parts, string.substring(rawBody, dataStart, total - dataStart))
             break
         }
-        out = out + string.substring(rawBody, dataStart, chunkSz)
+        push(parts, string.substring(rawBody, dataStart, chunkSz))
         pos = dataStart + chunkSz + 2
     }
-    return out
+    return string.join(parts, "")
 }
 
 func http_posix_request(method: string, host: string, port: int, objPath: string, headers: string, body: string, isHttps: bool, timeoutMs: int) -> HttpResponse {
@@ -275,6 +274,8 @@ func http_posix_request(method: string, host: string, port: int, objPath: string
             pDef := g_fn_SSL_CTX_set_default_verify_paths
             pDef(sslCtx)
         }
+        pSetVerify := g_fn_SSL_CTX_set_verify
+        pSetVerify(sslCtx, 1, 0) // SSL_VERIFY_PEER
         pNew := g_fn_SSL_new
         ssl := pNew(sslCtx)
         if ssl == 0 {
@@ -283,12 +284,22 @@ func http_posix_request(method: string, host: string, port: int, objPath: string
             net.close(sock)
             return HttpResponse(0, "", "", false, "SSL_new failed")
         }
+        cHost := wh_cstr(host)
         if g_fn_SSL_ctrl != 0 {
-            cHost := wh_cstr(host)
             pCtrl := g_fn_SSL_ctrl
             pCtrl(ssl, 55, 0, cHost) // SSL_CTRL_SET_TLSEXT_HOSTNAME
-            mem.free(cHost)
         }
+        pSetHost := g_fn_SSL_set1_host
+        if pSetHost(ssl, cHost) != 1 {
+            mem.free(cHost)
+            pFree := g_fn_SSL_free
+            pFree(ssl)
+            pCtxFree := g_fn_SSL_CTX_free
+            pCtxFree(sslCtx)
+            net.close(sock)
+            return HttpResponse(0, "", "", false, "SSL_set1_host failed")
+        }
+        mem.free(cHost)
         pSetFd := g_fn_SSL_set_fd
         pSetFd(ssl, sock.fd)
         pConn := g_fn_SSL_connect
@@ -314,11 +325,13 @@ func http_posix_request(method: string, host: string, port: int, objPath: string
 
         pRead := g_fn_SSL_read
         rxBuf := mem.alloc(8192)
+        rxParts: list[string] = []
         loop {
             got := pRead(ssl, rxBuf, 8192)
             if got <= 0 { break }
-            rawResp = rawResp + wh_ptr_to_str(rxBuf, got)
+            push(rxParts, wh_ptr_to_str(rxBuf, got))
         }
+        rawResp = string.join(rxParts, "")
         mem.free(rxBuf)
 
         if g_fn_SSL_shutdown != 0 {
@@ -506,7 +519,7 @@ pub func request_with_timeout(method: string, url: string, headers: string, body
         mem.free(hdrLen)
     }
 
-    respBody := ""
+    respParts: list[string] = []
     if g_fn_WinHttpQueryDataAvailable != 0 and g_fn_WinHttpReadData != 0 {
         pAvail := g_fn_WinHttpQueryDataAvailable
         pRead := g_fn_WinHttpReadData
@@ -526,7 +539,7 @@ pub func request_with_timeout(method: string, url: string, headers: string, body
             }
             got := mem.read_u32(dwRead, 0)
             if got > 0 {
-                respBody = respBody + wh_ptr_to_str(chunk, got)
+                push(respParts, wh_ptr_to_str(chunk, got))
             }
             mem.free(chunk)
             if got == 0 { break }
@@ -534,6 +547,7 @@ pub func request_with_timeout(method: string, url: string, headers: string, body
         mem.free(dwRead)
         mem.free(dwSize)
     }
+    respBody := string.join(respParts, "")
 
     wh_close(hRequest)
     wh_close(hConnect)

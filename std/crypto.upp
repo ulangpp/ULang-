@@ -401,8 +401,7 @@ pub func csprng_u64() -> int {
     val := mem.read_u64(buf, 0)
     mem.free(buf)
     if not ok {
-        t := __native_time_ms()
-        val = __bit_and((t * 6364136223846793005 + 1442695040888963407), 9223372036854775807)
+        throw "crypto: OS CSPRNG unavailable"
     }
     // Clear sign bit so value is non-negative 63-bit integer
     if val < 0 { val = __bit_and(val, 9223372036854775807) }
@@ -413,16 +412,11 @@ pub func random_bytes(nbytes: int) -> string {
     if nbytes <= 0 { return "" }
     buf := mem.alloc(nbytes)
     ok := csprng_fill(buf, nbytes)
-    out := ""
-    for i in 0..nbytes {
-        b := 0
-        if ok {
-            b = mem.read_u8(buf, i)
-        } else {
-            b = (__native_time_ms() + i * 131) % 256
-        }
-        out = out + string.from_code_point(b)
+    if not ok {
+        mem.free(buf)
+        throw "crypto: OS CSPRNG unavailable"
     }
+    out := string.from_bytes(buf, nbytes)
     mem.free(buf)
     return out
 }
@@ -563,10 +557,7 @@ pub func chacha20_xor(key32: string, nonce12: string, counter: int, data: string
         }
         blk = blk + 1
     }
-    out := ""
-    for i in 0..n {
-        out = out + string.from_code_point(mem.read_u8(outBuf, i))
-    }
+    out := string.from_bytes(outBuf, n)
     mem.free(outBuf)
     mem.free(wk)
     mem.free(st)

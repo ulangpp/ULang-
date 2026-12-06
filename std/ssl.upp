@@ -25,8 +25,10 @@ g_fn_TLS_client_method := 0
 g_fn_SSL_CTX_new := 0
 g_fn_SSL_CTX_free := 0
 g_fn_SSL_CTX_set_default_verify_paths := 0
+g_fn_SSL_CTX_set_verify := 0
 g_fn_SSL_new := 0
 g_fn_SSL_set_fd := 0
+g_fn_SSL_set1_host := 0
 g_fn_SSL_connect := 0
 g_fn_SSL_write := 0
 g_fn_SSL_read := 0
@@ -59,19 +61,24 @@ func ssl_ensure_openssl() -> bool {
     g_ssl_lib = __native_dlopen("libssl.so.3")
     if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl.so.1.1") }
     if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl.so") }
+    if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl-3-x64.dll") }
+    if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl-3.dll") }
+    if g_ssl_lib == 0 { g_ssl_lib = __native_dlopen("libssl-1_1-x64.dll") }
     if g_ssl_lib == 0 { return false }
     g_fn_TLS_client_method = __native_dlsym(g_ssl_lib, "TLS_client_method")
     g_fn_SSL_CTX_new = __native_dlsym(g_ssl_lib, "SSL_CTX_new")
     g_fn_SSL_CTX_free = __native_dlsym(g_ssl_lib, "SSL_CTX_free")
     g_fn_SSL_CTX_set_default_verify_paths = __native_dlsym(g_ssl_lib, "SSL_CTX_set_default_verify_paths")
+    g_fn_SSL_CTX_set_verify = __native_dlsym(g_ssl_lib, "SSL_CTX_set_verify")
     g_fn_SSL_new = __native_dlsym(g_ssl_lib, "SSL_new")
     g_fn_SSL_set_fd = __native_dlsym(g_ssl_lib, "SSL_set_fd")
+    g_fn_SSL_set1_host = __native_dlsym(g_ssl_lib, "SSL_set1_host")
     g_fn_SSL_connect = __native_dlsym(g_ssl_lib, "SSL_connect")
     g_fn_SSL_write = __native_dlsym(g_ssl_lib, "SSL_write")
     g_fn_SSL_read = __native_dlsym(g_ssl_lib, "SSL_read")
     g_fn_SSL_shutdown = __native_dlsym(g_ssl_lib, "SSL_shutdown")
     g_fn_SSL_free = __native_dlsym(g_ssl_lib, "SSL_free")
-    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0
+    return g_fn_TLS_client_method != 0 and g_fn_SSL_CTX_new != 0 and g_fn_SSL_connect != 0
 }
 
 pub func create_default_context() -> SSLContext {
@@ -80,32 +87,38 @@ pub func create_default_context() -> SSLContext {
 
 pub func wrap_socket(ctx: SSLContext, sockFd: int) -> int {
     if sockFd < 0 { return -1 }
-    if ssl_ensure_openssl() {
-        pMeth := g_fn_TLS_client_method
-        pCtxNew := g_fn_SSL_CTX_new
-        sslCtx := pCtxNew(pMeth())
-        if sslCtx != 0 {
-            if g_fn_SSL_CTX_set_default_verify_paths != 0 {
-                pDef := g_fn_SSL_CTX_set_default_verify_paths
-                pDef(sslCtx)
-            }
-            pNew := g_fn_SSL_new
-            ssl := pNew(sslCtx)
-            if ssl != 0 {
-                pSetFd := g_fn_SSL_set_fd
-                pConn := g_fn_SSL_connect
-                pSetFd(ssl, sockFd)
-                if pConn(ssl) == 1 {
-                    return ssl
-                }
-                pFree := g_fn_SSL_free
-                pFree(ssl)
-            }
+    if not ssl_ensure_openssl() { return -1 }
+    pMeth := g_fn_TLS_client_method
+    pCtxNew := g_fn_SSL_CTX_new
+    sslCtx := pCtxNew(pMeth())
+    if sslCtx == 0 { return -1 }
+    if g_fn_SSL_CTX_set_default_verify_paths != 0 {
+        pDef := g_fn_SSL_CTX_set_default_verify_paths
+        pDef(sslCtx)
+    }
+    if ctx.verify_mode {
+        if g_fn_SSL_CTX_set_verify == 0 {
             pCtxFree := g_fn_SSL_CTX_free
             pCtxFree(sslCtx)
+            return -1
         }
+        pSetVerify := g_fn_SSL_CTX_set_verify
+        pSetVerify(sslCtx, 1, 0) // SSL_VERIFY_PEER
     }
-    return sockFd
+    pNew := g_fn_SSL_new
+    ssl := pNew(sslCtx)
+    pCtxFree := g_fn_SSL_CTX_free
+    pCtxFree(sslCtx)
+    if ssl == 0 { return -1 }
+    pSetFd := g_fn_SSL_set_fd
+    pConn := g_fn_SSL_connect
+    pSetFd(ssl, sockFd)
+    if pConn(ssl) == 1 {
+        return ssl
+    }
+    pFree := g_fn_SSL_free
+    pFree(ssl)
+    return -1
 }
 
 pub func tls_write(sslHandle: int, data: string) -> int {
@@ -129,10 +142,7 @@ pub func tls_read(sslHandle: int, maxBytes: int) -> string {
         mem.free(buf)
         return ""
     }
-    out := ""
-    for i in 0..got {
-        out = out + string.from_code_point(mem.read_u8(buf, i))
-    }
+    out := string.from_bytes(buf, got)
     mem.free(buf)
     return out
 }

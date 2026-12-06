@@ -57,14 +57,7 @@ func net_cstr(s: string) -> int {
 }
 
 func net_ptr_to_str(ptr: int, n: int) -> string {
-    if ptr == 0 or n <= 0 {
-        return ""
-    }
-    out := ""
-    for i in 0..n {
-        out = out + string.from_code_point(mem.read_u8(ptr, i))
-    }
-    return out
+    return string.from_bytes(ptr, n)
 }
 
 func net_write_u16_be(buf: int, off: int, val: int) {
@@ -432,18 +425,18 @@ pub func recv_all(sock: Socket, maxTotal: int) -> string {
     }
     chunkCap := 4096
     buf := mem.alloc(chunkCap)
-    out := ""
+    parts: list[string] = []
     total := 0
     while total < maxTotal {
         want := maxTotal - total
         if want > chunkCap { want = chunkCap }
         n := recv(sock, buf, want)
         if n <= 0 { break }
-        out = out + net_ptr_to_str(buf, n)
+        push(parts, net_ptr_to_str(buf, n))
         total = total + n
     }
     mem.free(buf)
-    return out
+    return string.join(parts, "")
 }
 
 pub func sendto_str(sock: Socket, data: string, remote_host: string, port: int) -> int {

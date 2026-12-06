@@ -80,12 +80,7 @@ func sq_ptr_cstr(ptr: int) -> string {
 }
 
 func sq_ptr_nstr(ptr: int, n: int) -> string {
-    if ptr == 0 or n <= 0 { return "" }
-    out := ""
-    for i in 0..n {
-        out = out + string.from_code_point(mem.read_u8(ptr, i))
-    }
-    return out
+    return string.from_bytes(ptr, n)
 }
 
 func sq_ensure_init() -> bool {
