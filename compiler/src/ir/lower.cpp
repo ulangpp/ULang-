@@ -3737,6 +3737,12 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
                         return nullReg;
                     }
+                    if (fnName == "ud2") {
+                        emit(Instruction{Op::CpuUD2});
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
                     if ((fnName == "in8" || fnName == "in16" || fnName == "in32") && args.size() == 1) {
                         int bits = (fnName == "in8") ? 8 : ((fnName == "in16") ? 16 : 32);
                         VReg dst = currentFn->newVReg(Type::I64);

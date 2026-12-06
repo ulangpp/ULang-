@@ -182,6 +182,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::CpuInvlpg:
             case ir::Op::CpuRdmsr:
             case ir::Op::CpuWrmsr:
+            case ir::Op::CpuUD2:
             case ir::Op::CpuCpuid:
             case ir::Op::CpuLidt:
             case ir::Op::CpuSysReg:
@@ -1291,6 +1292,10 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitBytes({0x48, 0xC1, 0xEA, 0x20});       // shr rdx, 32
                 emitBytes({0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(ecxDisp)); // mov ecx, [msr]
                 emitBytes({0x0F, 0x30});                   // wrmsr
+                break;
+            }
+            case ir::Op::CpuUD2: {
+                emitBytes({0x0F, 0x0B}); // ud2
                 break;
             }
             case ir::Op::CpuCpuid: {

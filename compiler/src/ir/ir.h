@@ -99,6 +99,7 @@ enum class Op {
     CpuInvlpg,
     CpuRdmsr,
     CpuWrmsr,
+    CpuUD2,
     CpuCpuid,
     CpuLidt,
     CpuIret,

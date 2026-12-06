@@ -1007,6 +1007,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::CpuLtr:
             case ir::Op::CpuSwapgs:
             case ir::Op::CpuSysretq:
+            case ir::Op::CpuUD2:
                 emitNop(); break;
             case ir::Op::CpuIret:
             case ir::Op::CpuEret:

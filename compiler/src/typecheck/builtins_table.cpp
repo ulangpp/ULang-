@@ -114,6 +114,7 @@ const std::unordered_map<std::string, std::unordered_map<std::string, std::strin
             {"invlpg", "(int)->null"},
             {"wrmsr", "(int,int)->null"},
             {"rdmsr", "(int)->int"},
+            {"ud2", "()->null"},
             {"cpuid", "(int,int)->int"},
             {"cpuid_eax", "(int,int)->int"},
             {"cpuid_ebx", "(int,int)->int"},
