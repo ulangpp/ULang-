@@ -46,3 +46,6 @@
 
 # Local runtime data & caches
 /data/
+
+# Generated compile_commands.json for IDEs and build systems
+compile_commands.json
