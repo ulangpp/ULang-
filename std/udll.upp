@@ -1,9 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/udll.al - Universal Dynamic Library Loading (Win32 LoadLibrary & POSIX dlopen)
-
-use std.mem
+// std/udll.upp - Native Dynamic Library Loading (Win32 LoadLibraryA / GetProcAddress / FreeLibrary)
 
 struct Library {
     handle: int
@@ -15,26 +13,32 @@ struct Symbol {
     name: string
 }
 
-// Opens a dynamic shared library (.dll / .so)
 pub func open(name: string) -> Library {
-    // Simulated loader handle
-    h := 268435456 // 0x10000000 base
+    h := __native_dlopen(name)
     return Library(h, name)
 }
 
-// Closes and unloads library
-pub func close(lib: Library) -> bool {
-    lib.handle = 0
-    return true
+pub func is_open(lib: Library) -> bool {
+    return lib.handle != 0
 }
 
-// Resolves exported procedure address (GetProcAddress / dlsym)
+pub func close(lib: Library) -> bool {
+    if lib.handle == 0 {
+        return false
+    }
+    ok := __native_dlclose(lib.handle)
+    lib.handle = 0
+    return ok
+}
+
 pub func get_symbol(lib: Library, symbol_name: string) -> Symbol {
-    addr := lib.handle + 4096
+    if lib.handle == 0 {
+        return Symbol(0, symbol_name)
+    }
+    addr := __native_dlsym(lib.handle, symbol_name)
     return Symbol(addr, symbol_name)
 }
 
-// Checks if function address is valid
 pub func is_valid(sym: Symbol) -> bool {
-    return sym.proc_address > 0
+    return sym.proc_address != 0
 }

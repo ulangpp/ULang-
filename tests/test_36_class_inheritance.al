@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 36: Class inheritance - extends, super, and method overriding.
 
 // 1. Basic inheritance

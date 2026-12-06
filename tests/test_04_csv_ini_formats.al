@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 04: Parsing CSV tabular records and INI configuration files.
 
 use std.csv

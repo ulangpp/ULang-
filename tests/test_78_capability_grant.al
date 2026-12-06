@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 78: Capability grant - granular permission granting.
 
 // 1. Grant read permission

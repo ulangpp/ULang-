@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -73,14 +73,16 @@ private:
     void addTypeFields(const std::shared_ptr<ast::StructDeclaration>& decl, const std::shared_ptr<Scope>& sc);
     void addClassMethods(const std::shared_ptr<ast::ClassDeclaration>& decl, const std::shared_ptr<Scope>& sc);
     TypePtr funcSig(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>& sc);
-    TypePtr resolve(const std::shared_ptr<ast::TypeAnnotation>& annot);
+    TypePtr resolve(const std::shared_ptr<ast::TypeAnnotation>& annot,
+                    const std::unordered_map<std::string, TypePtr>* extraTypes = nullptr);
 
     void stmts(const std::vector<ast::StatementPtr>& stmts, const std::shared_ptr<Scope>& sc);
     void block(const std::shared_ptr<ast::BlockStatement>& b, const std::shared_ptr<Scope>& sc);
     void condition(const ast::ExpressionPtr& cond, const std::shared_ptr<Scope>& sc);
     void stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc);
     void varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std::shared_ptr<Scope>& sc);
-    void funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>& sc);
+    void funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>& sc,
+                  const std::shared_ptr<StructType>& ownerClass = nullptr);
 
     TypePtr fit(const ast::ExpressionPtr& e, const TypePtr& expected, const std::shared_ptr<Scope>& sc);
     TypePtr expr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc);
@@ -94,6 +96,20 @@ private:
     TypePtr evalIndex(const std::shared_ptr<ast::IndexExpression>& idx, const std::shared_ptr<Scope>& sc);
     TypePtr evalDot(const std::shared_ptr<ast::DotExpression>& dot, const std::shared_ptr<Scope>& sc);
     TypePtr evalCall(const std::shared_ptr<ast::CallExpression>& call, const std::shared_ptr<Scope>& sc);
+    TypePtr evalPipe(const std::shared_ptr<ast::PipeExpression>& pipe, const std::shared_ptr<Scope>& sc);
+    TypePtr evalLambda(const std::shared_ptr<ast::LambdaExpression>& lam, const std::shared_ptr<Scope>& sc);
+    TypePtr evalStructInstantiation(const std::shared_ptr<ast::StructInstantiation>& si, const std::shared_ptr<Scope>& sc);
+
+    TypePtr checkCallableInvocation(const TypePtr& calleeT,
+                                    const std::vector<TypePtr>& argTypes,
+                                    const std::vector<std::pair<std::string, TypePtr>>& kwargTypes,
+                                    const token::Token& callTok,
+                                    const std::string& calleeName = "");
+    void checkStructConstruction(const std::shared_ptr<StructType>& s,
+                                 const std::vector<TypePtr>& argTypes,
+                                 const token::Token& callTok);
+    TypePtr resolveOperator(const std::string& op, const TypePtr& lt, const TypePtr& rt,
+                            const std::shared_ptr<Scope>& sc, bool& matched);
 
     std::string filename_;
     std::string source_;
@@ -110,6 +126,8 @@ private:
     std::unordered_set<const ast::StructDeclaration*> hoistedStructs_;
     std::unordered_set<const ast::ClassDeclaration*> hoistedClasses_;
     std::unordered_set<const ast::ClassDeclaration*> hoistedClassFields_;
+    std::unordered_set<const ast::FuncDeclaration*> hoistedFuncs_;
+    std::unordered_set<const ast::InterfaceDeclaration*> hoistedInterfaces_;
 };
 
 } // namespace ulang::typecheck

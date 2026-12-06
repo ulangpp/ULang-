@@ -1,15 +1,121 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/gzip.al - Gzip file format & CRC-32 wrapped deflate
+// std/gzip.upp - RFC 1952 GZIP Framing, Stored DEFLATE & CRC-32 Verification
 
+use std.mem
 use std.crypto
+use std.string
 
-pub func compress(srcAddr: int, len: int) -> int {
-    crc := crypto.crc32(srcAddr, len)
-    return len
+func write_le16(dst: int, off: int, v: int) {
+    mem.write_u8(dst, v % 256, off)
+    mem.write_u8(dst, (v / 256) % 256, off + 1)
 }
 
-pub func decompress(srcAddr: int, len: int) -> int {
-    return len
+func write_le32(dst: int, off: int, v: int) {
+    mem.write_u8(dst, v % 256, off)
+    mem.write_u8(dst, (v / 256) % 256, off + 1)
+    mem.write_u8(dst, (v / 65536) % 256, off + 2)
+    mem.write_u8(dst, (v / 16777216) % 256, off + 3)
+}
+
+func read_le16(src: int, off: int) -> int {
+    return mem.read_u8(src, off) + (mem.read_u8(src, off + 1) * 256)
+}
+
+func read_le32(src: int, off: int) -> int {
+    return mem.read_u8(src, off) +
+           (mem.read_u8(src, off + 1) * 256) +
+           (mem.read_u8(src, off + 2) * 65536) +
+           (mem.read_u8(src, off + 3) * 16777216)
+}
+
+// Writes RFC 1952 GZIP stream with stored DEFLATE block to dstAddr; returns total bytes written
+pub func compress(srcAddr: int, length: int, dstAddr: int) -> int {
+    // 10-byte GZIP header: ID1=0x1f, ID2=0x8b, CM=8, FLG=0, MTIME=0, XFL=0, OS=255
+    mem.write_u8(dstAddr, 31, 0)
+    mem.write_u8(dstAddr, 139, 1)
+    mem.write_u8(dstAddr, 8, 2)
+    for i in 3..9 { mem.write_u8(dstAddr, 0, i) }
+    mem.write_u8(dstAddr, 255, 9)
+
+    pos := 10
+    rem := length
+    src_off := 0
+    loop {
+        blk := rem
+        if blk > 65535 { blk = 65535 }
+        is_final := 0
+        if blk == rem { is_final = 1 }
+        mem.write_u8(dstAddr, is_final, pos) // BFINAL + BTYPE=00 (stored)
+        pos = pos + 1
+        write_le16(dstAddr, pos, blk)
+        write_le16(dstAddr, pos + 2, 65535 - blk)
+        pos = pos + 4
+        for i in 0..blk {
+            mem.write_u8(dstAddr, mem.read_u8(srcAddr, src_off + i), pos + i)
+        }
+        pos = pos + blk
+        src_off = src_off + blk
+        rem = rem - blk
+        if rem <= 0 { break }
+    }
+
+    crc := crypto.crc32(srcAddr, length)
+    write_le32(dstAddr, pos, crc)
+    write_le32(dstAddr, pos + 4, length % 4294967296)
+    return pos + 8
+}
+
+// Decompresses RFC 1952 GZIP stored-block stream from srcAddr into dstAddr; returns decoded length or -1 on error
+pub func decompress(srcAddr: int, length: int, dstAddr: int) -> int {
+    if length < 18 { return -1 }
+    if mem.read_u8(srcAddr, 0) != 31 or mem.read_u8(srcAddr, 1) != 139 or mem.read_u8(srcAddr, 2) != 8 {
+        return -1
+    }
+    flg := mem.read_u8(srcAddr, 3)
+    pos := 10
+    if ((flg / 4) % 2) != 0 and pos + 2 <= length { // FEXTRA
+        xlen := read_le16(srcAddr, pos)
+        pos = pos + 2 + xlen
+    }
+    if ((flg / 8) % 2) != 0 { // FNAME
+        while pos < length and mem.read_u8(srcAddr, pos) != 0 { pos = pos + 1 }
+        pos = pos + 1
+    }
+    if ((flg / 16) % 2) != 0 { // FCOMMENT
+        while pos < length and mem.read_u8(srcAddr, pos) != 0 { pos = pos + 1 }
+        pos = pos + 1
+    }
+    if ((flg / 2) % 2) != 0 { // FHCRC
+        pos = pos + 2
+    }
+
+    out_off := 0
+    loop {
+        if pos >= length - 8 { break }
+        hdr := mem.read_u8(srcAddr, pos)
+        pos = pos + 1
+        bfinal := hdr % 2
+        btype := (hdr / 2) % 4
+        if btype != 0 { return -1 }
+        if pos + 4 > length - 8 { return -1 }
+        blk_len := read_le16(srcAddr, pos)
+        nlen := read_le16(srcAddr, pos + 2)
+        pos = pos + 4
+        if blk_len + nlen != 65535 { return -1 }
+        if pos + blk_len > length - 8 { return -1 }
+        for i in 0..blk_len {
+            mem.write_u8(dstAddr, mem.read_u8(srcAddr, pos + i), out_off + i)
+        }
+        pos = pos + blk_len
+        out_off = out_off + blk_len
+        if bfinal == 1 { break }
+    }
+
+    want_crc := read_le32(srcAddr, length - 8)
+    want_sz := read_le32(srcAddr, length - 4)
+    if (out_off % 4294967296) != want_sz { return -1 }
+    if crypto.crc32(dstAddr, out_off) != want_crc { return -1 }
+    return out_off
 }

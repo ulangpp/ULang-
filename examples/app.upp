@@ -1,14 +1,14 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ==========================================
-// Production Pawl Application
+// Production ULang++ Application
 // ==========================================
 
-println("=== Starting Pawl Production App ===")
+println("=== Starting ULang++ Production App ===")
 
 // 1. Static typing and auto-inference
-msg: string = "Hello from Pawl Native Executable!"
+msg: string = "Hello from ULang++ Native Executable!"
 count := 3
 println(msg)
 println("counter = " + string(count))
@@ -47,4 +47,4 @@ buf = null
 if buf === null {
     println("Buffer instantly freed via null assignment: OK")
 }
-println("=== Pawl Application Finished Successfully ===")
+println("=== ULang++ Application Finished Successfully ===")

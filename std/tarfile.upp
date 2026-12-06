@@ -1,18 +1,152 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/tarfile.al - Tape Archive (TAR) format parser & extractor
+// std/tarfile.upp - POSIX USTAR Tape Archive (TAR) Reader & Writer
 
-struct TarHeader {
+use std.io
+use std.mem
+use std.string
+
+struct TarEntry {
     name: string
     size: int
     mode: int
+    data: string
 }
 
-pub func open(path: string) -> TarHeader {
-    return TarHeader(path, 0, 420) // 0644 octal
+struct TarArchive {
+    path: string
+    entries: list[TarEntry]
+}
+
+func parse_octal(raw: string, start: int, max_len: int) -> int {
+    val := 0
+    for i in 0..max_len {
+        c := raw[start + i]
+        if c == 0 or c == 32 {
+            if val > 0 { break }
+            continue
+        }
+        if c >= 48 and c <= 55 {
+            val = val * 8 + (c - 48)
+        }
+    }
+    return val
+}
+
+func write_octal(buf: int, off: int, width: int, val: int) {
+    v := val
+    mem.write_u8(buf, 0, off + width - 1)
+    i := width - 2
+    while i >= 0 {
+        mem.write_u8(buf, 48 + (v % 8), off + i)
+        v = v / 8
+        i = i - 1
+    }
+}
+
+pub func parse_bytes(raw: string) -> list[TarEntry] {
+    entries: list[TarEntry] = []
+    total := string.length(raw)
+    pos := 0
+    while pos + 512 <= total {
+        // Check for zero block (EOF)
+        all_zero := true
+        for i in 0..100 {
+            if raw[pos + i] != 0 {
+                all_zero = false
+                break
+            }
+        }
+        if all_zero { break }
+
+        name_end := 0
+        while name_end < 100 and raw[pos + name_end] != 0 {
+            name_end = name_end + 1
+        }
+        name := string.substring(raw, pos, name_end)
+        mode := parse_octal(raw, pos + 100, 8)
+        sz := parse_octal(raw, pos + 124, 12)
+        pos = pos + 512
+
+        data := ""
+        if sz > 0 and pos + sz <= total {
+            data = string.substring(raw, pos, sz)
+        }
+        push(entries, TarEntry(name, sz, mode, data))
+
+        blocks := (sz + 511) / 512
+        pos = pos + (blocks * 512)
+    }
+    return entries
+}
+
+pub func open(path: string) -> TarArchive {
+    raw := io.read_file(path)
+    entries := parse_bytes(raw)
+    return TarArchive(path, entries)
+}
+
+pub func add_file(tar_path: string, entry_name: string, content: string) -> bool {
+    existing := ""
+    if io.file_exists(tar_path) {
+        existing = io.read_file(tar_path)
+    }
+    entries := parse_bytes(existing)
+    push(entries, TarEntry(entry_name, string.length(content), 420, content))
+
+    // Calculate total size
+    total_sz := 1024 // 2 EOF zero blocks
+    for e in entries {
+        blocks := (e.size + 511) / 512
+        total_sz = total_sz + 512 + blocks * 512
+    }
+
+    buf := mem.alloc(total_sz)
+    mem.zero(buf, total_sz)
+    off := 0
+    for e in entries {
+        nlen := string.length(e.name)
+        if nlen > 99 { nlen = 99 }
+        for i in 0..nlen { mem.write_u8(buf, e.name[i], off + i) }
+        write_octal(buf, off + 100, 8, e.mode)
+        write_octal(buf, off + 108, 8, 0)
+        write_octal(buf, off + 116, 8, 0)
+        write_octal(buf, off + 124, 12, e.size)
+        write_octal(buf, off + 136, 12, 0)
+        for i in 0..8 { mem.write_u8(buf, 32, off + 148 + i) } // spaces for checksum
+        mem.write_u8(buf, 48, off + 156) // '0' regular file
+        // "ustar"
+        mem.write_u8(buf, 117, off + 257)
+        mem.write_u8(buf, 115, off + 258)
+        mem.write_u8(buf, 116, off + 259)
+        mem.write_u8(buf, 97, off + 260)
+        mem.write_u8(buf, 114, off + 261)
+        mem.write_u8(buf, 32, off + 263)
+        mem.write_u8(buf, 32, off + 264)
+
+        chk := 0
+        for i in 0..512 { chk = chk + mem.read_u8(buf, off + i) }
+        write_octal(buf, off + 148, 7, chk)
+        mem.write_u8(buf, 32, off + 155)
+
+        off = off + 512
+        for i in 0..e.size { mem.write_u8(buf, e.data[i], off + i) }
+        blocks := (e.size + 511) / 512
+        off = off + blocks * 512
+    }
+    ok := io.write_raw(tar_path, buf, total_sz)
+    mem.free(buf)
+    return ok
 }
 
 pub func extract_all(path: string, outDir: string) -> bool {
+    io.make_dir(outDir)
+    arc := open(path)
+    for e in arc.entries {
+        if string.length(e.name) > 0 {
+            io.write_file(outDir + "/" + e.name, e.data)
+        }
+    }
     return true
 }

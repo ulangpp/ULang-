@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/mmap.al - Memory mapped files and raw page management
+// std/mmap.upp - Native Virtual Page Allocation (Win32 VirtualAlloc / Linux sys_mmap)
 
 use std.mem
 
@@ -12,14 +12,20 @@ struct MMapRegion {
 }
 
 pub func map_anonymous(length: int, prot: int) -> MMapRegion {
-    // Simulated allocated page offset (e.g. at 0x10000000)
-    base := 268435456
+    if length <= 0 {
+        return MMapRegion(0, 0, prot)
+    }
+    base := __native_mmap(length, prot)
     return MMapRegion(base, length, prot)
 }
 
 pub func unmap(region: MMapRegion) -> bool {
+    if region.addr == 0 {
+        return false
+    }
+    ok := __native_munmap(region.addr, region.length)
     region.addr = 0
-    return true
+    return ok
 }
 
 pub func read_u8(region: MMapRegion, offset: int) -> int {
@@ -28,4 +34,12 @@ pub func read_u8(region: MMapRegion, offset: int) -> int {
 
 pub func write_u8(region: MMapRegion, offset: int, val: int) {
     mem.write_u8(region.addr, val, offset)
+}
+
+pub func read_u64(region: MMapRegion, offset: int) -> int {
+    return mem.read_u64(region.addr, offset)
+}
+
+pub func write_u64(region: MMapRegion, offset: int, val: int) {
+    mem.write_u64(region.addr, val, offset)
 }

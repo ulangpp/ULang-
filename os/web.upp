@@ -1,0 +1,534 @@
+// ULangWeb Engine v1.0: HTTP Client + HTML/CSS Parser + Block Layout + Clickable Link Renderer
+use std.mem
+use std.string
+use bits
+use hw
+use video
+use i18n
+use fs
+use net
+use console
+
+// Display list: max 160 lines x 256B:
+//   +0: kind (0=text, 1=h1, 2=h2, 3=link, 4=hr, 5=pre)
+//   +4: fg_rgb (u32)
+//   +8: bg_rgb (i32, -1=none)
+//   +12: link_id (i32, -1=none)
+//   +16: text (240B)
+// Links: max 32 x 160B:
+//   +0: href (144B), +144: hit_y0 (i32), +148: hit_y1 (i32), +152: hit_x0 (i32), +156: hit_x1 (i32)
+g_web_lines := 0
+g_web_nlines := 0
+g_web_links := 0
+g_web_nlinks := 0
+g_web_meta := 0 // +0: url(256B), +256: title(128B), +384: status(128B), +512: prev_url(256B)
+g_web_scroll := 0
+g_web_busy := 0
+
+func web_init() {
+    if g_web_lines != 0 { return }
+    g_web_lines = mem.alloc(160 * 256)
+    g_web_links = mem.alloc(32 * 160)
+    g_web_meta = mem.alloc(1024)
+    bits_mem_zero(g_web_lines, 160 * 256)
+    bits_mem_zero(g_web_links, 32 * 160)
+    bits_mem_zero(g_web_meta, 1024)
+    g_web_nlines = 0
+    g_web_nlinks = 0
+    g_web_scroll = 0
+    bits_write_str(g_web_meta, 0, "about:home", 256)
+    bits_write_str(g_web_meta, 256, "ULangWeb Start", 128)
+    bits_write_str(g_web_meta, 384, "Ready", 128)
+}
+
+func web_url() -> string { return bits_read_cstr(g_web_meta, 0, 256) }
+func web_title() -> string { return bits_read_cstr(g_web_meta, 256, 128) }
+func web_status() -> string { return bits_read_cstr(g_web_meta, 384, 128) }
+func web_scroll_lines(d: int) {
+    g_web_scroll = g_web_scroll + d
+    if g_web_scroll < 0 { g_web_scroll = 0 }
+    if g_web_scroll >= g_web_nlines and g_web_nlines > 0 { g_web_scroll = g_web_nlines - 1 }
+}
+
+func web_add_line(kind: int, fg: int, bg: int, lid: int, txt: string) {
+    if g_web_nlines >= 160 { return }
+    e := g_web_lines + g_web_nlines * 256
+    mem.write_u32(e, kind, 0)
+    mem.write_u32(e, fg, 4)
+    mem.write_u32(e, bg, 8)
+    mem.write_u32(e, lid, 12)
+    bits_write_str(e, 16, txt, 240)
+    g_web_nlines = g_web_nlines + 1
+}
+
+func web_add_wrapped(kind: int, fg: int, bg: int, lid: int, txt: string, max_c: int) {
+    s := string.trim(txt)
+    if string.length(s) == 0 and kind != 4 { return }
+    if max_c < 20 { max_c = 20 }
+    pos := 0
+    n := string.length(s)
+    if n == 0 {
+        web_add_line(kind, fg, bg, lid, "")
+        return
+    }
+    while pos < n {
+        rem := n - pos
+        take := rem
+        if take > max_c {
+            take = max_c
+            // Word wrap at space if reasonable
+            sp := take - 1
+            while sp > max_c / 2 {
+                if string.code_point_at(s, pos + sp) == 32 {
+                    take = sp
+                    break
+                }
+                sp = sp - 1
+            }
+        }
+        chunk := string.substring(s, pos, take)
+        web_add_line(kind, fg, bg, lid, string.trim(chunk))
+        pos = pos + take
+        while pos < n and string.code_point_at(s, pos) == 32 { pos = pos + 1 }
+    }
+}
+
+func web_add_link(href: string) -> int {
+    if g_web_nlinks >= 32 { return -1 }
+    id := g_web_nlinks
+    e := g_web_links + id * 160
+    bits_mem_zero(e, 160)
+    bits_write_str(e, 0, href, 144)
+    g_web_nlinks = g_web_nlinks + 1
+    return id
+}
+
+func web_hex_val(ch: int) -> int {
+    if ch >= 48 and ch <= 57 { return ch - 48 }
+    if ch >= 65 and ch <= 70 { return ch - 55 }
+    if ch >= 97 and ch <= 102 { return ch - 87 }
+    return 0
+}
+
+func web_parse_css_color(val: string, fallback: int) -> int {
+    v := string.lower(string.trim(val))
+    if v == "red" { return 16733525 }
+    if v == "green" { return 5635925 }
+    if v == "blue" { return 5592575 }
+    if v == "cyan" { return 5636095 }
+    if v == "yellow" { return 16777045 }
+    if v == "white" { return 16777215 }
+    if v == "black" { return 1052688 }
+    if v == "gray" or v == "grey" { return 10066329 }
+    if v == "orange" { return 16753920 }
+    if string.starts_with(v, "#") and string.length(v) >= 7 {
+        r := web_hex_val(string.code_point_at(v, 1)) * 16 + web_hex_val(string.code_point_at(v, 2))
+        g := web_hex_val(string.code_point_at(v, 3)) * 16 + web_hex_val(string.code_point_at(v, 4))
+        b := web_hex_val(string.code_point_at(v, 5)) * 16 + web_hex_val(string.code_point_at(v, 6))
+        return (r << 16) + (g << 8) + b
+    }
+    return fallback
+}
+
+func web_extract_attr(tag_body: string, attr_name: string) -> string {
+    low := string.lower(tag_body)
+    pat1 := attr_name + "=\""
+    p := string.index_of(low, pat1)
+    qch := 34
+    plen := string.length(pat1)
+    if p < 0 {
+        pat2 := attr_name + "='"
+        p = string.index_of(low, pat2)
+        qch = 39
+        plen = string.length(pat2)
+    }
+    if p < 0 { return "" }
+    st := p + plen
+    en := st
+    n := string.length(tag_body)
+    while en < n and string.code_point_at(tag_body, en) != qch {
+        en = en + 1
+    }
+    return string.substring(tag_body, st, en - st)
+}
+
+func web_decode_entities(s: string) -> string {
+    r := string.replace(s, "&amp;", "&")
+    r = string.replace(r, "&lt;", "<")
+    r = string.replace(r, "&gt;", ">")
+    r = string.replace(r, "&quot;", "\"")
+    r = string.replace(r, "&nbsp;", " ")
+    r = string.replace(r, "&#39;", "'")
+    return r
+}
+
+func web_resolve_href(base: string, href: string) -> string {
+    h := string.trim(href)
+    if string.length(h) == 0 { return base }
+    if string.starts_with(h, "http://") or string.starts_with(h, "about:") or string.starts_with(h, "file://") {
+        return h
+    }
+    if string.starts_with(base, "http://") {
+        rest := string.substring(base, 7, string.length(base) - 7)
+        sl := string.index_of(rest, "/")
+        origin := rest
+        if sl >= 0 { origin = string.substring(rest, 0, sl) }
+        if string.starts_with(h, "/") {
+            return "http://" + origin + h
+        }
+        return "http://" + origin + "/" + h
+    }
+    return h
+}
+
+func web_parse_html(html: string, base_url: string, wrap_cols: int) {
+    g_web_nlines = 0
+    g_web_nlinks = 0
+    g_web_scroll = 0
+    bits_write_str(g_web_meta, 256, base_url, 128)
+
+    n := string.length(html)
+    i := 0
+    cur_txt := ""
+    cur_kind := 0
+    cur_fg := 15132390
+    cur_bg := -1
+    cur_lid := -1
+    in_skip := 0
+    in_pre := 0
+    in_title := 0
+
+    while i < n and g_web_nlines < 155 {
+        ch := string.code_point_at(html, i)
+        if ch == 60 { // '<'
+            close := string.index_of(string.substring(html, i, n - i), ">")
+            if close < 0 {
+                cur_txt = cur_txt + "<"
+                i = i + 1
+                continue
+            }
+            tag_raw := string.substring(html, i + 1, close - 1)
+            tag_low := string.lower(string.trim(tag_raw))
+            i = i + close + 1
+
+            if string.starts_with(tag_low, "script") or string.starts_with(tag_low, "style") {
+                in_skip = 1
+                continue
+            }
+            if string.starts_with(tag_low, "/script") or string.starts_with(tag_low, "/style") {
+                in_skip = 0
+                continue
+            }
+            if in_skip != 0 { continue }
+
+            if tag_low == "title" {
+                in_title = 1
+                cur_txt = ""
+                continue
+            }
+            if tag_low == "/title" {
+                in_title = 0
+                bits_write_str(g_web_meta, 256, web_decode_entities(string.trim(cur_txt)), 128)
+                cur_txt = ""
+                continue
+            }
+
+            // Flush accumulated inline text on block boundary
+            is_br := 0
+            if tag_low == "br" or tag_low == "br/" or tag_low == "hr" or tag_low == "hr/" { is_br = 1 }
+            if string.starts_with(tag_low, "h1") or string.starts_with(tag_low, "h2") or string.starts_with(tag_low, "h3") or
+               string.starts_with(tag_low, "p") or string.starts_with(tag_low, "div") or string.starts_with(tag_low, "li") or
+               string.starts_with(tag_low, "/h") or string.starts_with(tag_low, "/p") or string.starts_with(tag_low, "/div") or
+               string.starts_with(tag_low, "/li") or tag_low == "pre" or tag_low == "/pre" or is_br != 0 {
+                if string.length(string.trim(cur_txt)) > 0 {
+                    web_add_wrapped(cur_kind, cur_fg, cur_bg, cur_lid, web_decode_entities(cur_txt), wrap_cols)
+                    cur_txt = ""
+                }
+            }
+
+            if tag_low == "hr" or tag_low == "hr/" {
+                web_add_line(4, 5592405, -1, -1, "--------------------------------------------------")
+                continue
+            }
+            if string.starts_with(tag_low, "h1") {
+                cur_kind = 1
+                cur_fg = 16777045
+                cur_bg = 1978432
+            } else {
+                if string.starts_with(tag_low, "h2") or string.starts_with(tag_low, "h3") {
+                    cur_kind = 2
+                    cur_fg = 5636095
+                    cur_bg = -1
+                } else {
+                    if string.starts_with(tag_low, "/h") or string.starts_with(tag_low, "/p") or string.starts_with(tag_low, "/div") {
+                        cur_kind = 0
+                        cur_fg = 15132390
+                        cur_bg = -1
+                        if string.starts_with(tag_low, "/h") { web_add_line(0, 15132390, -1, -1, "") }
+                    }
+                }
+            }
+            if tag_low == "pre" or tag_low == "code" {
+                in_pre = 1
+                cur_kind = 5
+                cur_fg = 5635925
+            }
+            if tag_low == "/pre" or tag_low == "/code" {
+                in_pre = 0
+                cur_kind = 0
+                cur_fg = 15132390
+            }
+            if string.starts_with(tag_low, "li") {
+                cur_txt = "* "
+            }
+            if string.starts_with(tag_low, "a ") or tag_low == "a" {
+                if string.length(string.trim(cur_txt)) > 0 {
+                    web_add_wrapped(cur_kind, cur_fg, cur_bg, cur_lid, web_decode_entities(cur_txt), wrap_cols)
+                    cur_txt = ""
+                }
+                href := web_extract_attr(tag_raw, "href")
+                if string.length(href) > 0 {
+                    cur_lid = web_add_link(web_resolve_href(base_url, href))
+                    cur_kind = 3
+                    cur_fg = 5636095
+                }
+            }
+            if tag_low == "/a" {
+                if string.length(string.trim(cur_txt)) > 0 {
+                    web_add_wrapped(3, 5636095, -1, cur_lid, "[" + web_decode_entities(string.trim(cur_txt)) + "]", wrap_cols)
+                    cur_txt = ""
+                }
+                cur_lid = -1
+                cur_kind = 0
+                cur_fg = 15132390
+            }
+            // Extract basic inline style="color:...;background:..."
+            st_val := web_extract_attr(tag_raw, "style")
+            if string.length(st_val) > 0 {
+                parts := string.split(st_val, ";")
+                pi := 0
+                while pi < len(parts) {
+                    kv := string.split("" + parts[pi], ":")
+                    if len(kv) == 2 {
+                        kname := string.lower(string.trim("" + kv[0]))
+                        kval := string.trim("" + kv[1])
+                        if kname == "color" { cur_fg = web_parse_css_color(kval, cur_fg) }
+                        if kname == "background" or kname == "background-color" { cur_bg = web_parse_css_color(kval, cur_bg) }
+                    }
+                    pi = pi + 1
+                }
+            }
+        } else {
+            if in_skip == 0 {
+                if ch == 10 or ch == 13 or ch == 9 {
+                    if in_pre != 0 and ch == 10 {
+                        web_add_wrapped(cur_kind, cur_fg, cur_bg, cur_lid, web_decode_entities(cur_txt), wrap_cols)
+                        cur_txt = ""
+                    } else {
+                        if string.length(cur_txt) > 0 and !string.ends_with(cur_txt, " ") {
+                            cur_txt = cur_txt + " "
+                        }
+                    }
+                } else {
+                    cur_txt = cur_txt + string.from_code_point(ch)
+                }
+            }
+            i = i + 1
+        }
+    }
+    if in_skip == 0 and in_title == 0 and string.length(string.trim(cur_txt)) > 0 {
+        web_add_wrapped(cur_kind, cur_fg, cur_bg, cur_lid, web_decode_entities(cur_txt), wrap_cols)
+    }
+    if g_web_nlines == 0 {
+        web_add_line(0, 13421772, -1, -1, "(Empty document)")
+    }
+}
+
+func web_builtin_page(url: string) -> string {
+    if url == "about:system" {
+        return "<html><title>ULangOS System Page</title><h1>ULangOS System Telemetry</h1>" +
+               "<p>Architecture: x86_64 Long Mode | Kernel: Bare-Metal ULang++</p>" +
+               "<p style='color:#55FF55'>CPU: " + hw_cpu_brand() + "</p>" +
+               "<p>Video: " + video_adapter_name() + " " + string(video_width()) + "x" + string(video_height()) + "</p>" +
+               "<p>Monitor: " + video_edid_str() + "</p>" +
+               "<p>Locale: " + i18n_locale_code() + " | Keymap: " + hw_keymap_name() + " | TZ: " + i18n_local_datetime() + "</p>" +
+               "<p>Network: e1000 IP=" + bits_ip_str(net_get_ip()) + "</p>" +
+               "<hr><a href='about:home'>Back to Home</a></html>"
+    }
+    if url == "about:help" {
+        return "<html><title>ULangWeb Help</title><h1>ULangWeb Engine v1.0 Guide</h1>" +
+               "<p>Built-in HTTP/1.0 + HTML/CSS layout engine over Intel e1000 TCP/IP.</p>" +
+               "<h2>Supported URLs & Tags</h2>" +
+               "<li>about:home, about:system, about:help</li>" +
+               "<li>http://host:port/path (e.g. http://10.0.2.2:80/)</li>" +
+               "<li>/home/page.html (local files on ULangFS)</li>" +
+               "<li>HTML: h1..h3, p, div, li, pre, hr, br, a href, inline CSS color/background</li>" +
+               "<hr><a href='about:home'>Return Home</a></html>"
+    }
+    return "<html><title>ULangWeb Portal</title><h1>ULangWeb Engine v1.0</h1>" +
+           "<p>" + i18n_tr("welcome") + " (" + i18n_locale_code() + ", " + i18n_tz_name() + ")</p><hr>" +
+           "<h2>Quick Bookmarks</h2>" +
+           "<li><a href='about:system'>System Live Telemetry</a></li>" +
+           "<li><a href='about:help'>Web Engine Help & HTML/CSS Spec</a></li>" +
+           "<li><a href='http://10.0.2.2:80/'>Host Local Server (10.0.2.2:80)</a></li>" +
+           "<li><a href='http://example.com/'>http://example.com/</a></li>" +
+           "<hr><p style='color:#FFFF55'>Tip: Click URL bar or links, or run 'web &lt;url&gt;' in shell.</p></html>"
+}
+
+func web_navigate(url: string, wrap_cols: int) {
+    web_init()
+    u := string.trim(url)
+    if string.length(u) == 0 { u = "about:home" }
+    cur := web_url()
+    if cur != u {
+        bits_write_str(g_web_meta, 512, cur, 256)
+    }
+    bits_write_str(g_web_meta, 0, u, 256)
+    bits_write_str(g_web_meta, 384, "Loading " + u + "...", 128)
+
+    if string.starts_with(u, "about:") {
+        html := web_builtin_page(u)
+        web_parse_html(html, u, wrap_cols)
+        bits_write_str(g_web_meta, 384, "OK (Built-in)", 128)
+        return
+    }
+    if string.starts_with(u, "/") {
+        if fs_get_size(u) >= 0 {
+            txt := fs_read_file(u)
+            web_parse_html(txt, u, wrap_cols)
+            bits_write_str(g_web_meta, 384, "OK (" + string(string.length(txt)) + "B file)", 128)
+        } else {
+            web_parse_html("<h1>404 Not Found</h1><p>File not found: " + u + "</p><a href='about:home'>Home</a>", u, wrap_cols)
+            bits_write_str(g_web_meta, 384, "404 File Not Found", 128)
+        }
+        return
+    }
+    if !string.starts_with(u, "http://") {
+        u = "http://" + u
+        bits_write_str(g_web_meta, 0, u, 256)
+    }
+
+    resp := net_http_fetch_raw(u, "GET", "", 0)
+    if string.starts_with(resp, "ERR:") {
+        msg := string.substring(resp, 4, string.length(resp) - 4)
+        web_parse_html("<h1>Connection Failed</h1><p style='color:#FF5555'>" + msg + "</p><a href='about:home'>Back to Home</a>", u, wrap_cols)
+        bits_write_str(g_web_meta, 384, msg, 128)
+        return
+    }
+    sep := string.index_of(resp, "\r\n\r\n")
+    hdrs := ""
+    body := resp
+    if sep >= 0 {
+        hdrs = string.substring(resp, 0, sep)
+        body = string.substring(resp, sep + 4, string.length(resp) - sep - 4)
+    }
+    // Check if plain text or HTML
+    low_b := string.lower(body)
+    if string.contains(low_b, "<html") or string.contains(low_b, "<h1") or string.contains(low_b, "<p") or string.contains(low_b, "<a ") {
+        web_parse_html(body, u, wrap_cols)
+    } else {
+        g_web_nlines = 0
+        g_web_nlinks = 0
+        g_web_scroll = 0
+        bits_write_str(g_web_meta, 256, u, 128)
+        raw_lines := string.split(body, "\n")
+        li := 0
+        while li < len(raw_lines) {
+            web_add_wrapped(5, 13421772, -1, -1, string.trim("" + raw_lines[li]), wrap_cols)
+            li = li + 1
+        }
+    }
+    bits_write_str(g_web_meta, 384, "HTTP OK (" + string(string.length(body)) + " bytes)", 128)
+}
+
+func web_back(wrap_cols: int) {
+    prev := bits_read_cstr(g_web_meta, 512, 256)
+    if string.length(prev) > 0 {
+        web_navigate(prev, wrap_cols)
+    }
+}
+
+func web_render_viewport(x: int, y: int, w: int, h: int) {
+    // Clear link hitboxes
+    li := 0
+    while li < g_web_nlinks {
+        le := g_web_links + li * 160
+        mem.write_u32(le, 0, 144)
+        mem.write_u32(le, 0, 148)
+        mem.write_u32(le, 0, 152)
+        mem.write_u32(le, 0, 156)
+        li = li + 1
+    }
+
+    video_fill_rect_raw(x, y, w, h, 1579808) // Dark clean reader background
+    row_h := 20
+    max_vis := (h - 12) / row_h
+    idx := g_web_scroll
+    drawn := 0
+    while idx < g_web_nlines and drawn < max_vis {
+        e := g_web_lines + idx * 256
+        kind := mem.read_u32(e, 0)
+        fg := mem.read_u32(e, 4)
+        bg := mem.read_u32(e, 8)
+        lid := mem.read_u32(e, 12)
+        txt := bits_read_cstr(e, 16, 240)
+        py := y + 6 + drawn * row_h
+
+        if kind == 4 {
+            video_draw_line(x + 8, py + 9, x + w - 12, py + 9, 5592405)
+        } else {
+            if kind == 1 {
+                video_fill_rect_raw(x + 6, py - 2, w - 12, 20, 1978432)
+            } else {
+                if bg >= 0 and bg != 4294967295 {
+                    video_fill_rect_raw(x + 6, py - 2, w - 12, 20, bg)
+                }
+            }
+            video_draw_text_px(x + 10, py, txt, fg, -1, 1)
+            if kind == 3 and lid >= 0 and lid < g_web_nlinks {
+                le := g_web_links + lid * 160
+                // Underline & store hitbox
+                uw := string.length(txt) * 9
+                if uw > w - 20 { uw = w - 20 }
+                video_draw_line(x + 10, py + 16, x + 10 + uw, py + 16, fg)
+                mem.write_u32(le, py, 144)
+                mem.write_u32(le, py + row_h, 148)
+                mem.write_u32(le, x + 8, 152)
+                mem.write_u32(le, x + 12 + uw, 156)
+            }
+        }
+        idx = idx + 1
+        drawn = drawn + 1
+    }
+}
+
+func web_hit_test_link(mx: int, my: int) -> string {
+    i := 0
+    while i < g_web_nlinks {
+        le := g_web_links + i * 160
+        y0 := mem.read_u32(le, 144)
+        y1 := mem.read_u32(le, 148)
+        x0 := mem.read_u32(le, 152)
+        x1 := mem.read_u32(le, 156)
+        if y1 > y0 and mx >= x0 and mx <= x1 and my >= y0 and my <= y1 {
+            return bits_read_cstr(le, 0, 144)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+func web_cli_view(url: string) {
+    web_navigate(url, 76)
+    con_println_accent("[ULangWeb] " + web_title() + "  (" + web_status() + ")")
+    con_println("URL: " + web_url())
+    i := 0
+    while i < g_web_nlines {
+        e := g_web_lines + i * 256
+        kind := mem.read_u32(e, 0)
+        txt := bits_read_cstr(e, 16, 240)
+        if kind == 1 or kind == 2 { con_println_accent(txt) }
+        else { if kind == 3 { con_println_ok(txt) } else { con_println(txt) } }
+        i = i + 1
+    }
+}

@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/csv.al - Comma-Separated Values (CSV) reader & writer parser
+// std/csv.upp - RFC 4180 Comma-Separated Values (CSV) Reader & Writer
 
 use std.string
 
@@ -17,8 +17,56 @@ struct Writer {
 }
 
 pub func reader(data: string) -> Reader {
-    raw_lines := string.split(data, "\n")
+    normalized := string.replace(data, "\r\n", "\n")
+    raw_lines := string.split(normalized, "\n")
+    // Drop single trailing empty line if input ended with newline
+    if len(raw_lines) > 0 and raw_lines[len(raw_lines) - 1] == "" {
+        trimmed: list[string] = []
+        for i in 0..(len(raw_lines) - 1) {
+            push(trimmed, raw_lines[i])
+        }
+        return Reader(trimmed, 0, 44)
+    }
     return Reader(raw_lines, 0, 44)
+}
+
+pub func has_next(r: Reader) -> bool {
+    return r.pos < len(r.lines)
+}
+
+func parse_csv_line(line: string, delim: int) -> list[string] {
+    fields: list[string] = []
+    n := string.length(line)
+    cur := ""
+    in_quotes := false
+    i := 0
+    while i < n {
+        ch := line[i]
+        if in_quotes {
+            if ch == 34 { // '"'
+                if i + 1 < n and line[i + 1] == 34 {
+                    cur = cur + "\""
+                    i = i + 2
+                    continue
+                }
+                in_quotes = false
+            } else {
+                cur = cur + string.from_code_point(ch)
+            }
+        } else {
+            if ch == 34 and string.length(cur) == 0 {
+                in_quotes = true
+            } elif ch == delim {
+                push(fields, cur)
+                cur = ""
+            } else {
+                cur = cur + string.from_code_point(ch)
+            }
+        }
+        i = i + 1
+    }
+    push(fields, cur)
+    return fields
 }
 
 pub func read_row(r: Reader) -> list[string] {
@@ -26,30 +74,66 @@ pub func read_row(r: Reader) -> list[string] {
         return []
     }
     line := r.lines[r.pos]
-    return string.split(line, ",")
+    r.pos = r.pos + 1
+    return parse_csv_line(line, r.delimiter)
+}
+
+pub func read_all(r: Reader) -> list[list[string]] {
+    rows: list[list[string]] = []
+    while r.pos < len(r.lines) {
+        push(rows, read_row(r))
+    }
+    return rows
 }
 
 pub func new_writer() -> Writer {
-    buf := []
+    buf: list[string] = []
     return Writer(",", buf)
+}
+
+func quote_csv_field(field: string, delim: string) -> string {
+    needs_quote := string.contains(field, delim) or string.contains(field, "\"") or string.contains(field, "\n")
+    if not needs_quote {
+        return field
+    }
+    escaped := string.replace(field, "\"", "\"\"")
+    return "\"" + escaped + "\""
 }
 
 pub func writerow(w: Writer, row: list[string]) {
     s := ""
-    i := 0
-    loop {
-        if i >= len(row) {
-            break
-        }
+    for i in 0..len(row) {
         if i > 0 {
             s = s + w.delimiter
         }
-        s = s + row[i]
-        i = i + 1
+        s = s + quote_csv_field(row[i], w.delimiter)
     }
     push(w.buffer, s)
 }
 
 pub func dump(w: Writer) -> string {
     return string.join(w.buffer, "\n")
+}
+
+pub func parse(content: string) -> list[map[string, string]] {
+    r := reader(content)
+    rows := read_all(r)
+    out: list[map[string, string]] = []
+    if len(rows) < 2 {
+        return out
+    }
+    headers := rows[0]
+    for i in 1..len(rows) {
+        row_data := rows[i]
+        rec: map[string, string] = {}
+        for j in 0..len(headers) {
+            if j < len(row_data) {
+                rec[headers[j]] = row_data[j]
+            } else {
+                rec[headers[j]] = ""
+            }
+        }
+        push(out, rec)
+    }
+    return out
 }

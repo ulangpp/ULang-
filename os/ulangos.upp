@@ -1,0 +1,99 @@
+// ULang++ Bare-Metal x86_64 Operating System Kernel Entrypoint
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use video
+use i18n
+use console
+use ata
+use fs
+use net
+use web
+use installer
+use pe_exec
+use upp
+use proc
+use wifi
+use gui
+use shell
+
+func boot_splash() {
+    con_hide_cursor()
+    con_clear_all(31)
+
+    logo0 := " _   _ _                        _     _      ___  ____  "
+    logo1 := "| | | | |    __ _ _ __   __ _ _| |_ _| |_   / _ \\/ ___| "
+    logo2 := "| | | | |   / _` | '_ \\ / _` |_   _|_   _| | | | \\___ \\ "
+    logo3 := "| |_| | |__| (_| | | | | (_| | |_|   |_|   | |_| |___) |"
+    logo4 := " \\___/|_____\\__,_|_| |_|\\__, |              \\___/|____/ "
+    logo5 := "                        |___/                           "
+
+    con_write_at(3, 12, logo0, 27)
+    con_write_at(4, 12, logo1, 27)
+    con_write_at(5, 12, logo2, 30)
+    con_write_at(6, 12, logo3, 30)
+    con_write_at(7, 12, logo4, 31)
+    con_write_at(8, 12, logo5, 31)
+    con_write_at(10, 17, "ULang++ OS v3.0 - VBE, Wi-Fi, Procs/OOM, TCP & u++", 27)
+    con_write_at(13, 16, "[                                        ]   0%", 31)
+
+    // Init subsystems with live status lines
+    con_write_at(16, 16, "[..] Calibrating PIT/TSC & Process/OOM... ", 31)
+    hw_init_timer()
+    proc_init()
+    con_write_at(16, 16, "[OK] PIT/TSC, Video & Process/OOM Mgr     ", 26)
+    con_write_at(13, 17, "########", 30)
+    con_write_at(13, 59, " 20%", 31)
+
+    con_write_at(17, 16, "[..] Probing ATA/IDE Disk Controllers...  ", 31)
+    ata_init()
+    hdd := ata_first_hdd()
+    if hdd >= 0 {
+        con_write_at(17, 16, "[OK] ATA HDD hd" + string(hdd) + ": " + ata_drive_model(hdd), 26)
+    } else {
+        con_write_at(17, 16, "[--] No ATA HDD (Live RAM Disk mode)      ", 30)
+    }
+    con_write_at(13, 25, "########", 30)
+    con_write_at(13, 59, " 40%", 31)
+
+    con_write_at(18, 16, "[..] Mounting ULangFS v1 Filesystem...    ", 31)
+    pe_init()
+    upp_init()
+    fs_init()
+    if fs_get_size("/bin/hello.exe") < 0 and fs_get_size("/home/hello.upp") > 0 {
+        upp_compile(fs_read_file("/home/hello.upp"), "/bin/hello.exe")
+    }
+    con_write_at(18, 16, "[OK] ULangFS v1 mounted on " + fs_device_name() + " (" + fs_label() + ")", 26)
+    con_write_at(13, 33, "########", 30)
+    con_write_at(13, 59, " 60%", 31)
+
+    con_write_at(19, 16, "[..] Initializing e1000 NIC & Wi-Fi...    ", 31)
+    net_init()
+    if net_is_present() != 0 {
+        con_write_at(19, 16, "[OK] e1000 NIC MAC=" + net_mac_string(), 26)
+        if net_link_up() != 0 {
+            net_dhcp(1)
+        }
+    } else {
+        con_write_at(19, 16, "[--] No e1000 NIC detected on PCI bus     ", 30)
+    }
+    wifi_init()
+    con_write_at(13, 41, "################", 30)
+    con_write_at(13, 59, "100%", 31)
+
+    con_write_at(21, 24, "Boot complete! Starting ULangOS Shell...", 30)
+    hw_sleep_ms(300)
+}
+
+func kernel_main() {
+    hw_serial_init()
+    i18n_init()
+    con_init()
+    video_init()
+    web_init()
+    boot_splash()
+    hw_flush_kbd()
+    sh_run_loop()
+}

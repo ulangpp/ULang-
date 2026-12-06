@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 32: Thread pools (@threads) - workload distribution and parallel execution.
 
 // 1. Simple thread pool execution

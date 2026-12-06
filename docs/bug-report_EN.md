@@ -1,11 +1,11 @@
 # Bug and regression report
 
-This report lists every defect found and fixed while bringing Pawl through
+This report lists every defect found and fixed while bringing ULang++ through
 phases P0–P6: legacy-syntax migration, tooling, VM engine parity, strict
 signatures, cross-compilation, and runtime security. Every entry names the
 regression test that locks the fix in.
 
-Method: Pawl has two engines (bytecode VM and tree-walking interpreter) that
+Method: ULang++ has two engines (bytecode VM and tree-walking interpreter) that
 must agree exactly. Any divergence, silent miscompile, unsound typing, or
 missing capability check is treated as a bug. Fixes are always made in the
 engine, never by weakening the checker or deleting the test.
@@ -13,7 +13,7 @@ engine, never by weakening the checker or deleting the test.
 Running totals:
 
 - Engine-parity corpus: **91 programs**, each executed on both engines with
-  byte-exact stdout comparison (`cmd/pawl/engine_test.go:TestEnginesAgree`).
+  byte-exact stdout comparison (`compiler/src/cli/engine_test.go:TestEnginesAgree`).
 - All fixes below are covered by a deterministic regression test.
 
 ## Historical numbering
@@ -37,7 +37,7 @@ The remaining items use phase-local identifiers.
 | P0-9 | A standard-library member name shadowed a module name on the interpreter (e.g. `log` used as a value) | Module and module-member names are now flattened without clobbering the module binding | `engine_test.go` "module member does not shadow a module name" |
 | P0-10 | Metrics histogram buckets were cumulated twice | `metrics.histogram` cumulated already-cumulative buckets; it now reports each bucket once | `pkg/stdlib/stdlib_test.go:TestMetricsHistogramBucketsAreCumulative` |
 | P0-11 | `json_query` returned `null` for an already-decoded map/list value | The query path round-tripped decoded values through `Inspect()` (non-JSON); decoded values are now handled directly | `pkg/stdlib/stdlib_test.go:TestFormatsModule` (JSON Query part 4) |
-| P0-12 | VM runtime errors lost the Pawl error code in CLI diagnostics (printed code 400 for `err(..., code=7)`) | `RaisedError` values were not unwrapped by the diagnostic formatter; the formatter now keeps the raised code | `pkg/vm/vm_test.go:TestRaisedErrorReportsItsOwnCodeInDiagnostics`, `TestErrExpressionKeepsExplicitCode` |
+| P0-12 | VM runtime errors lost the ULang++ error code in CLI diagnostics (printed code 400 for `err(..., code=7)`) | `RaisedError` values were not unwrapped by the diagnostic formatter; the formatter now keeps the raised code | `pkg/vm/vm_test.go:TestRaisedErrorReportsItsOwnCodeInDiagnostics`, `TestErrExpressionKeepsExplicitCode` |
 
 ## P1 — Parser and tooling
 
@@ -49,8 +49,8 @@ The remaining items use phase-local identifiers.
 
 The REPL and formatter were built in P1 as well; their invariants are covered by
 `pkg/typecheck/snippet_test.go` (`TestCheckSnippetKeepsDeclarations`,
-`TestCheckSnippetRestoreRollsBackFailedSnippet`), `cmd/pawl/repl_test.go`, and
-`cmd/pawl/fmt_test.go`.
+`TestCheckSnippetRestoreRollsBackFailedSnippet`), `compiler/src/cli/repl_test.go`, and
+`compiler/src/cli/fmt_test.go`.
 
 ## P2 — VM closures and loop semantics
 
@@ -74,12 +74,12 @@ The REPL and formatter were built in P1 as well; their invariants are covered by
 
 | ID | Symptom | Root cause and fix | Regression test |
 | --- | --- | --- | --- |
-| P4-1 (bug #20) | A host build could embed a stale `runtimes/` stub that predated payload-format or security-policy changes | `FindRuntime` searched runtime directories before falling back to the running executable; the host target now always prefers the running `pawl` binary | `pkg/compiler/compiler_test.go:TestHostBuildUsesTheRunningExecutable` |
+| P4-1 (bug #20) | A host build could embed a stale `runtimes/` stub that predated payload-format or security-policy changes | `FindRuntime` searched runtime directories before falling back to the running executable; the host target now always prefers the running `ulang++` binary | `pkg/compiler/compiler_test.go:TestHostBuildUsesTheRunningExecutable` |
 
 Cross-build acceptance was added in the same phase:
-`cmd/pawl/build_test.go:TestCrossBuildAllTargets` builds all six targets through
+`compiler/src/cli/build_test.go:TestCrossBuildAllTargets` builds all six targets through
 `cmdBuild`, verifies each executable header (ELF/PE/Mach-O), decodes every
-embedded payload, executes it on the host VM, compares stdout with `pawl run`,
+embedded payload, executes it on the host VM, compares stdout with `ulang++ run`,
 and executes the host artifact.
 
 ## P5 — Runtime security
@@ -88,12 +88,12 @@ and executes the host artifact.
 | --- | --- | --- | --- |
 | P5-1 (bug #21) | Capability denials lost the flag hint: the diagnostic collapsed `permission denied ... (pass --allow-read...)` into a generic OS permission message | `diag.CleanErrorMessage` translates OS permission errors; capability denials are now preserved verbatim and get a flag-specific suggestion | `pkg/diag/capability_test.go:TestCleanErrorMessageKeepsCapabilityHint` |
 | P5-2 | `go test -race` crashed in the FFI pointer path with `checkptr: pointer arithmetic result points to invalid allocation` | Converting a foreign `uintptr` to `unsafe.Pointer` is not checkptr-valid; the conversion now lives in a single `//go:nocheckptr` helper (`foreignPointer`) | `pkg/stdlib/stdlib_test.go:TestFFIModule` under `go test -race ./...` |
-| P5-3 | `metrics.serve` started an HTTP listener with no network grant (and returned before the port was bound) | The server now requires `--allow-net`, binds synchronously, and reports the actual ephemeral port | deny case in `cmd/pawl/security_test.go:TestRunDeniesFileAndNetworkAccessWithoutFlags` ("metrics server") |
+| P5-3 | `metrics.serve` started an HTTP listener with no network grant (and returned before the port was bound) | The server now requires `--allow-net`, binds synchronously, and reports the actual ephemeral port | deny case in `compiler/src/cli/security_test.go:TestRunDeniesFileAndNetworkAccessWithoutFlags` ("metrics server") |
 | P5-4 | SQLite databases were opened without any file grant; a read grant alone allowed a writable database | `db.sqlite`/`db.open("sqlite", ...)` now parse the DSN and require read plus write unless `mode=ro` or `immutable=1`; `file::memory:` stays exempt | `pkg/stdlib/db_security_test.go:TestSQLiteDSNPath`, `TestSQLiteDSNRequiresReadAndWrite`, deny case ("sqlite file") |
 | P5-5 | PostgreSQL DSNs were opened without a network grant (including `PGHOST`/`PGPORT` defaults) | URL and keyword DSNs are parsed and checked against `--allow-net` for host and port; Unix-socket paths require write access | `pkg/stdlib/db_security_test.go:TestPostgresDSNRequiresNetworkGrant` |
 | P5-6 | `log.set_file` created and wrote log files without a write grant | The path is now checked before the file is opened; the builtin returns a code-403 error | deny case ("log file") in `TestRunDeniesFileAndNetworkAccessWithoutFlags` |
 | P5-7 | HTTP builtins and stream writes followed redirects to hosts outside the granted policy | Both HTTP clients re-check every redirect against the policy before following it | `pkg/stdlib/net_security_test.go:TestHTTPRedirectChecksCapabilityPolicy`, `pkg/interpreter/stream_security_test.go:TestStreamRedirectChecksCapabilityPolicy` |
-| P5-8 | Built applications inherited the library's permissive default instead of deny-all | CLI (`run`, `test`, `repl`) and the standalone runtime now install an explicit deny-all policy and parse leading `--allow-*` flags; the library default stays permissive for embedding | `cmd/pawl/security_test.go:TestRunDeniesFileAndNetworkAccessWithoutFlags`, `TestRunAllowFlagsPermitAccessOnBothEngines`, `TestRunAllowAllPermitsReadAndWrite`, `TestStandaloneApplicationEnforcesCapabilities`, `pkg/sandbox/sandbox_test.go` |
+| P5-8 | Built applications inherited the library's permissive default instead of deny-all | CLI (`run`, `test`, `repl`) and the standalone runtime now install an explicit deny-all policy and parse leading `--allow-*` flags; the library default stays permissive for embedding | `compiler/src/cli/security_test.go:TestRunDeniesFileAndNetworkAccessWithoutFlags`, `TestRunAllowFlagsPermitAccessOnBothEngines`, `TestRunAllowAllPermitsReadAndWrite`, `TestStandaloneApplicationEnforcesCapabilities`, `pkg/sandbox/sandbox_test.go` |
 
 Remaining trusted host access (global `exec`, `process`, `env`, `ffi`, `gui`,
 `sys`, and unparsed SQL statements on a granted connection) is intentional and
@@ -104,10 +104,10 @@ capability bug.
 
 | Requirement | Evidence |
 | --- | --- |
-| >60-program engine corpus, identical output | 91 entries in `cmd/pawl/engine_test.go`, all passing on both engines |
+| >60-program engine corpus, identical output | 91 entries in `compiler/src/cli/engine_test.go`, all passing on both engines |
 | 5M iterations without crash or memory growth | `pkg/vm/vm_test.go:TestFiveMillionIterationLoopDoesNotGrowMemory` |
-| All six targets build with matching output | `cmd/pawl/build_test.go:TestCrossBuildAllTargets`; host artifact equals `pawl run` |
-| File/network denied without flags, allowed with flags | `cmd/pawl/security_test.go`, `pkg/sandbox/sandbox_test.go` |
+| All six targets build with matching output | `compiler/src/cli/build_test.go:TestCrossBuildAllTargets`; host artifact equals `ulang++ run` |
+| File/network denied without flags, allowed with flags | `compiler/src/cli/security_test.go`, `pkg/sandbox/sandbox_test.go` |
 | FFI works under the race detector | `pkg/stdlib/stdlib_test.go:TestFFIModule` in `go test -race ./...` |
 
 ## Final verification

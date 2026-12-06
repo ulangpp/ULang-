@@ -1,9 +1,9 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
-// Pawl interpreter and VM workload: run with `pawl run benchmarks/main.al`.
+// ULang++ interpreter and VM workload: run with `ulang++ run benchmarks/main.al`.
 // For elapsed time, measure the process externally, e.g. PowerShell
-// `Measure-Command { pawl run benchmarks/main.al }`.
+// `Measure-Command { ulang++ run benchmarks/main.al }`.
 
 func fib(n: int) -> int {
     if n < 2 {
@@ -22,7 +22,7 @@ while i < iterations {
 }
 println("integer loop (" + string(iterations) + "): " + string(total))
 
-words := ["pawl", "bytecode", "interpreter", "benchmark"]
+words := ["ulang++", "bytecode", "interpreter", "benchmark"]
 joined := ""
 i = 0
 while i < 1000 {

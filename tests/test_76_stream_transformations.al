@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 76: Stream transformations - map, filter, reduce patterns.
 
 // 1. Map transformation

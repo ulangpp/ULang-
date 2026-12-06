@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "typecheck/types.h"
@@ -37,6 +37,31 @@ std::shared_ptr<StructType> getErrorType() {
         return s;
     }();
     return err;
+}
+
+std::shared_ptr<StructType> getFileHandleType() {
+    static auto fh = [] {
+        auto s = std::make_shared<StructType>();
+        s->name = "FileHandle";
+        auto addM = [&](const std::string& mName, const std::string& sig) {
+            auto m = std::make_shared<Method>();
+            m->name = mName;
+            m->signature = std::dynamic_pointer_cast<FuncType>(parseSig(sig));
+            m->visibility = "public";
+            m->owner = s;
+            s->methods[mName] = m;
+        };
+        addM("write", "(string)->int");
+        addM("read", "(int?)->string");
+        addM("read_line", "()->string");
+        addM("seek", "(int,int?)->int");
+        addM("tell", "()->int");
+        addM("lock", "(bool?)->bool");
+        addM("unlock", "()->bool");
+        addM("close", "()->bool");
+        return s;
+    }();
+    return fh;
 }
 
 std::string FuncType::toString() const {
@@ -119,15 +144,63 @@ TypePtr newUnion(const std::vector<TypePtr>& ts) {
     };
     for (const auto& t : ts) add(add, t);
     if (flat.empty()) return getInvalid();
+    if (flat.size() > 1) {
+        std::vector<TypePtr> nonNever;
+        for (const auto& t : flat) {
+            if (t != getNever()) nonNever.push_back(t);
+        }
+        if (!nonNever.empty()) flat = std::move(nonNever);
+    }
     if (flat.size() == 1) return flat[0];
     auto u = std::make_shared<UnionType>();
     u->types = flat;
     return u;
 }
 
+TypePtr substitute(const TypePtr& t, const std::unordered_map<std::string, TypePtr>& subst) {
+    if (!t || subst.empty()) return t;
+    if (auto tp = std::dynamic_pointer_cast<TypeParam>(t)) {
+        auto it = subst.find(tp->name());
+        return it != subst.end() ? it->second : t;
+    }
+    if (auto b = std::dynamic_pointer_cast<Basic>(t)) {
+        auto it = subst.find(b->name());
+        return it != subst.end() ? it->second : t;
+    }
+    if (auto lt = std::dynamic_pointer_cast<ListType>(t)) {
+        return std::make_shared<ListType>(substitute(lt->elem(), subst));
+    }
+    if (auto mt = std::dynamic_pointer_cast<MapType>(t)) {
+        return std::make_shared<MapType>(substitute(mt->key(), subst), substitute(mt->val(), subst));
+    }
+    if (auto ut = std::dynamic_pointer_cast<UnionType>(t)) {
+        std::vector<TypePtr> ts;
+        ts.reserve(ut->types.size());
+        for (const auto& m : ut->types) ts.push_back(substitute(m, subst));
+        return newUnion(ts);
+    }
+    if (auto ft = std::dynamic_pointer_cast<FuncType>(t)) {
+        auto copy = std::make_shared<FuncType>(*ft);
+        copy->typeParams.clear();
+        for (auto& p : copy->params) {
+            p.type = substitute(p.type, subst);
+        }
+        copy->ret = substitute(copy->ret, subst);
+        return copy;
+    }
+    return t;
+}
+
 bool equal(const TypePtr& a, const TypePtr& b) {
     if (a == b) return true;
     if (!a || !b) return false;
+
+    if (auto ta = std::dynamic_pointer_cast<TypeParam>(a)) {
+        if (auto tb = std::dynamic_pointer_cast<TypeParam>(b)) {
+            return ta->name() == tb->name();
+        }
+        return false;
+    }
 
     if (auto la = std::dynamic_pointer_cast<ListType>(a)) {
         if (auto lb = std::dynamic_pointer_cast<ListType>(b)) {
@@ -230,6 +303,7 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
         }
     }
     if (dst == getJSON()) return true;
+    if (dst == getInt() && std::dynamic_pointer_cast<FuncType>(src)) return true;
 
     if (auto su = std::dynamic_pointer_cast<UnionType>(src)) {
         for (const auto& m : su->types) {
@@ -244,7 +318,20 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
         return false;
     }
     if (auto f = std::dynamic_pointer_cast<FuncType>(dst)) {
-        if (f->dynamic && std::dynamic_pointer_cast<FuncType>(src)) return true;
+        if (auto sf = std::dynamic_pointer_cast<FuncType>(src)) {
+            if (f->dynamic) return true;
+            if (!sf->dynamic && f->params.size() == sf->params.size() &&
+                assignable(f->ret, sf->ret)) {
+                bool paramsOk = true;
+                for (size_t i = 0; i < f->params.size(); ++i) {
+                    if (!assignable(sf->params[i].type, f->params[i].type)) {
+                        paramsOk = false;
+                        break;
+                    }
+                }
+                if (paramsOk) return true;
+            }
+        }
     }
     if (auto d = std::dynamic_pointer_cast<StructType>(dst)) {
         if (auto s = std::dynamic_pointer_cast<StructType>(src)) {
@@ -348,10 +435,19 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
     if (s == "json") return getJSON();
     if (s == "any") return getAny();
     if (s == "never") return getNever();
+    if (s == "error") return getErrorType();
+    if (s == "FileHandle") return getFileHandleType();
 
     if (localTypes) {
         auto it = localTypes->find(s);
         if (it != localTypes->end()) return it->second;
+    }
+
+    if (s.rfind("func(", 0) == 0) {
+        return parseSig(s.substr(4));
+    }
+    if (!s.empty() && s[0] == '(') {
+        return parseSig(s);
     }
 
     if (s.size() > 5 && s.rfind("list[", 0) == 0 && s.back() == ']') {
@@ -476,7 +572,17 @@ const std::unordered_map<std::string, TypePtr>& globalBuiltins() {
     static const auto g = [] {
         std::unordered_map<std::string, TypePtr> map;
         for (const auto& pair : getGlobalSigs()) {
-            map[pair.first] = parseSig(pair.second);
+            const std::string& sig = pair.second;
+            if (!sig.empty() && sig[0] != '(' && sig.find("->") == std::string::npos) {
+                if (auto mod = moduleByName(sig)) {
+                    auto it = mod->members.find(pair.first);
+                    if (it != mod->members.end()) {
+                        map[pair.first] = it->second;
+                        continue;
+                    }
+                }
+            }
+            map[pair.first] = parseSig(sig);
         }
         return map;
     }();

@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 84: URL operations - encode/decode, parse, and manipulation.
 
 // 1. URL encoding simulation

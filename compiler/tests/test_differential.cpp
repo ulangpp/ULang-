@@ -1,14 +1,13 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
 // Differential harness: tokenizes the checked-in corpus with the C++ lexer and
-// compares the result against golden dumps produced by the frozen Go oracle.
+// compares the result against golden dumps.
 //
 // Golden format (one token per line, LF endings):
 //   <TOKEN-TYPE>\t<line>\t<column>\t<lowercase-hex-literal>
 //
-// The golden files live under compiler/tests/golden/<corpus-relative>.tokens
-// and are regenerated with tools/oracle (migration-only Go tooling).
+// The golden files live under compiler/tests/golden/<corpus-relative>.tokens.
 
 #include "lexer/lexer.h"
 #include "microtest/microtest.h"
@@ -24,18 +23,18 @@
 
 namespace {
 
-#ifndef PAWL_REPO_ROOT
-#define PAWL_REPO_ROOT ""
+#ifndef ULANG_REPO_ROOT
+#define ULANG_REPO_ROOT ""
 #endif
 
 std::string repoRoot() {
-    if (const char* env = std::getenv("PAWL_REPO_ROOT")) {
+    if (const char* env = std::getenv("ULANG_REPO_ROOT")) {
         if (*env != '\0') {
             return env;
         }
     }
-    if (PAWL_REPO_ROOT[0] != '\0') {
-        return PAWL_REPO_ROOT;
+    if (ULANG_REPO_ROOT[0] != '\0') {
+        return ULANG_REPO_ROOT;
     }
 
     // Fall back to walking up from the current working directory.  This keeps
@@ -132,7 +131,7 @@ std::string firstDifference(const std::vector<std::string>& actual,
 
 } // namespace
 
-MT_TEST(differential, corpus_matches_go_oracle) {
+MT_TEST(differential, corpus_matches_golden) {
     const std::string root = repoRoot();
     const std::string manifestPath =
         root + "/compiler/tests/corpus.txt";

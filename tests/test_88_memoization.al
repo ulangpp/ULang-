@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 88: Memoization - caching results for performance.
 
 // 1. Simple memoization

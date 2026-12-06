@@ -1,17 +1,180 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/xml.al - XML document tree builder & parser
+// std/xml.upp - XML Document Parser & Tree Builder
+
+use std.string
 
 struct XMLElement {
     tag: string
     text: string
+    attr_keys: list[string]
+    attr_vals: list[string]
+    children: list[XMLElement]
+}
+
+struct XMLParseResult {
+    elem: XMLElement
+    next_pos: int
+}
+
+func skip_ws(s: string, pos: int) -> int {
+    n := string.length(s)
+    p := pos
+    while p < n and (s[p] == 32 or s[p] == 9 or s[p] == 10 or s[p] == 13) {
+        p = p + 1
+    }
+    return p
+}
+
+func is_name_char(c: int) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+           (c >= 48 and c <= 57) or c == 95 or c == 45 or c == 58
+}
+
+func parse_node_at(s: string, start: int) -> XMLParseResult {
+    n := string.length(s)
+    p := skip_ws(s, start)
+    // Skip XML prolog <?...?> or comments <!--...-->
+    while p + 1 < n and s[p] == 60 and (s[p + 1] == 63 or s[p + 1] == 33) {
+        if s[p + 1] == 63 {
+            end_q := string.index_of(s, "?>", p + 2)
+            if end_q < 0 { break }
+            p = skip_ws(s, end_q + 2)
+        } else {
+            end_c := string.index_of(s, "-->", p + 2)
+            if end_c < 0 { break }
+            p = skip_ws(s, end_c + 3)
+        }
+    }
+
+    if p >= n or s[p] != 60 {
+        aks: list[string] = []
+        avs: list[string] = []
+        chs: list[XMLElement] = []
+        return XMLParseResult(XMLElement("", "", aks, avs, chs), p)
+    }
+    p = p + 1 // skip '<'
+    tag_start := p
+    while p < n and is_name_char(s[p]) {
+        p = p + 1
+    }
+    tag := string.substring(s, tag_start, p - tag_start)
+
+    aks: list[string] = []
+    avs: list[string] = []
+    chs: list[XMLElement] = []
+
+    // Parse attributes
+    while p < n {
+        p = skip_ws(s, p)
+        if p >= n or s[p] == 62 or s[p] == 47 {
+            break
+        }
+        k_start := p
+        while p < n and is_name_char(s[p]) { p = p + 1 }
+        k := string.substring(s, k_start, p - k_start)
+        p = skip_ws(s, p)
+        v := ""
+        if p < n and s[p] == 61 { // '='
+            p = skip_ws(s, p + 1)
+            if p < n and (s[p] == 34 or s[p] == 39) {
+                q := s[p]
+                p = p + 1
+                v_start := p
+                while p < n and s[p] != q { p = p + 1 }
+                v = string.substring(s, v_start, p - v_start)
+                if p < n { p = p + 1 }
+            }
+        }
+        if string.length(k) > 0 {
+            push(aks, k)
+            push(avs, v)
+        } else {
+            p = p + 1
+        }
+    }
+
+    // Self-closing tag <tag ... />
+    if p < n and s[p] == 47 {
+        if p + 1 < n and s[p + 1] == 62 { p = p + 2 } else { p = p + 1 }
+        return XMLParseResult(XMLElement(tag, "", aks, avs, chs), p)
+    }
+    if p < n and s[p] == 62 {
+        p = p + 1
+    }
+
+    text := ""
+    while p < n {
+        if s[p] == 60 {
+            if p + 1 < n and s[p + 1] == 47 { // </tag>
+                close_gt := string.index_of(s, ">", p + 2)
+                if close_gt >= 0 { p = close_gt + 1 } else { p = n }
+                break
+            }
+            if p + 1 < n and s[p + 1] == 33 {
+                end_c := string.index_of(s, "-->", p + 2)
+                if end_c >= 0 { p = end_c + 3 } else { p = n }
+                continue
+            }
+            res := parse_node_at(s, p)
+            child := res.elem
+            next_p := res.next_pos
+            if string.length(child.tag) > 0 {
+                push(chs, child)
+            }
+            if next_p <= p { p = p + 1 } else { p = next_p }
+        } else {
+            t_start := p
+            while p < n and s[p] != 60 { p = p + 1 }
+            piece := string.trim(string.substring(s, t_start, p - t_start))
+            if string.length(piece) > 0 {
+                if string.length(text) > 0 { text = text + " " + piece }
+                else { text = piece }
+            }
+        }
+    }
+    return XMLParseResult(XMLElement(tag, text, aks, avs, chs), p)
 }
 
 pub func parse(content: string) -> XMLElement {
-    return XMLElement("root", "")
+    res := parse_node_at(content, 0)
+    return res.elem
+}
+
+pub func get_attr(elem: XMLElement, key: string) -> string {
+    for i in 0..len(elem.attr_keys) {
+        if elem.attr_keys[i] == key {
+            return elem.attr_vals[i]
+        }
+    }
+    return ""
+}
+
+pub func find_child(elem: XMLElement, tag_name: string) -> XMLElement {
+    for i in 0..len(elem.children) {
+        ch := elem.children[i]
+        if ch.tag == tag_name {
+            return ch
+        }
+    }
+    aks: list[string] = []
+    avs: list[string] = []
+    chs: list[XMLElement] = []
+    return XMLElement("", "", aks, avs, chs)
 }
 
 pub func to_string(elem: XMLElement) -> string {
-    return "<" + elem.tag + ">" + elem.text + "</" + elem.tag + ">"
+    if string.length(elem.tag) == 0 {
+        return ""
+    }
+    out := "<" + elem.tag
+    for i in 0..len(elem.attr_keys) {
+        out = out + " " + elem.attr_keys[i] + "=\"" + elem.attr_vals[i] + "\""
+    }
+    out = out + ">" + elem.text
+    for i in 0..len(elem.children) {
+        out = out + to_string(elem.children[i])
+    }
+    return out + "</" + elem.tag + ">"
 }

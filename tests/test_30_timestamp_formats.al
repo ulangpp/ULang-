@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 30: Timestamp formats - ISO 8601, RFC 3339, Unix timestamp, and custom formats.
 
 use std.time

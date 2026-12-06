@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 10: Date/time operations, parsing, formatting, duration diffs, and benchmark timing.
 
 use std.time

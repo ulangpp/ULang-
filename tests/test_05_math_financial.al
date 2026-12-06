@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 05: Financial calculations, taxation, discounts, and rounding.
 
 use std.math

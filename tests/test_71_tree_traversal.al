@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 71: Tree traversal - inorder, preorder, postorder.
 
 // 1. Tree node structure

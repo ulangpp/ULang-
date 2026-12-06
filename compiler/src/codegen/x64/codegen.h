@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -28,6 +28,12 @@ struct DataFixup {
     size_t insEnd{0};       // patchOffset + 4 - RIP reference point
 };
 
+struct RodataFixup {
+    int32_t rodataOffset{0};
+    size_t patchOffset{0};
+    size_t insEnd{0};
+};
+
 struct CompiledArtifact {
     std::vector<uint8_t> code;
     std::vector<uint8_t> readOnlyData;
@@ -36,16 +42,19 @@ struct CompiledArtifact {
     std::vector<CallFixup> callFixups;
     std::vector<ir::GlobalVar> globals;
     std::vector<DataFixup> dataFixups;
+    std::vector<RodataFixup> rodataFixups;
+    std::vector<ir::ExternImport> externImports;
 };
 
 class CodeGenerator {
 public:
-    explicit CodeGenerator(ABI abi);
+    explicit CodeGenerator(ABI abi, bool picStrings = false);
 
     CompiledArtifact generate(const ir::Program& prog);
 
 private:
     ABI abi_;
+    bool picStrings_{false};
     std::vector<uint8_t> code_;
     std::vector<uint8_t> rodata_;
     std::unordered_map<std::string, int32_t> stringPool_;
@@ -54,6 +63,7 @@ private:
     std::vector<CallFixup> funcCalls_;
     std::unordered_map<std::string, uint32_t> globalIndex_;
     std::vector<DataFixup> dataFixups_;
+    std::vector<RodataFixup> rodataFixups_;
     uint32_t errGlobal_{0};
     uint32_t errFlagGlobal_{0};
     uint32_t errTypeGlobal_{0};

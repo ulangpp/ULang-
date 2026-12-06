@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 02: Collections, filtering, aggregation, dictionaries, and list algorithms.
 
 // 1. Filtering list of numbers (finding even numbers)

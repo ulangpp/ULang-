@@ -1,98 +1,196 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/regex.al - Regular expression engine & helper routines for ULang++
+// std/regex.upp - Regular expression engine (^, $, ., *, +, ?, \d, \w, \s, escapes)
 
-func is_match_here(pattern: string, p_idx: int, text: string, t_idx: int) -> bool {
-    if p_idx >= len(pattern) {
-        return true
+use std.string
+
+func is_digit_ch(c: int) -> bool {
+    return c >= 48 and c <= 57
+}
+
+func is_word_ch(c: int) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+           (c >= 48 and c <= 57) or c == 95
+}
+
+func is_space_ch(c: int) -> bool {
+    return c == 32 or c == 9 or c == 10 or c == 13
+}
+
+// Returns number of pattern characters consumed by one atom (1, or 2 if escaped)
+func atom_step(pattern: string, p_idx: int) -> int {
+    if p_idx < string.length(pattern) and pattern[p_idx] == 92 and p_idx + 1 < string.length(pattern) {
+        return 2
     }
-    
-    // Check for '$' end anchor
-    if p_idx == len(pattern) - 1 and pattern[p_idx] == 36 {
-        return t_idx == len(text)
+    return 1
+}
+
+func atom_matches(pattern: string, p_idx: int, ch: int) -> bool {
+    if pattern[p_idx] == 92 and p_idx + 1 < string.length(pattern) {
+        esc := pattern[p_idx + 1]
+        if esc == 100 { return is_digit_ch(ch) }      // \d
+        if esc == 119 { return is_word_ch(ch) }       // \w
+        if esc == 115 { return is_space_ch(ch) }      // \s
+        if esc == 68 { return not is_digit_ch(ch) }   // \D
+        if esc == 87 { return not is_word_ch(ch) }    // \W
+        if esc == 83 { return not is_space_ch(ch) }   // \S
+        return ch == esc
+    }
+    if pattern[p_idx] == 46 { // '.'
+        return ch != 10
+    }
+    return ch == pattern[p_idx]
+}
+
+// Returns matched end index in text, or -1 if no match
+func match_here(pattern: string, p_idx: int, text: string, t_idx: int) -> int {
+    pn := string.length(pattern)
+    tn := string.length(text)
+    if p_idx >= pn {
+        return t_idx
+    }
+    if p_idx == pn - 1 and pattern[p_idx] == 36 { // '$'
+        if t_idx == tn { return t_idx }
+        return -1
     }
 
-    // Check for repeat quantifier '*'
-    if p_idx + 1 < len(pattern) and pattern[p_idx + 1] == 42 {
-        p_char := pattern[p_idx]
-        cur_t := t_idx
-        loop {
-            if is_match_here(pattern, p_idx + 2, text, cur_t) {
-                return true
+    step := atom_step(pattern, p_idx)
+    q_idx := p_idx + step
+    if q_idx < pn {
+        q := pattern[q_idx]
+        if q == 42 { // '*' (greedy)
+            cur := t_idx
+            while cur < tn and atom_matches(pattern, p_idx, text[cur]) {
+                cur = cur + 1
             }
-            if cur_t < len(text) and (p_char == 46 or text[cur_t] == p_char) {
-                cur_t = cur_t + 1
-            } else {
-                return false
+            while cur >= t_idx {
+                end_pos := match_here(pattern, q_idx + 1, text, cur)
+                if end_pos >= 0 { return end_pos }
+                cur = cur - 1
             }
+            return -1
         }
-        return false
-    }
-
-    // Check for '+' quantifier
-    if p_idx + 1 < len(pattern) and pattern[p_idx + 1] == 43 {
-        p_char := pattern[p_idx]
-        if t_idx < len(text) and (p_char == 46 or text[t_idx] == p_char) {
-            return is_match_here(pattern, p_idx + 2, text, t_idx + 1) or is_match_here(pattern, p_idx, text, t_idx + 1)
+        if q == 43 { // '+' (greedy)
+            if t_idx >= tn or not atom_matches(pattern, p_idx, text[t_idx]) {
+                return -1
+            }
+            cur := t_idx + 1
+            while cur < tn and atom_matches(pattern, p_idx, text[cur]) {
+                cur = cur + 1
+            }
+            while cur > t_idx {
+                end_pos := match_here(pattern, q_idx + 1, text, cur)
+                if end_pos >= 0 { return end_pos }
+                cur = cur - 1
+            }
+            return -1
         }
-        return false
+        if q == 63 { // '?'
+            if t_idx < tn and atom_matches(pattern, p_idx, text[t_idx]) {
+                end_pos := match_here(pattern, q_idx + 1, text, t_idx + 1)
+                if end_pos >= 0 { return end_pos }
+            }
+            return match_here(pattern, q_idx + 1, text, t_idx)
+        }
     }
 
-    if t_idx < len(text) and (pattern[p_idx] == 46 or pattern[p_idx] == text[t_idx]) {
-        return is_match_here(pattern, p_idx + 1, text, t_idx + 1)
+    if t_idx < tn and atom_matches(pattern, p_idx, text[t_idx]) {
+        return match_here(pattern, p_idx + step, text, t_idx + 1)
     }
-
-    return false
+    return -1
 }
 
 pub func is_match(pattern: string, text: string) -> bool {
-    if len(pattern) == 0 {
+    if string.length(pattern) == 0 {
         return true
     }
     if pattern[0] == 94 {
-        return is_match_here(pattern, 1, text, 0)
+        return match_here(pattern, 1, text, 0) >= 0
     }
-    return is_match_here(pattern, 0, text, 0)
+    return match_here(pattern, 0, text, 0) >= 0
 }
 
 pub func search(pattern: string, text: string) -> int {
-    if len(pattern) == 0 {
+    if string.length(pattern) == 0 {
         return 0
     }
     if pattern[0] == 94 {
-        if is_match_here(pattern, 1, text, 0) {
-            return 0
-        }
+        if match_here(pattern, 1, text, 0) >= 0 { return 0 }
         return -1
     }
-    
-    i := 0
-    loop {
-        if i > len(text) {
-            break
-        }
-        if is_match_here(pattern, 0, text, i) {
+    tn := string.length(text)
+    for i in 0..(tn + 1) {
+        if match_here(pattern, 0, text, i) >= 0 {
             return i
         }
-        i = i + 1
     }
     return -1
 }
 
 pub func findall(pattern: string, text: string) -> list[string] {
-    res := []
-    pos := search(pattern, text)
-    if pos >= 0 {
-        push(res, text)
+    res: list[string] = []
+    pn := string.length(pattern)
+    tn := string.length(text)
+    if pn == 0 {
+        return res
+    }
+    anchored := pattern[0] == 94
+    p_start := 0
+    if anchored { p_start = 1 }
+
+    i := 0
+    while i <= tn {
+        end_pos := match_here(pattern, p_start, text, i)
+        if end_pos > i {
+            push(res, string.substring(text, i, end_pos - i))
+            i = end_pos
+        } elif end_pos == i {
+            push(res, "")
+            i = i + 1
+        } else {
+            i = i + 1
+        }
+        if anchored { break }
     }
     return res
 }
 
 pub func sub(pattern: string, repl: string, text: string) -> string {
-    pos := search(pattern, text)
-    if pos < 0 {
+    pn := string.length(pattern)
+    tn := string.length(text)
+    if pn == 0 {
         return text
     }
-    return repl
+    anchored := pattern[0] == 94
+    p_start := 0
+    if anchored { p_start = 1 }
+
+    out := ""
+    i := 0
+    while i <= tn {
+        end_pos := match_here(pattern, p_start, text, i)
+        if end_pos > i {
+            out = out + repl
+            i = end_pos
+            if anchored {
+                if i < tn {
+                    out = out + string.substring(text, i, tn - i)
+                }
+                break
+            }
+        } else {
+            if i < tn {
+                out = out + string.char_at(text, i)
+            }
+            i = i + 1
+            if anchored {
+                if i < tn {
+                    out = out + string.substring(text, i, tn - i)
+                }
+                break
+            }
+        }
+    }
+    return out
 }

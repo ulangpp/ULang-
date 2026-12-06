@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 13: Statistical operations - mean, median, variance, standard deviation.
 
 use std.math

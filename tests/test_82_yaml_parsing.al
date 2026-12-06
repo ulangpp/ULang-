@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 82: YAML parsing - YAML structure handling.
 
 // 1. Simple key-value parsing

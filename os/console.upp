@@ -1,0 +1,782 @@
+// VGA 80x25 Text Console + COM1 Serial Mirror + Interactive Line Input
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use video
+
+g_con_row := 1
+g_con_col := 0
+g_con_prev_r := 1
+g_con_prev_c := 0
+g_con_batch := 0
+g_con_theme := 0
+g_con_hist_buf := 0
+g_con_hist_count := 0
+g_con_hist_max := 16
+g_con_cap_buf := 0
+g_con_cap_len := 0
+g_con_cap_on := 0
+g_con_cap_silent := 0
+
+func con_vga_base() -> int {
+    return 753664
+}
+
+func con_theme_bg() -> int {
+    if g_con_theme == 1 { return 10 } // Matrix: black bg, bright green fg
+    if g_con_theme == 2 { return 14 } // Amber: black bg, yellow fg
+    return 31                         // Classic: blue bg, bright white fg
+}
+
+func con_theme_accent() -> int {
+    if g_con_theme == 1 { return 15 }
+    if g_con_theme == 2 { return 15 }
+    return 30 // yellow on blue
+}
+
+func con_theme_ok() -> int {
+    if g_con_theme == 1 { return 15 }
+    if g_con_theme == 2 { return 10 }
+    return 26 // bright green on blue
+}
+
+func con_theme_err() -> int {
+    if g_con_theme == 1 { return 12 }
+    if g_con_theme == 2 { return 12 }
+    return 28 // bright red on blue
+}
+
+func con_theme_bar() -> int {
+    if g_con_theme == 1 { return 32 } // green bg, black fg
+    if g_con_theme == 2 { return 96 } // brown bg, black fg
+    return 112                         // light gray bg, black fg
+}
+
+func con_set_cell(row: int, col: int, ch: int, attr: int) {
+    video_set_cell(row, col, ch, attr)
+}
+
+func con_get_char(row: int, col: int) -> int {
+    return video_get_char(row, col)
+}
+
+func con_write_at(row: int, col: int, text: string, attr: int) {
+    cols := video_cols()
+    old_af := video_set_auto_flush(0)
+    i := 0
+    n := string.length(text)
+    while i < n {
+        if col + i >= cols {
+            break
+        }
+        con_set_cell(row, col + i, string.code_point_at(text, i), attr)
+        i = i + 1
+    }
+    video_set_auto_flush(old_af)
+    if old_af != 0 and video_is_gfx() != 0 and i > 0 {
+        cw := video_cell_w()
+        ch := video_cell_h()
+        video_present_rect(col * cw, row * ch, i * cw, ch)
+    }
+}
+
+func con_fill_row(row: int, ch: int, attr: int) {
+    cols := video_cols()
+    old_af := video_set_auto_flush(0)
+    c := 0
+    while c < cols {
+        con_set_cell(row, c, ch, attr)
+        c = c + 1
+    }
+    video_set_auto_flush(old_af)
+    if old_af != 0 and video_is_gfx() != 0 {
+        ch_h := video_cell_h()
+        video_present_rect(0, row * ch_h, video_width(), ch_h)
+    }
+}
+
+func con_clear_all(attr: int) {
+    if video_is_gfx() != 0 {
+        video_clear_cells_fast(attr)
+        return
+    }
+    rows := video_rows()
+    r := 0
+    while r < rows {
+        con_fill_row(r, 32, attr)
+        r = r + 1
+    }
+}
+
+func con_update_cursor() {
+    if g_con_batch != 0 { return }
+    if video_is_gfx() != 0 {
+        video_draw_cursor(g_con_prev_r, g_con_prev_c, 0, con_theme_bg())
+        video_draw_cursor(g_con_row, g_con_col, 1, con_theme_bg())
+        g_con_prev_r = g_con_row
+        g_con_prev_c = g_con_col
+        return
+    }
+    pos := g_con_row * 80 + g_con_col
+    cpu.out8(980, 14)
+    cpu.out8(981, (pos >> 8) % 256)
+    cpu.out8(980, 15)
+    cpu.out8(981, pos % 256)
+}
+
+func con_enable_cursor() {
+    cpu.out8(980, 10)
+    cpu.out8(981, 13)
+    cpu.out8(980, 11)
+    cpu.out8(981, 15)
+}
+
+func con_hide_cursor() {
+    cpu.out8(980, 10)
+    cpu.out8(981, 32)
+}
+
+func con_init() {
+    g_con_row = 1
+    g_con_col = 0
+    g_con_theme = 0
+    g_con_hist_count = 0
+    g_con_hist_max = 16
+    // 16 entries * 128 bytes
+    g_con_hist_buf = mem.alloc(16 * 128)
+    bits_mem_zero(g_con_hist_buf, 16 * 128)
+    g_con_cap_buf = mem.alloc(4096)
+    bits_mem_zero(g_con_cap_buf, 4096)
+    g_con_cap_len = 0
+    g_con_cap_on = 0
+    g_con_cap_silent = 0
+}
+
+func con_capture_start(silent: int) {
+    if g_con_cap_buf == 0 {
+        g_con_cap_buf = mem.alloc(4096)
+    }
+    g_con_cap_len = 0
+    g_con_cap_on = 1
+    g_con_cap_silent = silent
+}
+
+func con_capture_stop() -> string {
+    g_con_cap_on = 0
+    g_con_cap_silent = 0
+    if g_con_cap_buf == 0 or g_con_cap_len <= 0 { return "" }
+    mem.write_u8(g_con_cap_buf, 0, g_con_cap_len)
+    return bits_read_cstr(g_con_cap_buf, 0, g_con_cap_len + 1)
+}
+
+func con_cap_push_byte(b: int) {
+    if g_con_cap_on == 0 or g_con_cap_buf == 0 or g_con_cap_len >= 4090 { return }
+    mem.write_u8(g_con_cap_buf, b, g_con_cap_len)
+    g_con_cap_len = g_con_cap_len + 1
+}
+
+func con_serial_emit_ch(ch: int) {
+    if ch < 128 {
+        hw_serial_putc(ch)
+        con_cap_push_byte(ch)
+        return
+    }
+    // Emit UTF-8 for Cyrillic glyph index 128..201
+    b0 := 208
+    b1 := 144
+    if ch >= 128 and ch <= 175 {
+        b0 = 208
+        b1 = ch + 16
+    } else {
+        if ch >= 176 and ch <= 191 {
+            b0 = 209
+            b1 = ch - 48
+        } else {
+            if ch == 192 { b0 = 208
+            b1 = 129 }
+            if ch == 193 { b0 = 209
+            b1 = 145 }
+            if ch == 194 { b0 = 208
+            b1 = 134 }
+            if ch == 195 { b0 = 209
+            b1 = 150 }
+            if ch == 196 { b0 = 208
+            b1 = 135 }
+            if ch == 197 { b0 = 209
+            b1 = 151 }
+            if ch == 198 { b0 = 208
+            b1 = 132 }
+            if ch == 199 { b0 = 209
+            b1 = 148 }
+            if ch == 200 { b0 = 210
+            b1 = 144 }
+            if ch == 201 { b0 = 210
+            b1 = 145 }
+        }
+    }
+    hw_serial_putc(b0)
+    hw_serial_putc(b1)
+    con_cap_push_byte(b0)
+    con_cap_push_byte(b1)
+}
+
+func con_draw_bars(cwd: string, fs_label: string, ip_label: string) {
+    bar := con_theme_bar()
+    bot := video_rows() - 1
+    con_fill_row(0, 32, bar)
+    res_s := string(video_width()) + "x" + string(video_height())
+    if video_is_gfx() == 0 { res_s = "80x25" }
+    con_write_at(0, 1, "ULangOS v3.1 | " + res_s + " | F1-3:Theme F6:Cursor F7:Keymap[" + hw_keymap_name() + "] | gui", bar)
+
+    con_fill_row(bot, 32, bar)
+    st := " FS:" + fs_label + "  CWD:" + cwd + "  IP:" + ip_label + "  [" + hw_keymap_name() + "]"
+    if g_hw_caps != 0 {
+        st = st + " [CAPS]"
+    }
+    con_write_at(bot, 0, st, bar)
+}
+
+func con_scroll_up() {
+    bg := con_theme_bg()
+    bot := video_rows() - 2
+    if video_is_gfx() != 0 {
+        video_draw_cursor(g_con_prev_r, g_con_prev_c, 0, bg)
+    }
+    video_scroll_region(1, bot, bg)
+}
+
+func con_clear_screen(cwd: string, fs_label: string, ip_label: string) {
+    bg := con_theme_bg()
+    if video_is_gfx() != 0 {
+        video_clear_cells_fast(bg)
+    } else {
+        rows := video_rows()
+        r := 1
+        while r < rows - 1 {
+            con_fill_row(r, 32, bg)
+            r = r + 1
+        }
+    }
+    g_con_row = 1
+    g_con_col = 0
+    g_con_prev_r = 1
+    g_con_prev_c = 0
+    con_draw_bars(cwd, fs_label, ip_label)
+    con_update_cursor()
+}
+
+func con_redraw_theme(cwd: string, fs_label: string, ip_label: string) {
+    bg := con_theme_bg()
+    rows := video_rows()
+    cols := video_cols()
+    old_af := video_set_auto_flush(0)
+    r := 1
+    while r < rows - 1 {
+        c := 0
+        while c < cols {
+            ch := con_get_char(r, c)
+            con_set_cell(r, c, ch, bg)
+            c = c + 1
+        }
+        r = r + 1
+    }
+    con_draw_bars(cwd, fs_label, ip_label)
+    video_set_auto_flush(old_af)
+    if video_is_gfx() != 0 {
+        video_present()
+    }
+    con_update_cursor()
+}
+
+func con_newline() {
+    hw_serial_putc(13)
+    hw_serial_putc(10)
+    con_cap_push_byte(10)
+    if g_con_cap_silent != 0 { return }
+    g_con_col = 0
+    bot := video_rows() - 2
+    if g_con_row < bot {
+        g_con_row = g_con_row + 1
+    } else {
+        con_scroll_up()
+    }
+    con_update_cursor()
+}
+
+func con_putc_attr(ch: int, attr: int) {
+    if ch == 10 {
+        con_newline()
+        return
+    }
+    if ch == 13 {
+        return
+    }
+    if ch == 9 {
+        i := 0
+        while i < 4 {
+            con_putc_attr(32, attr)
+            i = i + 1
+        }
+        return
+    }
+    con_serial_emit_ch(ch)
+    if g_con_cap_silent != 0 { return }
+    con_set_cell(g_con_row, g_con_col, ch, attr)
+    g_con_col = g_con_col + 1
+    if g_con_col >= video_cols() {
+        con_newline()
+    } else {
+        con_update_cursor()
+    }
+}
+
+func con_puts_attr(text: string, attr: int) {
+    n := string.length(text)
+    if n == 0 { return }
+    old_af := video_set_auto_flush(0)
+    old_b := g_con_batch
+    g_con_batch = 1
+    start_row := g_con_row
+    i := 0
+    while i < n {
+        b0 := string.code_point_at(text, i)
+        if (b0 == 208 or b0 == 209 or b0 == 210) and i + 1 < n {
+            con_putc_attr(video_glyph_from_utf8(b0, string.code_point_at(text, i + 1)), attr)
+            i = i + 2
+        } else {
+            con_putc_attr(b0, attr)
+            i = i + 1
+        }
+    }
+    g_con_batch = old_b
+    video_set_auto_flush(old_af)
+    if g_con_cap_silent == 0 and old_af != 0 and video_is_gfx() != 0 {
+        if g_con_row < start_row {
+            video_present()
+        } else {
+            ch := video_cell_h()
+            if g_con_row == start_row {
+                video_present_rect(0, start_row * ch, video_width(), ch)
+            } else {
+                video_present_rect(0, 1 * ch, video_width(), (video_rows() - 2) * ch)
+            }
+        }
+    }
+    if g_con_cap_silent == 0 { con_update_cursor() }
+}
+
+func con_puts(text: string) {
+    con_puts_attr(text, con_theme_bg())
+}
+
+func con_println_attr(text: string, attr: int) {
+    old_af := video_set_auto_flush(0)
+    old_b := g_con_batch
+    g_con_batch = 1
+    i := 0
+    n := string.length(text)
+    while i < n {
+        b0 := string.code_point_at(text, i)
+        if (b0 == 208 or b0 == 209 or b0 == 210) and i + 1 < n {
+            con_putc_attr(video_glyph_from_utf8(b0, string.code_point_at(text, i + 1)), attr)
+            i = i + 2
+        } else {
+            con_putc_attr(b0, attr)
+            i = i + 1
+        }
+    }
+    scrolled := 0
+    bot := video_rows() - 2
+    if g_con_row >= bot { scrolled = 1 }
+    con_newline()
+    g_con_batch = old_b
+    video_set_auto_flush(old_af)
+    if g_con_cap_silent == 0 and old_af != 0 and video_is_gfx() != 0 {
+        ch := video_cell_h()
+        if scrolled != 0 {
+            video_present_rect(0, 1 * ch, video_width(), bot * ch)
+        } else {
+            r0 := g_con_row - 1
+            if r0 < 1 { r0 = 1 }
+            video_present_rect(0, r0 * ch, video_width(), ch)
+        }
+    }
+    if g_con_cap_silent == 0 { con_update_cursor() }
+}
+
+func con_println(text: string) {
+    con_println_attr(text, con_theme_bg())
+}
+
+func con_println_ok(text: string) {
+    con_println_attr(text, con_theme_ok())
+}
+
+func con_println_err(text: string) {
+    con_println_attr(text, con_theme_err())
+}
+
+func con_println_accent(text: string) {
+    con_println_attr(text, con_theme_accent())
+}
+
+func con_hist_push(cmd: string) {
+    if string.length(string.trim(cmd)) == 0 {
+        return
+    }
+    idx := g_con_hist_count % g_con_hist_max
+    bits_write_str(g_con_hist_buf, idx * 128, cmd, 128)
+    g_con_hist_count = g_con_hist_count + 1
+}
+
+func con_hist_get(back_idx: int) -> string {
+    if back_idx <= 0 or back_idx > g_con_hist_count or back_idx > g_con_hist_max {
+        return ""
+    }
+    slot := (g_con_hist_count - back_idx) % g_con_hist_max
+    return bits_read_cstr(g_con_hist_buf, slot * 128, 128)
+}
+
+func con_erase_chars(count: int) {
+    bg := con_theme_bg()
+    i := 0
+    while i < count {
+        if g_con_col > 0 {
+            g_con_col = g_con_col - 1
+            con_set_cell(g_con_row, g_con_col, 32, bg)
+            hw_serial_putc(8)
+            hw_serial_putc(32)
+            hw_serial_putc(8)
+        }
+        i = i + 1
+    }
+    con_update_cursor()
+}
+
+func con_sync_line(sr: int, sc: int, line: string, cur: int, clear_to: int) -> int {
+    cols := video_cols()
+    bg := con_theme_bg()
+    n := string.length(line)
+    max_i := n
+    if clear_to > max_i { max_i = clear_to }
+    bot := video_rows() - 2
+    // Ensure all rows needed exist before drawing
+    last_row := sr + (sc + max_i) / cols
+    while last_row > bot {
+        con_scroll_up()
+        sr = sr - 1
+        last_row = last_row - 1
+    }
+    old_af := video_set_auto_flush(0)
+    i := 0
+    while i < n {
+        p := sc + i
+        con_set_cell(sr + p / cols, p % cols, string.code_point_at(line, i), bg)
+        i = i + 1
+    }
+    while i < clear_to {
+        p := sc + i
+        con_set_cell(sr + p / cols, p % cols, 32, bg)
+        i = i + 1
+    }
+    video_set_auto_flush(old_af)
+    if old_af != 0 and video_is_gfx() != 0 {
+        ch_h := video_cell_h()
+        rows_cnt := (sc + max_i) / cols + 1
+        video_present_rect(0, sr * ch_h, video_width(), rows_cnt * ch_h)
+    }
+    cp := sc + cur
+    g_con_row = sr + cp / cols
+    g_con_col = cp % cols
+    con_update_cursor()
+    return sr
+}
+
+func con_serial_move(old_cur: int, new_cur: int, line: string) {
+    if new_cur < old_cur {
+        d := old_cur - new_cur
+        i := 0
+        while i < d {
+            hw_serial_putc(8)
+            i = i + 1
+        }
+    } else {
+        i := old_cur
+        while i < new_cur {
+            hw_serial_putc(string.code_point_at(line, i))
+            i = i + 1
+        }
+    }
+}
+
+func con_tab_complete(prefix: string) -> string {
+    if string.length(prefix) == 0 { return "" }
+    cmds := "help clear sysinfo uname uptime date cpuinfo meminfo lspci lsblk ioports kbdtest hexdump beep theme calc reboot shutdown res vmode vinfo vbench gfxdemo gui desktop locale keymap tz web browser ps spawn kill top oomtest oomlimit ls cd pwd mkdir touch cat write append edit rm cp mv stat df mount format install u++ exec ifconfig dhcp arp arping ping dns ports portscan tcp nc tcplisten curl wifi"
+    parts := string.split(cmds, " ")
+    n := len(parts)
+    cand := ""
+    cnt := 0
+    i := 0
+    while i < n {
+        c := "" + parts[i]
+        if string.starts_with(c, prefix) {
+            if cnt == 0 { cand = c }
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    if cnt == 1 { return cand + " " }
+    if cnt > 1 { return cand }
+    return ""
+}
+
+func con_free_cursor_mode() {
+    rows := video_rows()
+    cols := video_cols()
+    bot := rows - 2
+    bg := con_theme_bg()
+    save_r := g_con_row
+    save_c := g_con_col
+    con_enable_cursor()
+    con_update_cursor()
+    while 1 == 1 {
+        k := hw_poll_key()
+        if k == 0 {
+            cpu.pause()
+        } else {
+            if k == 27 or k == 270 or k == 303 { break } // Esc, F6, Ctrl+C
+            if k == 256 and g_con_row > 1 { g_con_row = g_con_row - 1 }
+            if k == 257 and g_con_row < bot { g_con_row = g_con_row + 1 }
+            if k == 258 {
+                if g_con_col > 0 { g_con_col = g_con_col - 1 }
+                else { if g_con_row > 1 { g_con_row = g_con_row - 1
+                g_con_col = cols - 1 } }
+            }
+            if k == 259 {
+                if g_con_col < cols - 1 { g_con_col = g_con_col + 1 }
+                else { if g_con_row < bot { g_con_row = g_con_row + 1
+                g_con_col = 0 } }
+            }
+            if k == 260 { g_con_col = 0 }
+            if k == 261 { g_con_col = cols - 1 }
+            if k == 263 { g_con_row = 1 }
+            if k == 264 { g_con_row = bot }
+            if k == 8 and g_con_col > 0 {
+                g_con_col = g_con_col - 1
+                con_set_cell(g_con_row, g_con_col, 32, bg)
+            }
+            if k == 262 {
+                con_set_cell(g_con_row, g_con_col, 32, bg)
+            }
+            if k == 13 and g_con_row < bot {
+                g_con_row = g_con_row + 1
+                g_con_col = 0
+            }
+            if k >= 32 and k <= 126 {
+                con_set_cell(g_con_row, g_con_col, k, bg)
+                if g_con_col < cols - 1 { g_con_col = g_con_col + 1 }
+            }
+            con_update_cursor()
+        }
+    }
+    g_con_row = save_r
+    g_con_col = save_c
+    con_update_cursor()
+}
+
+func con_readline(prompt: string, cwd: string, fs_label: string, ip_label: string) -> string {
+    con_puts_attr(prompt, con_theme_accent())
+    sr := g_con_row
+    sc := g_con_col
+    line := ""
+    cur := 0
+    hist_pos := 0
+
+    while 1 == 1 {
+        k := hw_poll_key()
+        if k == 0 {
+            cpu.pause()
+        } else {
+            if k == 13 {
+                n := string.length(line)
+                if cur < n {
+                    sr = con_sync_line(sr, sc, line, n, n)
+                    con_serial_move(cur, n, line)
+                }
+                con_newline()
+                con_hist_push(line)
+                return line
+            }
+            if k == 8 {
+                // Backspace before cursor
+                if cur > 0 {
+                    old_n := string.length(line)
+                    left := string.substring(line, 0, cur - 1)
+                    right := ""
+                    if cur < old_n { right = string.substring(line, cur, old_n - cur) }
+                    line = left + right
+                    cur = cur - 1
+                    sr = con_sync_line(sr, sc, line, cur, old_n)
+                    hw_serial_putc(8)
+                }
+            } else {
+                if k == 262 {
+                    // Delete at cursor
+                    old_n := string.length(line)
+                    if cur < old_n {
+                        left := string.substring(line, 0, cur)
+                        right := ""
+                        if cur + 1 < old_n { right = string.substring(line, cur + 1, old_n - cur - 1) }
+                        line = left + right
+                        sr = con_sync_line(sr, sc, line, cur, old_n)
+                    }
+                } else {
+                    if k == 258 {
+                        // Left arrow
+                        if cur > 0 {
+                            old_c := cur
+                            cur = cur - 1
+                            sr = con_sync_line(sr, sc, line, cur, string.length(line))
+                            con_serial_move(old_c, cur, line)
+                        }
+                    } else {
+                        if k == 259 {
+                            // Right arrow
+                            if cur < string.length(line) {
+                                old_c := cur
+                                cur = cur + 1
+                                sr = con_sync_line(sr, sc, line, cur, string.length(line))
+                                con_serial_move(old_c, cur, line)
+                            }
+                        } else {
+                            if k == 260 or k == 301 {
+                                // Home / Ctrl+A
+                                if cur > 0 {
+                                    old_c := cur
+                                    cur = 0
+                                    sr = con_sync_line(sr, sc, line, cur, string.length(line))
+                                    con_serial_move(old_c, cur, line)
+                                }
+                            } else {
+                                if k == 261 or k == 305 {
+                                    // End / Ctrl+E
+                                    n := string.length(line)
+                                    if cur < n {
+                                        old_c := cur
+                                        cur = n
+                                        sr = con_sync_line(sr, sc, line, cur, n)
+                                        con_serial_move(old_c, cur, line)
+                                    }
+                                } else {
+                                    if k == 256 {
+                                        // Up arrow -> older history
+                                        if hist_pos < g_con_hist_count and hist_pos < g_con_hist_max {
+                                            old_n := string.length(line)
+                                            con_serial_move(cur, 0, line)
+                                            hist_pos = hist_pos + 1
+                                            line = con_hist_get(hist_pos)
+                                            cur = string.length(line)
+                                            sr = con_sync_line(sr, sc, line, cur, old_n)
+                                            con_serial_move(0, cur, line)
+                                        }
+                                    } else {
+                                        if k == 257 {
+                                            // Down arrow -> newer history
+                                            if hist_pos > 0 {
+                                                old_n := string.length(line)
+                                                con_serial_move(cur, 0, line)
+                                                hist_pos = hist_pos - 1
+                                                if hist_pos == 0 { line = "" } else { line = con_hist_get(hist_pos) }
+                                                cur = string.length(line)
+                                                sr = con_sync_line(sr, sc, line, cur, old_n)
+                                                con_serial_move(0, cur, line)
+                                            }
+                                        } else {
+                                            if k == 321 {
+                                                // Ctrl+U clear line
+                                                old_n := string.length(line)
+                                                con_serial_move(cur, 0, line)
+                                                line = ""
+                                                cur = 0
+                                                sr = con_sync_line(sr, sc, line, cur, old_n)
+                                            } else {
+                                                if k == 311 {
+                                                    // Ctrl+K kill to end
+                                                    old_n := string.length(line)
+                                                    if cur < old_n {
+                                                        line = string.substring(line, 0, cur)
+                                                        sr = con_sync_line(sr, sc, line, cur, old_n)
+                                                    }
+                                                } else {
+                                                    if k == 312 {
+                                                        // Ctrl+L -> clear screen preserving input & cursor
+                                                        con_clear_screen(cwd, fs_label, ip_label)
+                                                        con_puts_attr(prompt, con_theme_accent())
+                                                        sr = g_con_row
+                                                        sc = g_con_col
+                                                        sr = con_sync_line(sr, sc, line, cur, string.length(line))
+                                                    } else {
+                                                        if k == 9 and cur == string.length(line) and !string.contains(line, " ") {
+                                                            comp := con_tab_complete(line)
+                                                            if string.length(comp) > string.length(line) {
+                                                                old_c := cur
+                                                                line = comp
+                                                                cur = string.length(line)
+                                                                sr = con_sync_line(sr, sc, line, cur, cur)
+                                                                con_serial_move(old_c, cur, line)
+                                                            }
+                                                        } else {
+                                                            if k == 265 or k == 266 or k == 267 {
+                                                                g_con_theme = k - 265
+                                                                con_redraw_theme(cwd, fs_label, ip_label)
+                                                                sr = con_sync_line(sr, sc, line, cur, string.length(line))
+                                                            } else {
+                                                                if k == 270 {
+                                                                    // F6 -> Free 4-way Screen Cursor Mode
+                                                                    con_free_cursor_mode()
+                                                                } else {
+                                                                    if k == 271 or k == 280 {
+                                                                        if k == 271 { hw_cycle_keymap() }
+                                                                        con_draw_bars(cwd, fs_label, ip_label)
+                                                                        con_update_cursor()
+                                                                    } else {
+                                                                        if (k >= 32 and k <= 126) or (k >= 128 and k <= 201) {
+                                                                            n := string.length(line)
+                                                                            if n < 120 {
+                                                                                ch_s := string.from_code_point(k)
+                                                                                if cur == n {
+                                                                                    line = line + ch_s
+                                                                                    cur = cur + 1
+                                                                                    sr = con_sync_line(sr, sc, line, cur, n)
+                                                                                    con_serial_emit_ch(k)
+                                                                                } else {
+                                                                                    left := string.substring(line, 0, cur)
+                                                                                    right := string.substring(line, cur, n - cur)
+                                                                                    line = left + ch_s + right
+                                                                                    cur = cur + 1
+                                                                                    sr = con_sync_line(sr, sc, line, cur, n + 1)
+                                                                                    con_serial_emit_ch(k)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return line
+}

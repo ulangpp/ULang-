@@ -1,7 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/netrc.al - .netrc authentication configuration parser
+// std/netrc.upp - .netrc authentication configuration parser
+
+use std.string
 
 struct NetrcEntry {
     machine: string
@@ -9,7 +11,60 @@ struct NetrcEntry {
     password: string
 }
 
+func tokenize_netrc(content: string) -> list[string] {
+    tokens: list[string] = []
+    n := string.length(content)
+    i := 0
+    while i < n {
+        // Skip whitespace
+        while i < n and (content[i] == 32 or content[i] == 9 or content[i] == 10 or content[i] == 13) {
+            i = i + 1
+        }
+        if i >= n { break }
+        if content[i] == 35 { // '#' comment
+            while i < n and content[i] != 10 { i = i + 1 }
+            continue
+        }
+        start := i
+        while i < n and content[i] != 32 and content[i] != 9 and content[i] != 10 and content[i] != 13 {
+            i = i + 1
+        }
+        push(tokens, string.substring(content, start, i - start))
+    }
+    return tokens
+}
+
 pub func parse(content: string) -> list[NetrcEntry] {
     res: list[NetrcEntry] = []
+    toks := tokenize_netrc(content)
+    n := len(toks)
+    cur := NetrcEntry("", "", "")
+    has_cur := false
+    i := 0
+    while i < n {
+        tok := toks[i]
+        if tok == "machine" and i + 1 < n {
+            if has_cur { push(res, cur) }
+            cur = NetrcEntry(toks[i + 1], "", "")
+            has_cur = true
+            i = i + 2
+        } elif tok == "default" {
+            if has_cur { push(res, cur) }
+            cur = NetrcEntry("default", "", "")
+            has_cur = true
+            i = i + 1
+        } elif tok == "login" and i + 1 < n {
+            cur.login = toks[i + 1]
+            i = i + 2
+        } elif tok == "password" and i + 1 < n {
+            cur.password = toks[i + 1]
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+    }
+    if has_cur {
+        push(res, cur)
+    }
     return res
 }

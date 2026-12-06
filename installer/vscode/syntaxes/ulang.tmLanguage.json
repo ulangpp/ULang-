@@ -1,0 +1,268 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "ULang++",
+  "scopeName": "source.ulang",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#use-statement" },
+    { "include": "#type-declaration" },
+    { "include": "#func-declaration" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#dunders" },
+    { "include": "#builtins" },
+    { "include": "#operators" },
+    { "include": "#calls" },
+    { "include": "#var-decl" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.ulang",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.ulang",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.ulang",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            { "include": "#string-escape" }
+          ]
+        },
+        {
+          "name": "string.interpolated.ulang",
+          "begin": "f\"",
+          "end": "\"",
+          "patterns": [
+            { "include": "#string-escape" },
+            {
+              "name": "meta.embedded.line.ulang",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": { "name": "punctuation.section.interpolation.begin.ulang" }
+              },
+              "endCaptures": {
+                "0": { "name": "punctuation.section.interpolation.end.ulang" }
+              },
+              "patterns": [
+                { "include": "$self" }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.raw.ulang",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "string.quoted.double.ulang",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "include": "#string-escape" }
+          ]
+        }
+      ]
+    },
+    "string-escape": {
+      "name": "constant.character.escape.ulang",
+      "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[abfnrtv\\\\\"'])"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.ulang",
+          "match": "\\b0[xX][0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.ulang",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.ulang",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.ulang",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.ulang",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "use-statement": {
+      "match": "^\\s*(use|import)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*|\"[^\"]+\")(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "keyword.control.import.ulang" },
+        "2": { "name": "entity.name.namespace.ulang" },
+        "3": { "name": "keyword.control.import.ulang" },
+        "4": { "name": "entity.name.namespace.ulang" }
+      }
+    },
+    "type-declaration": {
+      "match": "\\b(struct|class|enum|interface|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s+(extends)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": {
+        "1": { "name": "storage.type.ulang" },
+        "2": { "name": "entity.name.type.ulang" },
+        "3": { "name": "storage.modifier.ulang" },
+        "4": { "name": "entity.other.inherited-class.ulang" }
+      }
+    },
+    "func-declaration": {
+      "patterns": [
+        {
+          "match": "\\b(func|fn)\\s+(~[A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.ulang" },
+            "2": { "name": "entity.name.function.destructor.ulang" }
+          }
+        },
+        {
+          "match": "\\b(func|fn)\\s+(\\+\\+|--|==|!=|<=|>=|<<|>>|\\+|-|\\*|/|%|\\*\\*|<|>)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.ulang" },
+            "2": { "name": "entity.name.function.operator.ulang" }
+          }
+        },
+        {
+          "match": "\\b(func|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\[([A-Za-z0-9_,\\s]+)\\])?",
+          "captures": {
+            "1": { "name": "storage.type.function.ulang" },
+            "2": { "name": "entity.name.function.ulang" },
+            "4": { "name": "entity.name.type.parameter.ulang" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.ulang",
+          "match": "\\b(if|elif|else|while|for|foreach|in|loop|break|continue|return|match|case|try|catch|finally|throw|defer|assert|wait|watch)\\b"
+        },
+        {
+          "name": "storage.modifier.ulang",
+          "match": "\\b(pub|public|private|const|constexpr|extends|async|await)\\b"
+        },
+        {
+          "name": "storage.type.ulang",
+          "match": "\\b(func|fn|struct|class|enum|interface|trait)\\b"
+        },
+        {
+          "name": "keyword.other.concurrency.ulang",
+          "match": "\\b(ba|threads|tx|mock|test|err|use|as|import)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.ulang",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.ulang",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.ulang",
+          "match": "\\b(int|float|string|bool|list|map|blob|secret|json|void|any)\\b"
+        },
+        {
+          "name": "entity.name.type.ulang",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "dunders": {
+      "name": "variable.language.dunder.ulang",
+      "match": "\\b(__arch__|__argv__|__column__|__compiled__|__dir__|__dirname__|__exe__|__file__|__line__|__name__|__os__|__version__)\\b"
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.ulang",
+          "match": "\\b(print|println|input|len|abs|min|max|type|typeof|sleep|exit|exec|json_encode|json_decode|json_prettify|json_query|str_contains|str_starts_with|str_ends_with|str_split|str_trim|str_upper|str_lower|str_replace|time_now)\\b"
+        },
+        {
+          "name": "support.class.stdlib.ulang",
+          "match": "\\b(std|cpu|mem|idt|pic|pit|vga|serial|pci|keyboard|fat32|iso9660|elf_loader|io|fs|string|math|crypto|json|csv|ini|xml|net|http|socket|ssl|os|env|sys|process|time|threading|asyncio|random|regex|log|sqlite3|ffi|libtorch)\\b(?=\\.)"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.stream.ulang",
+          "match": "(&&>>|&>>|\\?>>>|\\?>>|>>>|>>|>!|<<)"
+        },
+        {
+          "name": "keyword.operator.pipe.ulang",
+          "match": "(\\|>|~>|->)"
+        },
+        {
+          "name": "keyword.operator.range.ulang",
+          "match": "(\\.\\.=|\\.\\.)"
+        },
+        {
+          "name": "keyword.operator.declaration.ulang",
+          "match": ":="
+        },
+        {
+          "name": "keyword.operator.comparison.ulang",
+          "match": "(===|!==|==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.ulang",
+          "match": "(\\*\\*|\\+|-|\\*|/|%|!|=|~|@|\\|)"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "match": "\\.([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.method.ulang" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.call.ulang" }
+          }
+        }
+      ]
+    },
+    "var-decl": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=:=)",
+      "captures": {
+        "1": { "name": "variable.other.declaration.ulang" }
+      }
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.separator.comma.ulang", "match": "," },
+        { "name": "punctuation.separator.colon.ulang", "match": ":" },
+        { "name": "punctuation.accessor.dot.ulang", "match": "\\." }
+      ]
+    }
+  }
+}

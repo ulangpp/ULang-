@@ -1,6 +1,6 @@
 EXITCODE: 0
 --- STDOUT ---
-=== Pawl Lang: Prometheus Metrics Demo ===
+=== ULang++: Prometheus Metrics Demo ===
 Метрики успешно собраны в приложении.
 
 --- Экспортированный Prometheus OpenMetrics формат ---

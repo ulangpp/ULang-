@@ -1,5 +1,22 @@
 # Changelog
 
+## ULang++ 2.4.4: Real Win64 DLLs, DLL-only stdlib & VS Code extension
+
+- Real Win64 PE32+ DLL compilation (`ulang++ build --dll` / `-o *.dll`) with
+  `IMAGE_FILE_DLL`, sorted `IMAGE_EXPORT_DIRECTORY`, `.reloc`, `DllMain`,
+  RIP-relative PIC string literals (`RodataFixup`), and embedded `.ulmeta`
+  module metadata.
+- Multi-DLL IAT/IDT/ILT import emission and DLL module metadata loader
+  (`compiler/src/mod/dll_mod.cpp`): hosted Windows builds now import `std.*`
+  strictly via `std/*.dll` (`result/std/*.dll` / `<install>\std\*.dll`).
+- Self-contained `ULangSetup.exe` written in ULang++ (`installer/ULangSetup.upp`)
+  with `ULANGPK1` payload, automatic PATH + `<install>\std` setup, `.upp`
+  file association (VS Code -> Sublime Text -> Notepad++ -> Notepad), and
+  auto-installed ULang++ 2.4.4 VS Code extension (`installer/vscode/`).
+- Version bumped to **2.4.4** across compiler, CLI, installer, VS Code
+  extension, and docs; repository URL updated to
+  `https://github.com/ulangpp/ULang-`.
+
 ## ULang++ 2.4: installer and CLI
 
 - Removed the old installer scripts (`install.ps1`, `install.sh`,

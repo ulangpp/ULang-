@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 33: Async/await - async functions, await, and promise-like patterns.
 
 // 1. Simple async function

@@ -1,18 +1,130 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/base64.al - Base64 Encoding & Decoding RFC 4648
+// std/base64.upp - RFC 4648 Base64 Encoding & Decoding (standard + URL-safe)
 
-use std.mem
+use std.string
 
-b64_table := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+func b64_alphabet() -> string {
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+}
+
+func b64_url_alphabet() -> string {
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+}
+
+func b64_val(c: int) -> int {
+    if c >= 65 and c <= 90 { return c - 65 }        // 'A'..'Z'
+    if c >= 97 and c <= 122 { return c - 97 + 26 }  // 'a'..'z'
+    if c >= 48 and c <= 57 { return c - 48 + 52 }   // '0'..'9'
+    if c == 43 or c == 45 { return 62 }             // '+' or '-'
+    if c == 47 or c == 95 { return 63 }             // '/' or '_'
+    return -1
+}
+
+func encode_with(src: string, alpha: string, pad: bool) -> string {
+    n := string.length(src)
+    out := ""
+    i := 0
+    while i < n {
+        b0 := src[i]
+        has_b1 := (i + 1) < n
+        has_b2 := (i + 2) < n
+        b1 := 0
+        b2 := 0
+        if has_b1 { b1 = src[i + 1] }
+        if has_b2 { b2 = src[i + 2] }
+
+        triple := (b0 * 65536) + (b1 * 256) + b2
+        c0 := (triple / 262144) % 64
+        c1 := (triple / 4096) % 64
+        c2 := (triple / 64) % 64
+        c3 := triple % 64
+
+        out = out + string.char_at(alpha, c0) + string.char_at(alpha, c1)
+        if has_b1 {
+            out = out + string.char_at(alpha, c2)
+        } elif pad {
+            out = out + "="
+        }
+        if has_b2 {
+            out = out + string.char_at(alpha, c3)
+        } elif pad {
+            out = out + "="
+        }
+        i = i + 3
+    }
+    return out
+}
 
 pub func encode(src: string) -> string {
-    // Encodes string to base64
-    return "cGF3bA=="
+    return encode_with(src, b64_alphabet(), true)
+}
+
+pub func encode_urlsafe(src: string) -> string {
+    return encode_with(src, b64_url_alphabet(), false)
 }
 
 pub func decode(src: string) -> string {
-    // Decodes base64 string
-    return "ULang++"
+    n := string.length(src)
+    out := ""
+    q0 := 0
+    q1 := 0
+    q2 := 0
+    q3 := 0
+    qlen := 0
+    pad := 0
+
+    i := 0
+    while i < n {
+        c := src[i]
+        i = i + 1
+        if c == 32 or c == 10 or c == 13 or c == 9 {
+            continue
+        }
+        if c == 61 { // '='
+            pad = pad + 1
+            if qlen == 0 { q0 = 0 }
+            elif qlen == 1 { q1 = 0 }
+            elif qlen == 2 { q2 = 0 }
+            else { q3 = 0 }
+            qlen = qlen + 1
+        } else {
+            v := b64_val(c)
+            if v < 0 { continue }
+            if qlen == 0 { q0 = v }
+            elif qlen == 1 { q1 = v }
+            elif qlen == 2 { q2 = v }
+            else { q3 = v }
+            qlen = qlen + 1
+        }
+
+        if qlen == 4 {
+            triple := (q0 * 262144) + (q1 * 4096) + (q2 * 64) + q3
+            out = out + string.from_code_point((triple / 65536) % 256)
+            if pad < 2 {
+                out = out + string.from_code_point((triple / 256) % 256)
+            }
+            if pad < 1 {
+                out = out + string.from_code_point(triple % 256)
+            }
+            qlen = 0
+            pad = 0
+        }
+    }
+
+    // Handle unpadded URL-safe trailing quantum
+    if qlen == 2 {
+        triple := (q0 * 262144) + (q1 * 4096)
+        out = out + string.from_code_point((triple / 65536) % 256)
+    } elif qlen == 3 {
+        triple := (q0 * 262144) + (q1 * 4096) + (q2 * 64)
+        out = out + string.from_code_point((triple / 65536) % 256)
+        out = out + string.from_code_point((triple / 256) % 256)
+    }
+    return out
+}
+
+pub func decode_urlsafe(src: string) -> string {
+    return decode(src)
 }

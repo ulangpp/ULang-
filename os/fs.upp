@@ -1,0 +1,681 @@
+// ULangFS v1 Persistent Filesystem (RAM disk ram0 + ATA HDD hd0..hd3)
+use std.mem
+use std.string
+use bits
+use hw
+use ata
+
+// Device constants
+// g_fs_dev_type: 0 = ram0, 1 = ata
+g_fs_dev_type := 0
+g_fs_ata_drv := 0
+g_fs_base_lba := 0
+g_fs_ram_buf := 0
+g_fs_ram_blocks := 1024
+g_fs_mounted := 0
+g_fs_cwd := 0
+
+// Superblock cached fields
+g_fs_total_blocks := 0
+g_fs_fat_start := 1
+g_fs_fat_blocks := 32
+g_fs_inode_start := 33
+g_fs_inode_blocks := 16
+g_fs_data_start := 49
+g_fs_max_inodes := 128
+
+// Scratch buffers (allocated once in fs_init)
+g_fs_sec := 0
+g_fs_sec2 := 0
+g_fs_io_buf := 0
+
+func fs_blk_read(rel_lba: int, buf: int) -> int {
+    if g_fs_dev_type == 0 {
+        if rel_lba < 0 or rel_lba >= g_fs_ram_blocks { return -1 }
+        bits_mem_copy(buf, g_fs_ram_buf + rel_lba * 512, 512)
+        return 0
+    }
+    return ata_read_one(g_fs_ata_drv, g_fs_base_lba + rel_lba, buf)
+}
+
+func fs_blk_write(rel_lba: int, buf: int) -> int {
+    if g_fs_dev_type == 0 {
+        if rel_lba < 0 or rel_lba >= g_fs_ram_blocks { return -1 }
+        bits_mem_copy(g_fs_ram_buf + rel_lba * 512, buf, 512)
+        return 0
+    }
+    return ata_write_one(g_fs_ata_drv, g_fs_base_lba + rel_lba, buf)
+}
+
+func fs_is_magic(buf: int) -> int {
+    // "ULANGFS1"
+    if mem.read_u8(buf, 0) != 85 { return 0 } // U
+    if mem.read_u8(buf, 1) != 76 { return 0 } // L
+    if mem.read_u8(buf, 2) != 65 { return 0 } // A
+    if mem.read_u8(buf, 3) != 78 { return 0 } // N
+    if mem.read_u8(buf, 4) != 71 { return 0 } // G
+    if mem.read_u8(buf, 5) != 70 { return 0 } // F
+    if mem.read_u8(buf, 6) != 83 { return 0 } // S
+    if mem.read_u8(buf, 7) != 49 { return 0 } // 1
+    return 1
+}
+
+func fs_probe_ata(drv: int) -> int {
+    if ata_drive_type(drv) != 1 { return 0 }
+    if ata_drive_sectors(drv) < 4300 { return 0 }
+    if ata_read_one(drv, 4096, g_fs_sec) != 0 { return 0 }
+    return fs_is_magic(g_fs_sec)
+}
+
+func fs_device_name() -> string {
+    if g_fs_dev_type == 0 { return "ram0" }
+    return "hd" + string(g_fs_ata_drv)
+}
+
+func fs_label() -> string {
+    if fs_blk_read(0, g_fs_sec) != 0 { return "?" }
+    return bits_read_cstr(g_fs_sec, 40, 32)
+}
+
+func fs_fat_get(blk: int) -> int {
+    if blk < 0 or blk >= g_fs_total_blocks { return 4294967295 }
+    sec := g_fs_fat_start + (blk / 128)
+    idx := blk % 128
+    if fs_blk_read(sec, g_fs_sec) != 0 { return 4294967295 }
+    return mem.read_u32(g_fs_sec, idx * 4)
+}
+
+func fs_fat_set(blk: int, val: int) {
+    if blk < 0 or blk >= g_fs_total_blocks { return }
+    sec := g_fs_fat_start + (blk / 128)
+    idx := blk % 128
+    if fs_blk_read(sec, g_fs_sec) != 0 { return }
+    mem.write_u32(g_fs_sec, val, idx * 4)
+    fs_blk_write(sec, g_fs_sec)
+}
+
+func fs_alloc_block() -> int {
+    b := g_fs_data_start
+    while b < g_fs_total_blocks {
+        if fs_fat_get(b) == 0 {
+            fs_fat_set(b, 4294967295)
+            bits_mem_zero(g_fs_sec2, 512)
+            fs_blk_write(b, g_fs_sec2)
+            return b
+        }
+        b = b + 1
+    }
+    return -1
+}
+
+func fs_free_chain(first_blk: int) {
+    cur := first_blk
+    guard := 0
+    while cur >= g_fs_data_start and cur < g_fs_total_blocks and guard < g_fs_total_blocks {
+        nxt := fs_fat_get(cur)
+        fs_fat_set(cur, 0)
+        if nxt == 4294967295 or nxt == 0 {
+            break
+        }
+        cur = nxt
+        guard = guard + 1
+    }
+}
+
+func fs_read_inode(ino: int, out64: int) -> int {
+    if ino < 0 or ino >= g_fs_max_inodes { return -1 }
+    sec := g_fs_inode_start + (ino / 8)
+    off := (ino % 8) * 64
+    if fs_blk_read(sec, g_fs_sec) != 0 { return -1 }
+    bits_mem_copy(out64, g_fs_sec + off, 64)
+    return 0
+}
+
+func fs_write_inode(ino: int, in64: int) -> int {
+    if ino < 0 or ino >= g_fs_max_inodes { return -1 }
+    sec := g_fs_inode_start + (ino / 8)
+    off := (ino % 8) * 64
+    if fs_blk_read(sec, g_fs_sec) != 0 { return -1 }
+    bits_mem_copy(g_fs_sec + off, in64, 64)
+    return fs_blk_write(sec, g_fs_sec)
+}
+
+func fs_inode_type(buf: int) -> int { return mem.read_u8(buf, 0) }
+func fs_inode_parent(buf: int) -> int { return mem.read_u16(buf, 2) }
+func fs_inode_size(buf: int) -> int { return mem.read_u32(buf, 4) }
+func fs_inode_first(buf: int) -> int { return mem.read_u32(buf, 8) }
+func fs_inode_ctime(buf: int) -> int { return mem.read_u32(buf, 12) }
+func fs_inode_name(buf: int) -> string { return bits_read_cstr(buf, 16, 48) }
+
+func fs_find_child(parent_ino: int, name: string) -> int {
+    ino := 1
+    while ino < g_fs_max_inodes {
+        if fs_read_inode(ino, g_fs_io_buf) == 0 {
+            t := fs_inode_type(g_fs_io_buf)
+            if t != 0 and fs_inode_parent(g_fs_io_buf) == parent_ino {
+                if fs_inode_name(g_fs_io_buf) == name {
+                    return ino
+                }
+            }
+        }
+        ino = ino + 1
+    }
+    return -1
+}
+
+func fs_alloc_inode() -> int {
+    ino := 1
+    while ino < g_fs_max_inodes {
+        if fs_read_inode(ino, g_fs_io_buf) == 0 {
+            if fs_inode_type(g_fs_io_buf) == 0 {
+                return ino
+            }
+        }
+        ino = ino + 1
+    }
+    return -1
+}
+
+func fs_resolve(path: string) -> int {
+    p := string.trim(path)
+    if string.length(p) == 0 {
+        return g_fs_cwd
+    }
+    cur := g_fs_cwd
+    if string.starts_with(p, "/") {
+        cur = 0
+        if p == "/" {
+            return 0
+        }
+    }
+    parts := string.split(p, "/")
+    i := 0
+    n := len(parts)
+    while i < n {
+        part := string.trim(parts[i])
+        if string.length(part) > 0 and part != "." {
+            if part == ".." {
+                if cur != 0 {
+                    if fs_read_inode(cur, g_fs_io_buf) == 0 {
+                        cur = fs_inode_parent(g_fs_io_buf)
+                    }
+                }
+            } else {
+                nxt := fs_find_child(cur, part)
+                if nxt < 0 {
+                    return -1
+                }
+                cur = nxt
+            }
+        }
+        i = i + 1
+    }
+    return cur
+}
+
+// Split path into parent inode + base name; returns parent inode or -1
+func fs_resolve_parent(path: string) -> int {
+    p := string.trim(path)
+    if string.length(p) == 0 or p == "/" {
+        return -1
+    }
+    // Strip trailing slashes
+    while string.length(p) > 1 and string.ends_with(p, "/") {
+        p = string.substring(p, 0, string.length(p) - 1)
+    }
+    last_slash := -1
+    i := 0
+    n := string.length(p)
+    while i < n {
+        if string.code_point_at(p, i) == 47 {
+            last_slash = i
+        }
+        i = i + 1
+    }
+    if last_slash < 0 {
+        return g_fs_cwd
+    }
+    if last_slash == 0 {
+        return 0
+    }
+    parent_path := string.substring(p, 0, last_slash)
+    pino := fs_resolve(parent_path)
+    if pino < 0 { return -1 }
+    if fs_read_inode(pino, g_fs_io_buf) != 0 { return -1 }
+    if fs_inode_type(g_fs_io_buf) != 2 { return -1 }
+    return pino
+}
+
+func fs_basename(path: string) -> string {
+    p := string.trim(path)
+    while string.length(p) > 1 and string.ends_with(p, "/") {
+        p = string.substring(p, 0, string.length(p) - 1)
+    }
+    last_slash := -1
+    i := 0
+    n := string.length(p)
+    while i < n {
+        if string.code_point_at(p, i) == 47 {
+            last_slash = i
+        }
+        i = i + 1
+    }
+    if last_slash < 0 { return p }
+    return string.substring(p, last_slash + 1, n - last_slash - 1)
+}
+
+func fs_cwd_path() -> string {
+    if g_fs_cwd == 0 {
+        return "/"
+    }
+    res := ""
+    cur := g_fs_cwd
+    guard := 0
+    while cur != 0 and guard < 16 {
+        if fs_read_inode(cur, g_fs_io_buf) != 0 {
+            break
+        }
+        res = "/" + fs_inode_name(g_fs_io_buf) + res
+        cur = fs_inode_parent(g_fs_io_buf)
+        guard = guard + 1
+    }
+    if string.length(res) == 0 {
+        return "/"
+    }
+    return res
+}
+
+func fs_create_entry(parent_ino: int, name: string, etype: int) -> int {
+    if string.length(name) == 0 or name == "." or name == ".." { return -1 }
+    existing := fs_find_child(parent_ino, name)
+    if existing >= 0 { return -1 }
+    ino := fs_alloc_inode()
+    if ino < 0 { return -1 }
+
+    bits_mem_zero(g_fs_io_buf, 64)
+    mem.write_u8(g_fs_io_buf, etype, 0)
+    mem.write_u8(g_fs_io_buf, 0, 1)
+    mem.write_u16(g_fs_io_buf, parent_ino, 2)
+    mem.write_u32(g_fs_io_buf, 0, 4)
+    mem.write_u32(g_fs_io_buf, 0, 8)
+    mem.write_u32(g_fs_io_buf, hw_rtc_packed(), 12)
+    bits_write_str(g_fs_io_buf, 16, name, 48)
+    fs_write_inode(ino, g_fs_io_buf)
+    return ino
+}
+
+func fs_mkdir(path: string) -> int {
+    pino := fs_resolve_parent(path)
+    if pino < 0 { return -1 }
+    name := fs_basename(path)
+    return fs_create_entry(pino, name, 2)
+}
+
+func fs_write_bytes(path: string, ptr: int, size: int) -> int {
+    ino := fs_resolve(path)
+    if ino < 0 {
+        pino := fs_resolve_parent(path)
+        if pino < 0 { return -1 }
+        name := fs_basename(path)
+        ino = fs_create_entry(pino, name, 1)
+        if ino < 0 { return -1 }
+    }
+    if fs_read_inode(ino, g_fs_io_buf) != 0 { return -1 }
+    if fs_inode_type(g_fs_io_buf) != 1 { return -1 }
+
+    // Free old blocks
+    old_first := fs_inode_first(g_fs_io_buf)
+    if old_first >= g_fs_data_start {
+        fs_free_chain(old_first)
+    }
+
+    first_blk := 0
+    prev_blk := 0
+    written := 0
+    while written < size {
+        blk := fs_alloc_block()
+        if blk < 0 {
+            if first_blk >= g_fs_data_start { fs_free_chain(first_blk) }
+            return -1
+        }
+        if first_blk == 0 {
+            first_blk = blk
+        } else {
+            fs_fat_set(prev_blk, blk)
+        }
+        chunk := size - written
+        if chunk > 512 { chunk = 512 }
+        bits_mem_zero(g_fs_sec2, 512)
+        bits_mem_copy(g_fs_sec2, ptr + written, chunk)
+        fs_blk_write(blk, g_fs_sec2)
+        prev_blk = blk
+        written = written + chunk
+    }
+
+    // Re-read inode to update metadata
+    fs_read_inode(ino, g_fs_io_buf)
+    mem.write_u32(g_fs_io_buf, size, 4)
+    mem.write_u32(g_fs_io_buf, first_blk, 8)
+    mem.write_u32(g_fs_io_buf, hw_rtc_packed(), 12)
+    fs_write_inode(ino, g_fs_io_buf)
+    return 0
+}
+
+func fs_write_file(path: string, content: string) -> int {
+    n := string.length(content)
+    data_ptr := mem.str_data(content)
+    return fs_write_bytes(path, data_ptr, n)
+}
+
+func fs_read_file(path: string) -> string {
+    ino := fs_resolve(path)
+    if ino < 0 { return "" }
+    if fs_read_inode(ino, g_fs_io_buf) != 0 { return "" }
+    if fs_inode_type(g_fs_io_buf) != 1 { return "" }
+    sz := fs_inode_size(g_fs_io_buf)
+    cur := fs_inode_first(g_fs_io_buf)
+    if sz == 0 or cur < g_fs_data_start { return "" }
+
+    // Build string in chunks
+    out := ""
+    rem := sz
+    guard := 0
+    while rem > 0 and cur >= g_fs_data_start and cur < g_fs_total_blocks and guard < g_fs_total_blocks {
+        if fs_blk_read(cur, g_fs_sec2) != 0 { break }
+        chunk := rem
+        if chunk > 512 { chunk = 512 }
+        i := 0
+        while i < chunk {
+            out = out + string.from_code_point(mem.read_u8(g_fs_sec2, i))
+            i = i + 1
+        }
+        rem = rem - chunk
+        cur = fs_fat_get(cur)
+        guard = guard + 1
+    }
+    return out
+}
+
+func fs_append_file(path: string, extra: string) -> int {
+    ino := fs_resolve(path)
+    if ino < 0 {
+        return fs_write_file(path, extra)
+    }
+    cur_text := fs_read_file(path)
+    return fs_write_file(path, cur_text + extra)
+}
+
+func fs_get_size(path: string) -> int {
+    ino := fs_resolve(path)
+    if ino < 0 { return -1 }
+    if fs_read_inode(ino, g_fs_io_buf) != 0 { return -1 }
+    if fs_inode_type(g_fs_io_buf) != 1 { return -1 }
+    return fs_inode_size(g_fs_io_buf)
+}
+
+func fs_read_bytes(path: string, out_buf: int, max_len: int) -> int {
+    ino := fs_resolve(path)
+    if ino < 0 { return -1 }
+    if fs_read_inode(ino, g_fs_io_buf) != 0 { return -1 }
+    if fs_inode_type(g_fs_io_buf) != 1 { return -1 }
+    sz := fs_inode_size(g_fs_io_buf)
+    cur := fs_inode_first(g_fs_io_buf)
+    if sz == 0 or cur < g_fs_data_start { return 0 }
+    if sz > max_len { sz = max_len }
+
+    done := 0
+    guard := 0
+    while done < sz and cur >= g_fs_data_start and cur < g_fs_total_blocks and guard < g_fs_total_blocks {
+        if fs_blk_read(cur, g_fs_sec2) != 0 { break }
+        chunk := sz - done
+        if chunk > 512 { chunk = 512 }
+        bits_mem_copy(out_buf + done, g_fs_sec2, chunk)
+        done = done + chunk
+        cur = fs_fat_get(cur)
+        guard = guard + 1
+    }
+    return done
+}
+
+func fs_rm(path: string) -> int {
+    ino := fs_resolve(path)
+    if ino <= 0 { return -1 } // cannot delete root or nonexistent
+    if fs_read_inode(ino, g_fs_io_buf) != 0 { return -1 }
+    etype := fs_inode_type(g_fs_io_buf)
+    if etype == 2 {
+        // Check if directory is empty
+        c := 1
+        while c < g_fs_max_inodes {
+            if fs_read_inode(c, g_fs_sec2) == 0 {
+                if fs_inode_type(g_fs_sec2) != 0 and fs_inode_parent(g_fs_sec2) == ino {
+                    return -2 // directory not empty
+                }
+            }
+            c = c + 1
+        }
+    } else {
+        first := fs_inode_first(g_fs_io_buf)
+        if first >= g_fs_data_start {
+            fs_free_chain(first)
+        }
+    }
+    if ino == g_fs_cwd {
+        g_fs_cwd = fs_inode_parent(g_fs_io_buf)
+    }
+    bits_mem_zero(g_fs_io_buf, 64)
+    fs_write_inode(ino, g_fs_io_buf)
+    return 0
+}
+
+func fs_mv(src: string, dst: string) -> int {
+    s_ino := fs_resolve(src)
+    if s_ino <= 0 { return -1 }
+    d_pino := fs_resolve_parent(dst)
+    if d_pino < 0 { return -1 }
+    new_name := fs_basename(dst)
+    if string.length(new_name) == 0 { return -1 }
+
+    // If dst is an existing directory, move inside it keeping same name
+    d_existing := fs_resolve(dst)
+    if d_existing >= 0 {
+        if fs_read_inode(d_existing, g_fs_io_buf) == 0 and fs_inode_type(g_fs_io_buf) == 2 {
+            d_pino = d_existing
+            new_name = fs_basename(src)
+        } else {
+            return -1
+        }
+    }
+
+    if fs_read_inode(s_ino, g_fs_io_buf) != 0 { return -1 }
+    mem.write_u16(g_fs_io_buf, d_pino, 2)
+    bits_write_str(g_fs_io_buf, 16, new_name, 48)
+    fs_write_inode(s_ino, g_fs_io_buf)
+    return 0
+}
+
+func fs_cp(src: string, dst: string) -> int {
+    s_ino := fs_resolve(src)
+    if s_ino < 0 { return -1 }
+    if fs_read_inode(s_ino, g_fs_io_buf) != 0 { return -1 }
+    if fs_inode_type(g_fs_io_buf) != 1 { return -1 }
+    data := fs_read_file(src)
+    return fs_write_file(dst, data)
+}
+
+func fs_populate_defaults() {
+    fs_mkdir("/etc")
+    fs_mkdir("/bin")
+    fs_mkdir("/home")
+    fs_mkdir("/var")
+    fs_write_file("/etc/hostname", "ulangos\n")
+    fs_write_file("/etc/motd", "Welcome to ULang++ OS v2.0 (x86_64 Bare-Metal)\nType 'help' for commands, 'install' to install to disk, 'dhcp' for network.\n")
+    fs_write_file("/etc/net.conf", "mode=dhcp\nip=10.0.2.15\nmask=255.255.255.0\ngw=10.0.2.2\ndns=10.0.2.3\n")
+    fs_write_file("/bin/about.txt", "ULang++ OS Kernel + ULangFS v1 + e1000 TCP/IP + PE32+ Loader + Embedded u++\n")
+    fs_write_file("/home/readme.txt", "Hello from ULangFS! Try:\n  u++ run /home/hello.upp\n  u++ build -o /home/app.exe /home/fib.upp\n  exec /home/app.exe\n")
+    fs_write_file("/home/hello.upp", "use std.io\n\nfunc main() {\n    println(\"Hello from PE32+ .exe inside ULangOS!\")\n    x := 20 + 22\n    println(\"20 + 22 = \" + string(x))\n}\n")
+    fs_write_file("/home/fib.upp", "func fib(n: int) -> int {\n    if n <= 1 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\n\nfunc main() {\n    i := 0\n    while i <= 8 {\n        println(\"fib(\" + string(i) + \") = \" + string(fib(i)))\n        i = i + 1\n    }\n}\n")
+}
+
+func fs_format(dev_type: int, ata_drv: int, label: string) -> int {
+    g_fs_dev_type = dev_type
+    g_fs_ata_drv = ata_drv
+    g_fs_cwd = 0
+    total := g_fs_ram_blocks
+    if dev_type == 1 {
+        g_fs_base_lba = 4096
+        drv_secs := ata_drive_sectors(ata_drv)
+        if drv_secs < 4300 { return -1 }
+        avail := drv_secs - 4096
+        if avail > 4096 { avail = 4096 }
+        total = avail
+    } else {
+        g_fs_base_lba = 0
+    }
+
+    g_fs_total_blocks = total
+    g_fs_fat_start = 1
+    g_fs_fat_blocks = 32
+    g_fs_inode_start = 33
+    g_fs_inode_blocks = 16
+    g_fs_data_start = 49
+    g_fs_max_inodes = 128
+
+    // 1. Write Superblock
+    bits_mem_zero(g_fs_sec, 512)
+    mem.write_u8(g_fs_sec, 85, 0)  // U
+    mem.write_u8(g_fs_sec, 76, 1)  // L
+    mem.write_u8(g_fs_sec, 65, 2)  // A
+    mem.write_u8(g_fs_sec, 78, 3)  // N
+    mem.write_u8(g_fs_sec, 71, 4)  // G
+    mem.write_u8(g_fs_sec, 70, 5)  // F
+    mem.write_u8(g_fs_sec, 83, 6)  // S
+    mem.write_u8(g_fs_sec, 49, 7)  // 1
+    mem.write_u32(g_fs_sec, 1, 8)
+    mem.write_u32(g_fs_sec, total, 12)
+    mem.write_u32(g_fs_sec, g_fs_fat_start, 16)
+    mem.write_u32(g_fs_sec, g_fs_fat_blocks, 20)
+    mem.write_u32(g_fs_sec, g_fs_inode_start, 24)
+    mem.write_u32(g_fs_sec, g_fs_inode_blocks, 28)
+    mem.write_u32(g_fs_sec, g_fs_data_start, 32)
+    mem.write_u32(g_fs_sec, g_fs_max_inodes, 36)
+    bits_write_str(g_fs_sec, 40, label, 32)
+    if fs_blk_write(0, g_fs_sec) != 0 { return -1 }
+
+    // 2. Zero FAT sectors and mark metadata blocks reserved
+    bits_mem_zero(g_fs_sec, 512)
+    s := 0
+    while s < g_fs_fat_blocks {
+        fs_blk_write(g_fs_fat_start + s, g_fs_sec)
+        s = s + 1
+    }
+    b := 0
+    while b < g_fs_data_start {
+        fs_fat_set(b, 4294967294)
+        b = b + 1
+    }
+
+    // 3. Zero Inode Table
+    bits_mem_zero(g_fs_sec, 512)
+    s = 0
+    while s < g_fs_inode_blocks {
+        fs_blk_write(g_fs_inode_start + s, g_fs_sec)
+        s = s + 1
+    }
+
+    // 4. Create root inode 0
+    bits_mem_zero(g_fs_io_buf, 64)
+    mem.write_u8(g_fs_io_buf, 2, 0) // dir
+    mem.write_u16(g_fs_io_buf, 0, 2)
+    mem.write_u32(g_fs_io_buf, hw_rtc_packed(), 12)
+    bits_write_str(g_fs_io_buf, 16, "/", 48)
+    fs_write_inode(0, g_fs_io_buf)
+
+    g_fs_mounted = 1
+    fs_populate_defaults()
+    return 0
+}
+
+func fs_mount_ata(drv: int) -> int {
+    if fs_probe_ata(drv) == 0 { return -1 }
+    g_fs_dev_type = 1
+    g_fs_ata_drv = drv
+    g_fs_base_lba = 4096
+    fs_blk_read(0, g_fs_sec)
+    g_fs_total_blocks = mem.read_u32(g_fs_sec, 12)
+    g_fs_fat_start = mem.read_u32(g_fs_sec, 16)
+    g_fs_fat_blocks = mem.read_u32(g_fs_sec, 20)
+    g_fs_inode_start = mem.read_u32(g_fs_sec, 24)
+    g_fs_inode_blocks = mem.read_u32(g_fs_sec, 28)
+    g_fs_data_start = mem.read_u32(g_fs_sec, 32)
+    g_fs_max_inodes = mem.read_u32(g_fs_sec, 36)
+    g_fs_cwd = 0
+    g_fs_mounted = 1
+    return 0
+}
+
+func fs_mount_ram() -> int {
+    g_fs_dev_type = 0
+    g_fs_ata_drv = 0
+    g_fs_base_lba = 0
+    if fs_is_magic(g_fs_ram_buf) == 0 {
+        return fs_format(0, 0, "ULangOS-RAM")
+    }
+    fs_blk_read(0, g_fs_sec)
+    g_fs_total_blocks = mem.read_u32(g_fs_sec, 12)
+    g_fs_fat_start = 1
+    g_fs_fat_blocks = 32
+    g_fs_inode_start = 33
+    g_fs_inode_blocks = 16
+    g_fs_data_start = 49
+    g_fs_max_inodes = 128
+    g_fs_cwd = 0
+    g_fs_mounted = 1
+    return 0
+}
+
+func fs_init() {
+    g_fs_ram_blocks = 1024
+    g_fs_ram_buf = mem.alloc(1024 * 512)
+    bits_mem_zero(g_fs_ram_buf, 1024 * 512)
+    g_fs_sec = mem.alloc(512)
+    g_fs_sec2 = mem.alloc(512)
+    g_fs_io_buf = mem.alloc(64)
+
+    // Auto-mount existing ULangFS on ATA HDD if present; otherwise mount ram0
+    d := 0
+    while d < 4 {
+        if fs_probe_ata(d) != 0 {
+            if fs_mount_ata(d) == 0 {
+                return
+            }
+        }
+        d = d + 1
+    }
+    fs_mount_ram()
+}
+
+func fs_free_blocks_count() -> int {
+    free_cnt := 0
+    b := g_fs_data_start
+    while b < g_fs_total_blocks {
+        if fs_fat_get(b) == 0 {
+            free_cnt = free_cnt + 1
+        }
+        b = b + 1
+    }
+    return free_cnt
+}
+
+func fs_used_inodes_count() -> int {
+    used := 0
+    i := 0
+    while i < g_fs_max_inodes {
+        if fs_read_inode(i, g_fs_io_buf) == 0 {
+            if fs_inode_type(g_fs_io_buf) != 0 {
+                used = used + 1
+            }
+        }
+        i = i + 1
+    }
+    return used
+}

@@ -1,13 +1,13 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ==============================================================================
-// Pawl Lang: Демонстрация работы со встроенной базой SQLite
+// ULang++: Демонстрация работы со встроенной базой SQLite
 // ==============================================================================
 
 use std.db
 
-println("=== Pawl Lang: SQLite Database Demo ===")
+println("=== ULang++: SQLite Database Demo ===")
 
 conn := db.sqlite(":memory:")
 println("Соединение с базой открыто. Ping: " + string(conn.ping()))

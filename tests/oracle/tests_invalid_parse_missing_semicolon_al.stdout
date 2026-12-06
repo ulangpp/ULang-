@@ -3,12 +3,12 @@ EXITCODE: 1
 
 --- STDERR ---
 
-error: semicolons are not allowed in Pawl
+error: semicolons are not allowed in ULang++
   --> tests/invalid/parse_missing_semicolon.al:6:8
    |
  5 | // semicolon is a syntax error.
  6 | x := 10;
-   |        ^ semicolons are not allowed in Pawl
+   |        ^ semicolons are not allowed in ULang++
  7 | println(x)
    |
    = help: remove the ';', statements end at the newline

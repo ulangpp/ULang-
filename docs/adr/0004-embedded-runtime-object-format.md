@@ -5,9 +5,9 @@
 
 ## Context
 
-`pawl build` may not invoke `gcc`, `clang`, `ld`, `as`, `nasm`, `llvm-*`, or
-`go`. The runtime and stdlib must therefore be compiled **before** the Pawl
-project is built, embedded into the `pawl` executable, and merged with user
+`ulang++ build` may not invoke `gcc`, `clang`, `ld`, `as`, `nasm`, `llvm-*`, or
+`go`. The runtime and stdlib must therefore be compiled **before** the ULang++
+project is built, embedded into the `ulang++` executable, and merged with user
 code by the compiler's own linker.
 
 We also need PE32+ and ELF64 output for x86-64 and ARM64. A full ELF/PE object
@@ -16,7 +16,7 @@ easier to verify and keeps the same code path for both targets.
 
 ## Decision
 
-Define **POB (Pawl Object Binary)**, a little-endian relocatable image:
+Define **POB (ULang++ Object Binary)**, a little-endian relocatable image:
 
 ```text
 magic  "POBS" (4 bytes)
@@ -44,18 +44,18 @@ written to disk.
 
 ### Build pipeline
 
-1. When building the **compiler** (host step, outside Pawl project builds):
+1. When building the **compiler** (host step, outside ULang++ project builds):
    - compile runtime/stdlib C/C++ sources with the host C++ toolchain;
    - convert their objects into `.pob` with `tools/pobgen` (part of the
      compiler build, run once);
    - embed the `.pob` images as `constexpr unsigned char[]` arrays in a
      generated C++ translation unit (`runtime_images.cpp`), selected by
      arch/OS.
-   - Alternatively, once the Pawl backend is self-hosting enough, runtime
-     sources in Pawl can be emitted by the same backend. The embedding step is
+   - Alternatively, once the ULang++ backend is self-hosting enough, runtime
+     sources in ULang++ can be emitted by the same backend. The embedding step is
      unchanged.
 
-2. When building a **Pawl project**:
+2. When building a **ULang++ project**:
    - compile every module to `.pob` (text/rodata/data + symbols);
    - link user `.pob` files plus the embedded runtime/stdlib `.pob` for the
      selected target with the compiler's own resolver;
@@ -65,8 +65,8 @@ written to disk.
 
 ### Symbol policy
 
-- Runtime symbols are prefixed `pawl_`; stdlib symbols `pawl_std_`.
-- Name mangling is deterministic and documented (`pawl_m_<module>_<name>` for
+- Runtime symbols are prefixed `ulang++_`; stdlib symbols `ulang++_std_`.
+- Name mangling is deterministic and documented (`ulang++_m_<module>_<name>` for
   module globals; `<module>.<Type>.<method>` names are hashed only when
   necessary, never relying on C++ ABI).
 - User code cannot accidentally override runtime symbols; the linker resolves
@@ -98,7 +98,7 @@ The documented `--protect` flag is implemented as:
 
 - `.pob` must be versioned and fuzzed; malformed input produces diagnostics,
   not crashes.
-- Embedded images increase the `pawl` binary size; a build option can embed
+- Embedded images increase the `ulang++` binary size; a build option can embed
   only the needed modules per target (LTO-like pruning at module granularity).
 - Reproduction is byte-for-byte deterministic for identical inputs and
   compiler version.

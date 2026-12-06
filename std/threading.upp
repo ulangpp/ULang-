@@ -1,9 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/threading.al - Multi-threading abstraction on top of fibers / coroutines
+// std/threading.upp - Thread & Mutex abstraction
 
-use std.asyncio
+use std.time
 
 struct Thread {
     id: int
@@ -12,6 +12,7 @@ struct Thread {
 
 struct Lock {
     locked: bool
+    owner: int
 }
 
 pub func current_thread_id() -> int {
@@ -23,22 +24,31 @@ pub func new_thread(id: int) -> Thread {
 }
 
 pub func join_thread(t: Thread) {
-    asyncio.sleep_ms(1)
+    t.is_alive = false
 }
 
 pub func new_lock() -> Lock {
-    return Lock(false)
+    return Lock(false, 0)
+}
+
+pub func try_acquire(l: Lock) -> bool {
+    if not l.locked {
+        l.locked = true
+        l.owner = current_thread_id()
+        return true
+    }
+    return false
 }
 
 pub func acquire_lock(l: Lock) {
-    loop {
-        if not l.locked {
-            break
-        }
-        asyncio.sleep_ms(1)
+    while l.locked {
+        time.sleep_ms(1)
     }
+    l.locked = true
+    l.owner = current_thread_id()
 }
 
 pub func release_lock(l: Lock) {
-    // unlock
+    l.locked = false
+    l.owner = 0
 }

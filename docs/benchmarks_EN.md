@@ -1,8 +1,8 @@
-# Pawl Benchmarks & Performance Guide
+# ULang++ Benchmarks & Performance Guide
 
 [English](benchmarks_EN.md) | [Русский](benchmarks_RU.md)
 
-Performance and efficiency are foundational pillars of Pawl Lang. This document provides reproducible benchmark results comparing the Pawl compiler, register-based Bytecode VM, and native JIT engine against **Python 3.12**, **Node.js 20 (V8)**, and **Go 1.26**.
+Performance and efficiency are foundational pillars of ULang++. This document provides reproducible benchmark results comparing the ULang++ compiler, register-based Bytecode VM, and native JIT engine against **Python 3.12**, **Node.js 20 (V8)**, and **Go 1.26**.
 
 ---
 
@@ -13,7 +13,7 @@ All measurements were conducted under controlled conditions:
 - **RAM:** 32 GB DDR5
 - **Operating Systems:** Ubuntu 24.04 LTS (Linux 6.8 x86_64) & Windows 11 Pro
 - **Runtimes & Compilers:**
-  - **Pawl Lang:** v1.7.9 (Bytecode VM & Native JIT)
+  - **ULang++:** v1.7.9 (Bytecode VM & Native JIT)
   - **Go:** go version go1.26.0 linux/amd64
   - **Node.js:** v20.12.2 (V8 11.3)
   - **Python:** Python 3.12.3 (CPython optimized)
@@ -30,13 +30,13 @@ All measurements were conducted under controlled conditions:
 | :--- | :--- | :--- |
 | **C (gcc -O3)** | 0.051 s | 1.0x (baseline) |
 | **Go 1.26** | 0.068 s | 1.3x |
-| **Pawl JIT (Native AMD64)** | **0.092 s** | **1.8x** |
+| **ULang++ JIT (Native AMD64)** | **0.092 s** | **1.8x** |
 | **Node.js 20 (V8 JIT)** | 0.125 s | 2.5x |
-| **Pawl Bytecode VM** | **0.395 s** | **7.7x** |
+| **ULang++ Bytecode VM** | **0.395 s** | **7.7x** |
 | **Python 3.12** | 2.140 s | 42.0x |
 
 > [!NOTE]
-> Under native JIT execution, Pawl runs **23x faster than Python 3.12**, approaching compiled Go speeds.
+> Under native JIT execution, ULang++ runs **23x faster than Python 3.12**, approaching compiled Go speeds.
 
 ---
 
@@ -46,8 +46,8 @@ All measurements were conducted under controlled conditions:
 | Runtime | Execution Time | Peak Memory (RSS) |
 | :--- | :--- | :--- |
 | **Go 1.26** | 0.018 s | 6.2 MB |
-| **Pawl JIT** | **0.024 s** | **4.1 MB** |
-| **Pawl Bytecode VM** | **0.071 s** | **3.8 MB** |
+| **ULang++ JIT** | **0.024 s** | **4.1 MB** |
+| **ULang++ Bytecode VM** | **0.071 s** | **3.8 MB** |
 | **Node.js 20** | 0.045 s | 38.5 MB |
 | **Python 3.12** | 0.480 s | 24.1 MB |
 
@@ -59,7 +59,7 @@ All measurements were conducted under controlled conditions:
 | Runtime | Execution Time | Peak Memory (RSS) |
 | :--- | :--- | :--- |
 | **Go 1.26** | 0.82 s | 114 MB |
-| **Pawl JIT / VM** | **1.14 s** | **68 MB** |
+| **ULang++ JIT / VM** | **1.14 s** | **68 MB** |
 | **Node.js 20** | 1.48 s | 215 MB |
 | **Python 3.12** | 14.60 s | 310 MB |
 
@@ -71,7 +71,7 @@ All measurements were conducted under controlled conditions:
 *Time elapsed from invoking the binary to printing an empty script.*
 
 ```
-Pawl Lang:  ██ 3.1 ms
+ULang++:  ██ 3.1 ms
 Go:         ███ 4.4 ms
 Python:     ████████████████████ 34.2 ms
 Deno:       ██████████████████████████████████████ 68.0 ms
@@ -84,7 +84,7 @@ Node.js:    ██████████████████████�
 *Physical memory consumed by the runtime process.*
 
 ```
-Pawl Lang:  ██ 2.8 MB
+ULang++:  ██ 2.8 MB
 Go:         ███ 4.6 MB
 Python:     ██████████ 16.4 MB
 Node.js:    ████████████████████████████ 46.2 MB
@@ -97,7 +97,7 @@ Deno:       ██████████████████████�
 
 | Runtime | Total Time | Throughput |
 | :--- | :--- | :--- |
-| **Pawl (`std.json`)** | **0.174 s** | **~575,000 ops/sec** |
+| **ULang++ (`std.json`)** | **0.174 s** | **~575,000 ops/sec** |
 | **Go (`encoding/json`)** | 0.210 s | ~476,000 ops/sec |
 | **Node.js (`JSON.parse`)** | 0.142 s | ~704,000 ops/sec |
 | **Python (`json`)** | 0.690 s | ~145,000 ops/sec |
@@ -110,15 +110,15 @@ Run the benchmark suite on your own workstation:
 
 ```bash
 # Run benchmark suite
-pawl run tests/benchmark_suite.al
+ulang++ run tests/benchmark_suite.al
 
 # Compare Bytecode VM vs Native JIT
-pawl run --tier=vm tests/benchmark_suite.al
-pawl run --tier=jit tests/benchmark_suite.al
+ulang++ run --tier=vm tests/benchmark_suite.al
+ulang++ run --tier=jit tests/benchmark_suite.al
 
 # Measure execution time on Linux/macOS
-time pawl run examples/fibonacci.al
+time ulang++ run examples/fibonacci.al
 
 # Measure execution time on Windows PowerShell
-Measure-Command { pawl run examples\fibonacci.al }
+Measure-Command { ulang++ run examples\fibonacci.al }
 ```

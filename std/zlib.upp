@@ -1,16 +1,99 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/zlib.al - Zlib & Deflate compression interfaces
+// std/zlib.upp - RFC 1950 ZLIB Framing, Stored DEFLATE & Adler-32 Verification
 
+use std.mem
 use std.crypto
 
-pub func compress(srcAddr: int, len: int, dstAddr: int) -> int {
-    // Computes Adler32 and writes compressed stream
-    adler := crypto.adler32(srcAddr, len)
-    return len
+func write_le16(dst: int, off: int, v: int) {
+    mem.write_u8(dst, v % 256, off)
+    mem.write_u8(dst, (v / 256) % 256, off + 1)
 }
 
-pub func decompress(srcAddr: int, len: int, dstAddr: int) -> int {
-    return len
+func write_be32(dst: int, off: int, v: int) {
+    mem.write_u8(dst, (v / 16777216) % 256, off)
+    mem.write_u8(dst, (v / 65536) % 256, off + 1)
+    mem.write_u8(dst, (v / 256) % 256, off + 2)
+    mem.write_u8(dst, v % 256, off + 3)
+}
+
+func read_le16(src: int, off: int) -> int {
+    return mem.read_u8(src, off) + (mem.read_u8(src, off + 1) * 256)
+}
+
+func read_be32(src: int, off: int) -> int {
+    return (mem.read_u8(src, off) * 16777216) +
+           (mem.read_u8(src, off + 1) * 65536) +
+           (mem.read_u8(src, off + 2) * 256) +
+           mem.read_u8(src, off + 3)
+}
+
+pub func compress(srcAddr: int, length: int, dstAddr: int) -> int {
+    // 2-byte ZLIB header: CMF=0x78 (120), FLG=0x01 (check bits: (120*256+1)%31 == 0)
+    mem.write_u8(dstAddr, 120, 0)
+    mem.write_u8(dstAddr, 1, 1)
+
+    pos := 2
+    rem := length
+    src_off := 0
+    loop {
+        blk := rem
+        if blk > 65535 { blk = 65535 }
+        is_final := 0
+        if blk == rem { is_final = 1 }
+        mem.write_u8(dstAddr, is_final, pos)
+        pos = pos + 1
+        write_le16(dstAddr, pos, blk)
+        write_le16(dstAddr, pos + 2, 65535 - blk)
+        pos = pos + 4
+        for i in 0..blk {
+            mem.write_u8(dstAddr, mem.read_u8(srcAddr, src_off + i), pos + i)
+        }
+        pos = pos + blk
+        src_off = src_off + blk
+        rem = rem - blk
+        if rem <= 0 { break }
+    }
+
+    adler := crypto.adler32(srcAddr, length)
+    write_be32(dstAddr, pos, adler)
+    return pos + 4
+}
+
+pub func decompress(srcAddr: int, length: int, dstAddr: int) -> int {
+    if length < 11 { return -1 }
+    cmf := mem.read_u8(srcAddr, 0)
+    flg := mem.read_u8(srcAddr, 1)
+    if (cmf % 16) != 8 or ((cmf * 256 + flg) % 31) != 0 {
+        return -1
+    }
+    pos := 2
+    if ((flg / 32) % 2) != 0 { pos = pos + 4 } // FDICT
+
+    out_off := 0
+    loop {
+        if pos >= length - 4 { break }
+        hdr := mem.read_u8(srcAddr, pos)
+        pos = pos + 1
+        bfinal := hdr % 2
+        btype := (hdr / 2) % 4
+        if btype != 0 { return -1 }
+        if pos + 4 > length - 4 { return -1 }
+        blk_len := read_le16(srcAddr, pos)
+        nlen := read_le16(srcAddr, pos + 2)
+        pos = pos + 4
+        if blk_len + nlen != 65535 { return -1 }
+        if pos + blk_len > length - 4 { return -1 }
+        for i in 0..blk_len {
+            mem.write_u8(dstAddr, mem.read_u8(srcAddr, pos + i), out_off + i)
+        }
+        pos = pos + blk_len
+        out_off = out_off + blk_len
+        if bfinal == 1 { break }
+    }
+
+    want_adler := read_be32(srcAddr, length - 4)
+    if crypto.adler32(dstAddr, out_off) != want_adler { return -1 }
+    return out_off
 }

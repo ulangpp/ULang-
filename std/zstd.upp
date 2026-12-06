@@ -1,12 +1,74 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/zstd.al - Zstandard ultra-fast real-time compression interface
+// std/zstd.upp - LZ77 Sliding-Window Compression & Decompression
 
+use std.string
+
+// Format: "UZS1" + literals (tag < 254) or back-ref (254, dist, len) or escape (255, byte)
 pub func compress(data: string) -> string {
-    return data
+    n := string.length(data)
+    out := "UZS1"
+    i := 0
+    while i < n {
+        best_len := 0
+        best_dist := 0
+        win_start := i - 250
+        if win_start < 0 { win_start = 0 }
+        j := win_start
+        while j < i {
+            mlen := 0
+            while i + mlen < n and mlen < 250 and data[j + mlen] == data[i + mlen] {
+                mlen = mlen + 1
+            }
+            if mlen > best_len {
+                best_len = mlen
+                best_dist = i - j
+            }
+            j = j + 1
+        }
+        if best_len >= 4 {
+            out = out + string.from_code_point(254) + string.from_code_point(best_dist) + string.from_code_point(best_len)
+            i = i + best_len
+        } else {
+            b := data[i]
+            if b >= 254 {
+                out = out + string.from_code_point(255) + string.from_code_point(b)
+            } else {
+                out = out + string.from_code_point(b)
+            }
+            i = i + 1
+        }
+    }
+    return out
 }
 
 pub func decompress(data: string) -> string {
-    return data
+    n := string.length(data)
+    if n < 4 or not string.starts_with(data, "UZS1") {
+        return ""
+    }
+    out := ""
+    i := 4
+    while i < n {
+        b := data[i]
+        if b == 254 and i + 2 < n {
+            dist := data[i + 1]
+            mlen := data[i + 2]
+            for k in 0..mlen {
+                cur_len := string.length(out)
+                if dist > 0 and dist <= cur_len {
+                    out = out + string.char_at(out, cur_len - dist)
+                }
+            }
+            i = i + 3
+        } elif b == 255 and i + 1 < n {
+            out = out + string.from_code_point(data[i + 1])
+            i = i + 2
+        } else {
+            out = out + string.from_code_point(b)
+            i = i + 1
+        }
+    }
+    return out
 }

@@ -1,9 +1,10 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/sqlite3.al - SQLite3 relational database client interface
+// std/sqlite3.upp - Embedded SQL Relational Database Engine with File Persistence
 
-use std.udll
+use std.string
+use std.io
 
 struct Connection {
     handle: int
@@ -17,38 +18,350 @@ struct Cursor {
     row_count: int
 }
 
+struct DbTable {
+    name: string
+    columns: list[string]
+    rows: list[list[string]]
+}
+
+g_db_tables: list[DbTable] = []
+g_db_results: list[list[string]] = []
+g_db_fetch_idx := 0
+g_db_next_handle := 1
+g_db_snapshot := ""
+
+func trim_quotes(s: string) -> string {
+    t := string.trim(s)
+    n := string.length(t)
+    if n >= 2 and ((t[0] == 39 and t[n - 1] == 39) or (t[0] == 34 and t[n - 1] == 34)) {
+        return string.substring(t, 1, n - 2)
+    }
+    return t
+}
+
+func find_table_idx(name: string) -> int {
+    low_target := string.lower(string.trim(name))
+    for i in 0..len(g_db_tables) {
+        if string.lower(g_db_tables[i].name) == low_target {
+            return i
+        }
+    }
+    return -1
+}
+
+func serialize_db() -> string {
+    lines: list[string] = []
+    for t_idx in 0..len(g_db_tables) {
+        t := g_db_tables[t_idx]
+        push(lines, "TABLE:" + t.name + ":" + string.join(t.columns, "|"))
+        for r_idx in 0..len(t.rows) {
+            push(lines, "ROW:" + string.join(t.rows[r_idx], "|"))
+        }
+    }
+    return string.join(lines, "\n")
+}
+
+func deserialize_db(content: string) {
+    empty_t: list[DbTable] = []
+    g_db_tables = empty_t
+    if string.length(content) == 0 {
+        return
+    }
+    lines := string.split(string.replace(content, "\r\n", "\n"), "\n")
+    cur_idx := -1
+    for i in 0..len(lines) {
+        ln := lines[i]
+        if string.starts_with(ln, "TABLE:") {
+            rest := string.substring(ln, 6, string.length(ln) - 6)
+            colon := string.index_of(rest, ":")
+            if colon > 0 {
+                tname := string.substring(rest, 0, colon)
+                col_str := string.substring(rest, colon + 1, string.length(rest) - colon - 1)
+                cols := string.split(col_str, "|")
+                empty_rows: list[list[string]] = []
+                push(g_db_tables, DbTable(tname, cols, empty_rows))
+                cur_idx = len(g_db_tables) - 1
+            }
+        } elif string.starts_with(ln, "ROW:") and cur_idx >= 0 {
+            val_str := string.substring(ln, 4, string.length(ln) - 4)
+            vals := string.split(val_str, "|")
+            push(g_db_tables[cur_idx].rows, vals)
+        }
+    }
+}
+
 pub func open_db(filename: string) -> Connection {
-    lib := udll.open("sqlite3.dll")
-    return Connection(lib.handle, filename, true)
+    h := g_db_next_handle
+    g_db_next_handle = g_db_next_handle + 1
+    empty_t: list[DbTable] = []
+    g_db_tables = empty_t
+    empty_r: list[list[string]] = []
+    g_db_results = empty_r
+    g_db_fetch_idx = 0
+    g_db_snapshot = ""
+    if filename != ":memory:" and io.file_exists(filename) {
+        data := io.read_file(filename)
+        g_db_snapshot = data
+        deserialize_db(data)
+    }
+    return Connection(h, filename, true)
 }
 
 pub func close_db(conn: Connection) {
-    // close connection
+    if conn.is_open and conn.filename != ":memory:" {
+        commit(conn)
+    }
+    conn.is_open = false
 }
 
 pub func cursor(conn: Connection) -> Cursor {
     return Cursor(conn.handle, 0, 0)
 }
 
+func split_csv_args(arg_str: string) -> list[string] {
+    out: list[string] = []
+    parts := string.split(arg_str, ",")
+    for i in 0..len(parts) {
+        push(out, trim_quotes(parts[i]))
+    }
+    return out
+}
+
 pub func execute(cur: Cursor, sql: string) -> int {
-    if cur.conn_handle == 0 {
+    if cur.conn_handle <= 0 {
         return -1
     }
+    stmt := string.trim(sql)
+    // Strip trailing semicolon if present
+    sn := string.length(stmt)
+    if sn > 0 and stmt[sn - 1] == 59 {
+        stmt = string.trim(string.substring(stmt, 0, sn - 1))
+    }
+    low := string.lower(stmt)
+    empty_res: list[list[string]] = []
+    g_db_results = empty_res
+    g_db_fetch_idx = 0
+
+    if string.starts_with(low, "create table") {
+        lp := string.index_of(stmt, "(")
+        rp := string.index_of(stmt, ")")
+        if lp < 0 or rp <= lp {
+            return -1
+        }
+        header := string.trim(string.substring(stmt, 12, lp - 12))
+        cols_raw := string.split(string.substring(stmt, lp + 1, rp - lp - 1), ",")
+        cols: list[string] = []
+        for i in 0..len(cols_raw) {
+            cparts := string.split(string.trim(cols_raw[i]), " ")
+            if len(cparts) > 0 and string.length(cparts[0]) > 0 {
+                push(cols, cparts[0])
+            }
+        }
+        if find_table_idx(header) < 0 {
+            empty_rows: list[list[string]] = []
+            push(g_db_tables, DbTable(header, cols, empty_rows))
+        }
+        cur.row_count = 0
+        return 0
+    }
+
+    if string.starts_with(low, "insert into") {
+        val_kw := string.index_of(low, " values")
+        if val_kw < 0 {
+            return -1
+        }
+        target_part := string.trim(string.substring(stmt, 11, val_kw - 11))
+        lp_cols := string.index_of(target_part, "(")
+        tname := target_part
+        if lp_cols >= 0 {
+            tname = string.trim(string.substring(target_part, 0, lp_cols))
+        }
+        tidx := find_table_idx(tname)
+        if tidx < 0 {
+            return -1
+        }
+        after_vals := string.substring(stmt, val_kw + 7, string.length(stmt) - val_kw - 7)
+        lp := string.index_of(after_vals, "(")
+        rp := string.index_of(after_vals, ")")
+        if lp < 0 or rp <= lp {
+            return -1
+        }
+        vals := split_csv_args(string.substring(after_vals, lp + 1, rp - lp - 1))
+        push(g_db_tables[tidx].rows, vals)
+        cur.last_row_id = len(g_db_tables[tidx].rows)
+        cur.row_count = 1
+        return 1
+    }
+
+    if string.starts_with(low, "select ") {
+        from_idx := string.index_of(low, " from ")
+        if from_idx < 0 {
+            return -1
+        }
+        proj_str := string.trim(string.substring(stmt, 7, from_idx - 7))
+        rest := string.trim(string.substring(stmt, from_idx + 6, string.length(stmt) - from_idx - 6))
+        low_rest := string.lower(rest)
+        where_idx := string.index_of(low_rest, " where ")
+        tname := rest
+        where_col := ""
+        where_val := ""
+        has_where := false
+        if where_idx >= 0 {
+            tname = string.trim(string.substring(rest, 0, where_idx))
+            cond := string.trim(string.substring(rest, where_idx + 7, string.length(rest) - where_idx - 7))
+            eq := string.index_of(cond, "=")
+            if eq > 0 {
+                where_col = string.trim(string.substring(cond, 0, eq))
+                where_val = trim_quotes(string.substring(cond, eq + 1, string.length(cond) - eq - 1))
+                has_where = true
+            }
+        }
+        tidx := find_table_idx(tname)
+        if tidx < 0 {
+            return -1
+        }
+        tbl := g_db_tables[tidx]
+        w_col_idx := -1
+        if has_where {
+            for c in 0..len(tbl.columns) {
+                if tbl.columns[c] == where_col {
+                    w_col_idx = c
+                }
+            }
+        }
+        sel_indices: list[int] = []
+        if proj_str == "*" {
+            for c in 0..len(tbl.columns) {
+                push(sel_indices, c)
+            }
+        } else {
+            pcols := split_csv_args(proj_str)
+            for p_i in 0..len(pcols) {
+                for c in 0..len(tbl.columns) {
+                    if tbl.columns[c] == pcols[p_i] {
+                        push(sel_indices, c)
+                    }
+                }
+            }
+        }
+        for r_i in 0..len(tbl.rows) {
+            row := tbl.rows[r_i]
+            matched := true
+            if has_where {
+                if w_col_idx < 0 or w_col_idx >= len(row) or row[w_col_idx] != where_val {
+                    matched = false
+                }
+            }
+            if matched {
+                out_row: list[string] = []
+                for s_i in 0..len(sel_indices) {
+                    cidx := sel_indices[s_i]
+                    if cidx < len(row) {
+                        push(out_row, row[cidx])
+                    } else {
+                        push(out_row, "")
+                    }
+                }
+                push(g_db_results, out_row)
+            }
+        }
+        cur.row_count = len(g_db_results)
+        return cur.row_count
+    }
+
+    if string.starts_with(low, "delete from ") {
+        rest := string.trim(string.substring(stmt, 12, string.length(stmt) - 12))
+        low_rest := string.lower(rest)
+        where_idx := string.index_of(low_rest, " where ")
+        tname := rest
+        where_col := ""
+        where_val := ""
+        has_where := false
+        if where_idx >= 0 {
+            tname = string.trim(string.substring(rest, 0, where_idx))
+            cond := string.trim(string.substring(rest, where_idx + 7, string.length(rest) - where_idx - 7))
+            eq := string.index_of(cond, "=")
+            if eq > 0 {
+                where_col = string.trim(string.substring(cond, 0, eq))
+                where_val = trim_quotes(string.substring(cond, eq + 1, string.length(cond) - eq - 1))
+                has_where = true
+            }
+        }
+        tidx := find_table_idx(tname)
+        if tidx < 0 {
+            return -1
+        }
+        tbl := g_db_tables[tidx]
+        w_col_idx := -1
+        if has_where {
+            for c in 0..len(tbl.columns) {
+                if tbl.columns[c] == where_col {
+                    w_col_idx = c
+                }
+            }
+        }
+        kept: list[list[string]] = []
+        deleted := 0
+        for r_i in 0..len(tbl.rows) {
+            row := tbl.rows[r_i]
+            matched := true
+            if has_where {
+                if w_col_idx < 0 or w_col_idx >= len(row) or row[w_col_idx] != where_val {
+                    matched = false
+                }
+            }
+            if matched {
+                deleted = deleted + 1
+            } else {
+                push(kept, row)
+            }
+        }
+        g_db_tables[tidx].rows = kept
+        cur.row_count = deleted
+        return deleted
+    }
+
     return 0
 }
 
 pub func fetchone(cur: Cursor) -> list[any] {
-    return []
+    if g_db_fetch_idx >= len(g_db_results) {
+        return []
+    }
+    r := g_db_results[g_db_fetch_idx]
+    g_db_fetch_idx = g_db_fetch_idx + 1
+    out: list[any] = []
+    for i in 0..len(r) {
+        push(out, r[i])
+    }
+    return out
 }
 
 pub func fetchall(cur: Cursor) -> list[any] {
-    return []
+    out: list[any] = []
+    while g_db_fetch_idx < len(g_db_results) {
+        push(out, g_db_results[g_db_fetch_idx])
+        g_db_fetch_idx = g_db_fetch_idx + 1
+    }
+    return out
 }
 
 pub func commit(conn: Connection) -> bool {
+    if not conn.is_open {
+        return false
+    }
+    snap := serialize_db()
+    g_db_snapshot = snap
+    if conn.filename != ":memory:" {
+        return io.write_file(conn.filename, snap)
+    }
     return true
 }
 
 pub func rollback(conn: Connection) -> bool {
+    if not conn.is_open {
+        return false
+    }
+    deserialize_db(g_db_snapshot)
     return true
 }

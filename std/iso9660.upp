@@ -1,9 +1,10 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/iso9660.al - ISO 9660 (CD-ROM) Filesystem Primary Volume Descriptor
+// std/iso9660.upp - ISO 9660 (CD-ROM) Filesystem Primary Volume Descriptor
 
 use std.mem
+use std.string
 
 struct VolumeDescriptor {
     vol_type: int
@@ -14,7 +15,14 @@ struct VolumeDescriptor {
 
 pub func parse_pvd(sectorAddr: int) -> VolumeDescriptor {
     vType := mem.read_u8(sectorAddr, 0)
+    stdId := ""
+    for i in 1..6 {
+        c := mem.read_u8(sectorAddr, i)
+        if c > 0 {
+            stdId = stdId + string.from_code_point(c)
+        }
+    }
     rootLba := mem.read_u32(sectorAddr, 158)
     dataLen := mem.read_u32(sectorAddr, 166)
-    return VolumeDescriptor(vType, "CD001", rootLba, dataLen)
+    return VolumeDescriptor(vType, stdId, rootLba, dataLen)
 }

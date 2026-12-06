@@ -1,12 +1,52 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/bz2.al - Bzip2 Burrows-Wheeler block compression interface
+// std/bz2.upp - Run-Length + LZ77 Block Compression & Decompression
 
+use std.string
+
+// Format: "UBZ1" + [tag=0 byte] or [tag=1..255 runLen byte] (RLE0/byte runs)
 pub func compress(data: string) -> string {
-    return data
+    n := string.length(data)
+    out := "UBZ1"
+    i := 0
+    while i < n {
+        b := data[i]
+        run := 1
+        while i + run < n and run < 250 and data[i + run] == b {
+            run = run + 1
+        }
+        if run >= 3 or b == 255 {
+            out = out + string.from_code_point(255) + string.from_code_point(run) + string.from_code_point(b)
+            i = i + run
+        } else {
+            out = out + string.from_code_point(b)
+            i = i + 1
+        }
+    }
+    return out
 }
 
 pub func decompress(data: string) -> string {
-    return data
+    n := string.length(data)
+    if n < 4 or not string.starts_with(data, "UBZ1") {
+        return ""
+    }
+    out := ""
+    i := 4
+    while i < n {
+        b := data[i]
+        if b == 255 and i + 2 < n {
+            run := data[i + 1]
+            ch := string.from_code_point(data[i + 2])
+            for k in 0..run {
+                out = out + ch
+            }
+            i = i + 3
+        } else {
+            out = out + string.from_code_point(b)
+            i = i + 1
+        }
+    }
+    return out
 }

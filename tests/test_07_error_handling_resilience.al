@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 07: Error handling, stream capture (?>>>), validation, and safe defaults.
 
 func parse_port(port_str: string) -> int {

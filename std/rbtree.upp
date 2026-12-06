@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/rbtree.al - Red-Black Balanced Binary Search Tree for Virtual Memory Areas
+// std/rbtree.upp - Red-Black Balanced Binary Search Tree
 
 COLOR_RED   := 0
 COLOR_BLACK := 1
@@ -15,6 +15,157 @@ struct RBNode {
     parent: int
 }
 
+struct RBTree {
+    nodes: list[RBNode]
+    root: int
+    count: int
+}
+
 pub func make_node(key: int, val: int) -> RBNode {
-    return RBNode(key, val, COLOR_RED, 0, 0, 0)
+    return RBNode(key, val, COLOR_RED, -1, -1, -1)
+}
+
+pub func new_tree() -> RBTree {
+    ns: list[RBNode] = []
+    return RBTree(ns, -1, 0)
+}
+
+func rotate_left(t: RBTree, x: int) {
+    y := t.nodes[x].right
+    if y < 0 { return }
+    t.nodes[x].right = t.nodes[y].left
+    if t.nodes[y].left >= 0 {
+        t.nodes[t.nodes[y].left].parent = x
+    }
+    t.nodes[y].parent = t.nodes[x].parent
+    if t.nodes[x].parent < 0 {
+        t.root = y
+    } elif x == t.nodes[t.nodes[x].parent].left {
+        t.nodes[t.nodes[x].parent].left = y
+    } else {
+        t.nodes[t.nodes[x].parent].right = y
+    }
+    t.nodes[y].left = x
+    t.nodes[x].parent = y
+}
+
+func rotate_right(t: RBTree, y: int) {
+    x := t.nodes[y].left
+    if x < 0 { return }
+    t.nodes[y].left = t.nodes[x].right
+    if t.nodes[x].right >= 0 {
+        t.nodes[t.nodes[x].right].parent = y
+    }
+    t.nodes[x].parent = t.nodes[y].parent
+    if t.nodes[y].parent < 0 {
+        t.root = x
+    } elif y == t.nodes[t.nodes[y].parent].right {
+        t.nodes[t.nodes[y].parent].right = x
+    } else {
+        t.nodes[t.nodes[y].parent].left = x
+    }
+    t.nodes[x].right = y
+    t.nodes[y].parent = x
+}
+
+func fix_insert(t: RBTree, z_in: int) {
+    z := z_in
+    while t.nodes[z].parent >= 0 and t.nodes[t.nodes[z].parent].color == COLOR_RED {
+        p := t.nodes[z].parent
+        gp := t.nodes[p].parent
+        if gp < 0 { break }
+        if p == t.nodes[gp].left {
+            u := t.nodes[gp].right
+            if u >= 0 and t.nodes[u].color == COLOR_RED {
+                t.nodes[p].color = COLOR_BLACK
+                t.nodes[u].color = COLOR_BLACK
+                t.nodes[gp].color = COLOR_RED
+                z = gp
+            } else {
+                if z == t.nodes[p].right {
+                    z = p
+                    rotate_left(t, z)
+                    p = t.nodes[z].parent
+                    gp = t.nodes[p].parent
+                }
+                t.nodes[p].color = COLOR_BLACK
+                t.nodes[gp].color = COLOR_RED
+                rotate_right(t, gp)
+            }
+        } else {
+            u := t.nodes[gp].left
+            if u >= 0 and t.nodes[u].color == COLOR_RED {
+                t.nodes[p].color = COLOR_BLACK
+                t.nodes[u].color = COLOR_BLACK
+                t.nodes[gp].color = COLOR_RED
+                z = gp
+            } else {
+                if z == t.nodes[p].left {
+                    z = p
+                    rotate_right(t, z)
+                    p = t.nodes[z].parent
+                    gp = t.nodes[p].parent
+                }
+                t.nodes[p].color = COLOR_BLACK
+                t.nodes[gp].color = COLOR_RED
+                rotate_left(t, gp)
+            }
+        }
+    }
+    if t.root >= 0 {
+        t.nodes[t.root].color = COLOR_BLACK
+    }
+}
+
+pub func insert(t: RBTree, key: int, val: int) {
+    cur := t.root
+    par := -1
+    while cur >= 0 {
+        par = cur
+        if key == t.nodes[cur].key {
+            t.nodes[cur].val = val
+            return
+        } elif key < t.nodes[cur].key {
+            cur = t.nodes[cur].left
+        } else {
+            cur = t.nodes[cur].right
+        }
+    }
+    idx := len(t.nodes)
+    n := make_node(key, val)
+    n.parent = par
+    push(t.nodes, n)
+    t.count = t.count + 1
+    if par < 0 {
+        t.root = idx
+    } elif key < t.nodes[par].key {
+        t.nodes[par].left = idx
+    } else {
+        t.nodes[par].right = idx
+    }
+    fix_insert(t, idx)
+}
+
+pub func contains(t: RBTree, key: int) -> bool {
+    cur := t.root
+    while cur >= 0 {
+        if key == t.nodes[cur].key { return true }
+        if key < t.nodes[cur].key { cur = t.nodes[cur].left }
+        else { cur = t.nodes[cur].right }
+    }
+    return false
+}
+
+pub func find(t: RBTree, key: int, default_val: int) -> int {
+    cur := t.root
+    while cur >= 0 {
+        if key == t.nodes[cur].key { return t.nodes[cur].val }
+        if key < t.nodes[cur].key { cur = t.nodes[cur].left }
+        else { cur = t.nodes[cur].right }
+    }
+    return default_val
+}
+
+pub func size(t: RBTree) -> int {
+    return t.count
 }

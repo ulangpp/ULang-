@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "typecheck/typecheck.h"
@@ -9,6 +9,93 @@
 #include <sstream>
 
 namespace ulang::typecheck {
+
+namespace {
+
+token::Token tokenOf(const ast::Node* n) {
+    if (!n) return {};
+    if (auto* p = dynamic_cast<const ast::Identifier*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::IntegerLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::FloatLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::StringLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::BooleanLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::NullLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ListLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::MapLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::PrefixExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::InfixExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::CallExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::IndexExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::DotExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::AssignExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::StreamExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::PipeExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::RangeLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::StructInstantiation*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ErrExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::LambdaExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::AwaitExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::TimeoutExpression*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ConsoleLiteral*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::BreakStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ContinueStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ReturnStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ThrowStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::MatchStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ForStatement*>(n)) return p->token;
+    if (auto* p = dynamic_cast<const ast::ForEachStatement*>(n)) return p->token;
+    return token::Token{token::IDENT, n->tokenLiteral(), 1, 1};
+}
+
+bool isEscapeHatch(const TypePtr& t) {
+    return !t || t == getInvalid() || t == getJSON() || t == getAny();
+}
+
+bool inferTypeParams(const TypePtr& paramT, const TypePtr& argT,
+                     const std::unordered_set<std::string>& tpNames,
+                     std::unordered_map<std::string, TypePtr>& inferred) {
+    if (!paramT || !argT) return true;
+    if (auto tp = std::dynamic_pointer_cast<TypeParam>(paramT)) {
+        if (tpNames.count(tp->name())) {
+            auto it = inferred.find(tp->name());
+            if (it == inferred.end()) {
+                inferred[tp->name()] = argT;
+                return true;
+            }
+            if (assignable(it->second, argT)) return true;
+            if (assignable(argT, it->second)) {
+                it->second = argT;
+                return true;
+            }
+            return false;
+        }
+    }
+    if (auto pl = std::dynamic_pointer_cast<ListType>(paramT)) {
+        if (auto al = std::dynamic_pointer_cast<ListType>(argT)) {
+            return inferTypeParams(pl->elem(), al->elem(), tpNames, inferred);
+        }
+    }
+    if (auto pm = std::dynamic_pointer_cast<MapType>(paramT)) {
+        if (auto am = std::dynamic_pointer_cast<MapType>(argT)) {
+            return inferTypeParams(pm->key(), am->key(), tpNames, inferred) &&
+                   inferTypeParams(pm->val(), am->val(), tpNames, inferred);
+        }
+    }
+    if (auto pf = std::dynamic_pointer_cast<FuncType>(paramT)) {
+        if (auto af = std::dynamic_pointer_cast<FuncType>(argT)) {
+            if (pf->params.size() == af->params.size()) {
+                bool ok = inferTypeParams(pf->ret, af->ret, tpNames, inferred);
+                for (size_t i = 0; i < pf->params.size(); ++i) {
+                    ok = ok && inferTypeParams(pf->params[i].type, af->params[i].type, tpNames, inferred);
+                }
+                return ok;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 std::pair<std::shared_ptr<Symbol>, TypePtr> Scope::lookup(const std::string& name) {
     for (Scope* sc = this; sc != nullptr; sc = sc->outer_.get()) {
@@ -87,6 +174,7 @@ void Checker::initGlobal() {
     registerType("secret", getSecret());
     registerType("json", getJSON());
     registerType("error", getErrorType());
+    registerType("FileHandle", getFileHandleType());
 
     // Register built-in functions
     for (const auto& pair : globalBuiltins()) {
@@ -135,11 +223,21 @@ void Checker::registerType(const std::string& name, const TypePtr& t) {
     }
 }
 
-TypePtr Checker::resolve(const std::shared_ptr<ast::TypeAnnotation>& annot) {
+TypePtr Checker::resolve(const std::shared_ptr<ast::TypeAnnotation>& annot,
+                           const std::unordered_map<std::string, TypePtr>* extraTypes) {
     if (!annot) return getInvalid();
+    std::unordered_map<std::string, TypePtr> merged;
+    const std::unordered_map<std::string, TypePtr>* lookupMap = &userTypes_;
+    if (extraTypes && !extraTypes->empty()) {
+        merged = userTypes_;
+        for (const auto& kv : *extraTypes) {
+            merged[kv.first] = kv.second;
+        }
+        lookupMap = &merged;
+    }
     std::vector<TypePtr> ts;
     for (const auto& typeStr : annot->types) {
-        ts.push_back(parseType(typeStr, &userTypes_));
+        ts.push_back(parseType(typeStr, lookupMap));
     }
     return newUnion(ts);
 }
@@ -172,6 +270,18 @@ void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std:
                 sym->declared = classType;
                 sc->syms[cd->name] = sym;
             }
+        } else if (auto id = std::dynamic_pointer_cast<ast::InterfaceDeclaration>(s)) {
+            if (hoistedInterfaces_.insert(id.get()).second) {
+                auto ifaceType = std::make_shared<InterfaceType>();
+                ifaceType->name = id->name;
+                registerType(id->name, ifaceType);
+
+                auto sym = std::make_shared<Symbol>();
+                sym->kind = SymKind::Interface;
+                sym->typ = ifaceType;
+                sym->declared = ifaceType;
+                sc->syms[id->name] = sym;
+            }
         } else if (auto ed = std::dynamic_pointer_cast<ast::EnumDeclaration>(s)) {
             auto enumType = std::make_shared<EnumType>();
             enumType->name = ed->name;
@@ -180,21 +290,68 @@ void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std:
             }
             registerType(ed->name, enumType);
             auto sym = std::make_shared<Symbol>();
-            sym->kind = SymKind::Var;
+            sym->kind = SymKind::Enum;
             sym->typ = enumType;
             sym->declared = enumType;
             sc->syms[ed->name] = sym;
         } else if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
+            if (!hoistedFuncs_.insert(fn.get()).second) continue;
             auto sig = funcSig(fn, sc);
+            if (!fn->moduleName.empty() && !fn->isDestructor && !fn->isOperator) {
+                std::shared_ptr<ModuleType> modT;
+                auto itModSym = sc->syms.find(fn->moduleName);
+                if (itModSym != sc->syms.end() && itModSym->second) {
+                    modT = std::dynamic_pointer_cast<ModuleType>(itModSym->second->typ);
+                }
+                if (!modT) {
+                    auto modCopy = std::make_shared<ModuleType>();
+                    modCopy->name = fn->moduleName;
+                    if (auto builtinMod = moduleByName(fn->moduleName)) {
+                        modCopy->members = builtinMod->members;
+                    }
+                    auto modSym = std::make_shared<Symbol>();
+                    modSym->kind = SymKind::Module;
+                    modSym->typ = modCopy;
+                    modSym->declared = modCopy;
+                    sc->syms[fn->moduleName] = modSym;
+                    modT = modCopy;
+                }
+                modT->members[fn->name] = sig;
+            }
+            std::string symName = fn->name;
+            if (fn->isDestructor) {
+                symName = "~" + fn->name;
+            } else if (fn->isOperator) {
+                symName = "__op_" + fn->name;
+            }
+            auto itExisting = sc->syms.find(symName);
+            if (itExisting != sc->syms.end() && itExisting->second && itExisting->second->kind == SymKind::Module) {
+                continue;
+            }
+            if (itExisting != sc->syms.end() && itExisting->second && itExisting->second->kind == SymKind::Func) {
+                auto fSig = std::dynamic_pointer_cast<FuncType>(sig);
+                if (fSig) {
+                    if (auto prevOv = std::dynamic_pointer_cast<Overloads>(itExisting->second->typ)) {
+                        prevOv->sigs.push_back(fSig);
+                    } else if (auto prevFn = std::dynamic_pointer_cast<FuncType>(itExisting->second->typ)) {
+                        auto ov = std::make_shared<Overloads>();
+                        ov->sigs.push_back(prevFn);
+                        ov->sigs.push_back(fSig);
+                        itExisting->second->typ = ov;
+                        itExisting->second->declared = ov;
+                    }
+                    continue;
+                }
+            }
             auto sym = std::make_shared<Symbol>();
             sym->kind = SymKind::Func;
             sym->typ = sig;
             sym->declared = sig;
-            sc->syms[fn->name] = sym;
+            sc->syms[symName] = sym;
         }
     }
 
-    // Pass 2: populate fields
+    // Pass 2: populate fields, parents, interfaces, and class methods
     for (const auto& s : statements) {
         if (!s) continue;
         if (auto sd = std::dynamic_pointer_cast<ast::StructDeclaration>(s)) {
@@ -203,9 +360,28 @@ void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std:
             if (hoistedClassFields_.insert(cd.get()).second) {
                 auto classType = structs_[cd->name];
                 if (!cd->parent.empty()) {
-                    auto itP = structs_.find(cd->parent);
-                    if (itP != structs_.end()) classType->parent = itP->second;
+                    if (cd->parent == cd->name) {
+                        addError(cd->parentToken.literal.empty() ? cd->token : cd->parentToken,
+                                 "class '" + cd->name + "' cannot inherit from itself",
+                                 "specify a different parent class");
+                    } else {
+                        auto itP = structs_.find(cd->parent);
+                        if (itP == structs_.end() || !itP->second->isClass) {
+                            addError(cd->parentToken.literal.empty() ? cd->token : cd->parentToken,
+                                     "unknown parent class '" + cd->parent + "'",
+                                     "declare parent class before or in the same scope");
+                        } else {
+                            classType->parent = itP->second;
+                            if (itP->second->inherits(classType)) {
+                                addError(cd->parentToken.literal.empty() ? cd->token : cd->parentToken,
+                                         "cyclic inheritance involving '" + cd->name + "'",
+                                         "break the inheritance cycle");
+                                classType->parent = nullptr;
+                            }
+                        }
+                    }
                 }
+                classType->fields.clear();
                 for (const auto& f : cd->fields) {
                     Field field;
                     field.name = f->name;
@@ -217,6 +393,31 @@ void Checker::hoist(const std::vector<ast::StatementPtr>& statements, const std:
                     classType->fields.push_back(field);
                 }
                 addClassMethods(cd, sc);
+            }
+        } else if (auto id = std::dynamic_pointer_cast<ast::InterfaceDeclaration>(s)) {
+            auto itIface = userTypes_.find(id->name);
+            if (itIface != userTypes_.end()) {
+                if (auto iface = std::dynamic_pointer_cast<InterfaceType>(itIface->second)) {
+                    iface->methods.clear();
+                    for (const auto& ms : id->methods) {
+                        if (!ms) continue;
+                        auto ft = std::make_shared<FuncType>();
+                        ft->ret = ms->returnType ? resolve(ms->returnType) : getVoid();
+                        for (const auto& p : ms->params) {
+                            Param param;
+                            param.name = p->name;
+                            param.type = p->typeAnnotation ? resolve(p->typeAnnotation) : getAny();
+                            param.optional = (p->defaultValue != nullptr);
+                            ft->params.push_back(param);
+                        }
+                        iface->methods[ms->name] = ft;
+                    }
+                }
+            }
+        } else if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
+            if (fn->isDestructor && structs_.find(fn->name) == structs_.end()) {
+                addError(fn->token, "destructor '~" + fn->name + "' has no matching struct or class",
+                         "declare 'struct " + fn->name + "' or 'class " + fn->name + "'");
             }
         }
     }
@@ -256,12 +457,17 @@ void Checker::addClassMethods(const std::shared_ptr<ast::ClassDeclaration>& decl
 }
 
 TypePtr Checker::funcSig(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>&) {
+    std::unordered_map<std::string, TypePtr> tpMap;
+    for (const auto& tp : fn->typeParams) {
+        tpMap[tp] = std::make_shared<TypeParam>(tp);
+    }
     auto f = std::make_shared<FuncType>();
-    f->ret = fn->returnType ? resolve(fn->returnType) : getVoid();
+    f->typeParams = fn->typeParams;
+    f->ret = fn->returnType ? resolve(fn->returnType, &tpMap) : getVoid();
     for (const auto& p : fn->params) {
         Param param;
         param.name = p->name;
-        param.type = p->typeAnnotation ? resolve(p->typeAnnotation) : getAny();
+        param.type = p->typeAnnotation ? resolve(p->typeAnnotation, &tpMap) : getAny();
         param.optional = (p->defaultValue != nullptr);
         f->params.push_back(param);
     }
@@ -291,8 +497,8 @@ void Checker::block(const std::shared_ptr<ast::BlockStatement>& b, const std::sh
 void Checker::condition(const ast::ExpressionPtr& cond, const std::shared_ptr<Scope>& sc) {
     if (!cond) return;
     auto t = fit(cond, getBool(), sc);
-    if (t != getBool() && t != getJSON() && t != getInvalid()) {
-        addError(cond->tokenLiteral().empty() ? token::Token{} : token::Token{token::IDENT, cond->tokenLiteral(), 1, 1},
+    if (t != getBool() && !isEscapeHatch(t)) {
+        addError(tokenOf(cond.get()),
                  "condition must be bool, got " + t->toString(), "use a boolean expression");
     }
 }
@@ -305,24 +511,69 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         expr(es->expression, sc);
     } else if (auto ifStmt = std::dynamic_pointer_cast<ast::IfStatement>(s)) {
         condition(ifStmt->condition, sc);
-        block(ifStmt->consequence, sc);
+        auto thenScope = std::make_shared<Scope>(sc);
+        auto elseScope = std::make_shared<Scope>(sc);
+        if (auto inf = std::dynamic_pointer_cast<ast::InfixExpression>(ifStmt->condition)) {
+            std::shared_ptr<ast::Identifier> varId;
+            if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->right)) {
+                varId = std::dynamic_pointer_cast<ast::Identifier>(inf->left);
+            } else if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->left)) {
+                varId = std::dynamic_pointer_cast<ast::Identifier>(inf->right);
+            }
+            if (varId && (inf->op == "!=" || inf->op == "!==" || inf->op == "==" || inf->op == "===")) {
+                auto [sym, curT] = sc->lookup(varId->value);
+                if (sym && curT) {
+                    auto stripNull = [](const TypePtr& t) -> TypePtr {
+                        if (auto un = std::dynamic_pointer_cast<UnionType>(t)) {
+                            std::vector<TypePtr> rem;
+                            for (const auto& m : un->types) {
+                                if (m != getNull()) rem.push_back(m);
+                            }
+                            return rem.empty() ? t : newUnion(rem);
+                        }
+                        return t;
+                    };
+                    if (inf->op == "!=" || inf->op == "!==") {
+                        thenScope->narrowed[varId->value] = stripNull(curT);
+                    } else {
+                        elseScope->narrowed[varId->value] = stripNull(curT);
+                    }
+                }
+            }
+        }
+        block(ifStmt->consequence, thenScope);
         for (const auto& alt : ifStmt->alternatives) {
             if (alt) {
                 condition(alt->condition, sc);
                 block(alt->body, sc);
             }
         }
-        if (ifStmt->elseBlock) block(ifStmt->elseBlock, sc);
+        if (ifStmt->elseBlock) block(ifStmt->elseBlock, elseScope);
     } else if (auto wh = std::dynamic_pointer_cast<ast::WhileStatement>(s)) {
         condition(wh->condition, sc);
         loop_++;
         block(wh->body, sc);
         loop_--;
+    } else if (auto lp = std::dynamic_pointer_cast<ast::LoopStatement>(s)) {
+        loop_++;
+        block(lp->body, sc);
+        loop_--;
     } else if (auto fs = std::dynamic_pointer_cast<ast::ForStatement>(s)) {
         auto iterT = expr(fs->iterable, sc);
         auto inner = std::make_shared<Scope>(sc);
         TypePtr elemT = getAny();
-        if (auto lt = std::dynamic_pointer_cast<ListType>(iterT)) elemT = lt->elem();
+        if (auto lt = std::dynamic_pointer_cast<ListType>(iterT)) {
+            elemT = lt->elem();
+        } else if (iterT == getString()) {
+            elemT = getString();
+        } else if (auto mt = std::dynamic_pointer_cast<MapType>(iterT)) {
+            elemT = mt->key();
+        } else if (!isEscapeHatch(iterT)) {
+            addError(tokenOf(fs->iterable.get()),
+                     "cannot iterate over non-iterable type " + iterT->toString(),
+                     "use a list, range, map, or string");
+            elemT = getInvalid();
+        }
         auto sym = std::make_shared<Symbol>();
         sym->kind = SymKind::Var;
         sym->typ = elemT;
@@ -331,12 +582,70 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         loop_++;
         block(fs->body, inner);
         loop_--;
+    } else if (auto fe = std::dynamic_pointer_cast<ast::ForEachStatement>(s)) {
+        auto iterT = expr(fe->iterable, sc);
+        auto inner = std::make_shared<Scope>(sc);
+        TypePtr elemT = getAny();
+        if (auto lt = std::dynamic_pointer_cast<ListType>(iterT)) {
+            elemT = lt->elem();
+        } else if (iterT == getString()) {
+            elemT = getString();
+        } else if (auto mt = std::dynamic_pointer_cast<MapType>(iterT)) {
+            elemT = mt->key();
+        } else if (!isEscapeHatch(iterT)) {
+            addError(tokenOf(fe->iterable.get()),
+                     "cannot iterate over non-iterable type " + iterT->toString(),
+                     "use a list, range, map, or string");
+            elemT = getInvalid();
+        }
+        auto sym = std::make_shared<Symbol>();
+        sym->kind = SymKind::Var;
+        sym->typ = elemT;
+        sym->declared = elemT;
+        inner->syms[fe->variable] = sym;
+        loop_++;
+        block(fe->body, inner);
+        loop_--;
+    } else if (auto br = std::dynamic_pointer_cast<ast::BreakStatement>(s)) {
+        if (loop_ <= 0) {
+            addError(br->token, "'break' used outside of a loop", "move 'break' inside a loop");
+        }
+    } else if (auto ct = std::dynamic_pointer_cast<ast::ContinueStatement>(s)) {
+        if (loop_ <= 0) {
+            addError(ct->token, "'continue' used outside of a loop", "move 'continue' inside a loop");
+        }
+    } else if (auto ms = std::dynamic_pointer_cast<ast::MatchStatement>(s)) {
+        auto subjT = expr(ms->subject, sc);
+        for (const auto& c : ms->cases) {
+            if (!c) continue;
+            if (c->pattern) {
+                auto idPat = std::dynamic_pointer_cast<ast::Identifier>(c->pattern);
+                if (!idPat || idPat->value != "_") {
+                    auto patT = expr(c->pattern, sc);
+                    if (!comparable(subjT, patT)) {
+                        addError(tokenOf(c->pattern.get()),
+                                 "match pattern of type " + patT->toString() +
+                                 " is incompatible with subject type " + subjT->toString(),
+                                 "use a matching pattern type");
+                    }
+                }
+            }
+            if (c->body) block(c->body, sc);
+        }
+        if (ms->defaultCase) block(ms->defaultCase, sc);
     } else if (auto as = std::dynamic_pointer_cast<ast::AssertStatement>(s)) {
         condition(as->condition, sc);
     } else if (auto df = std::dynamic_pointer_cast<ast::DeferStatement>(s)) {
         if (df->expression) expr(df->expression, sc);
     } else if (auto th = std::dynamic_pointer_cast<ast::ThrowStatement>(s)) {
-        if (th->value) expr(th->value, sc);
+        if (!th->value) {
+            addError(th->token, "'throw' requires a value", "provide an error or value to throw");
+        } else {
+            auto vt = expr(th->value, sc);
+            if (vt == getVoid()) {
+                addError(th->token, "cannot throw void expression", "throw a non-void value");
+            }
+        }
     } else if (auto tr = std::dynamic_pointer_cast<ast::TryStatement>(s)) {
         if (tr->tryBody) {
             auto inner = std::make_shared<Scope>(sc);
@@ -346,7 +655,25 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             auto inner = std::make_shared<Scope>(sc);
             if (!tr->catchParam.empty()) {
                 auto sym = std::make_shared<Symbol>();
-                sym->typ = getString();
+                sym->kind = SymKind::Var;
+                if (!tr->catchType.empty()) {
+                    sym->typ = parseType(tr->catchType, &userTypes_);
+                    if (auto b = std::dynamic_pointer_cast<Basic>(sym->typ)) {
+                        if (b->name() == tr->catchType &&
+                            tr->catchType != "int" && tr->catchType != "float" &&
+                            tr->catchType != "string" && tr->catchType != "bool" &&
+                            tr->catchType != "blob" && tr->catchType != "secret" &&
+                            tr->catchType != "json" && tr->catchType != "any" &&
+                            tr->catchType != "null") {
+                            addError(tr->token, "unknown catch type '" + tr->catchType + "'",
+                                     "declare the type or remove the type annotation");
+                            sym->typ = getInvalid();
+                        }
+                    }
+                } else {
+                    sym->typ = getAny();
+                }
+                sym->declared = sym->typ;
                 inner->syms[tr->catchParam] = sym;
             }
             block(tr->catchBody, inner);
@@ -354,10 +681,18 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         if (tr->finallyBody) block(tr->finallyBody, sc);
     } else if (auto ret = std::dynamic_pointer_cast<ast::ReturnStatement>(s)) {
         TypePtr valT = ret->value ? expr(ret->value, sc) : getVoid();
-        if (fn_) {
-            // Identical named types (e.g. a generic parameter T) are accepted
-            // even when the checker has no concrete layout for them yet.
-            if (!assignable(fn_->ret, valT) && fn_->ret->toString() != valT->toString()) {
+        if (!fn_) {
+            addError(ret->token, "'return' outside of a function", "move 'return' inside a function body");
+        } else {
+            if (fn_->ret == getVoid()) {
+                if (ret->value && valT != getVoid() && valT != getInvalid()) {
+                    addError(ret->token, "void function cannot return a value of type " + valT->toString(),
+                             "remove the return value or add '-> " + valT->toString() + "' to the signature");
+                }
+            } else if (!ret->value) {
+                addError(ret->token, "missing return value in function returning " + fn_->ret->toString(),
+                         "return a value of type " + fn_->ret->toString());
+            } else if (!assignable(fn_->ret, valT) && fn_->ret->toString() != valT->toString()) {
                 addError(ret->token, "cannot return " + valT->toString() + " from function returning " + fn_->ret->toString(),
                          "change the return value or the function return type");
             }
@@ -370,13 +705,95 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         if (modPath.rfind("std.", 0) == 0) modPath = modPath.substr(4);
         auto mod = moduleByName(modPath);
         std::string bindAs = useStmt->alias.empty() ? mod::bindingName(useStmt->path) : useStmt->alias;
-        auto sym = std::make_shared<Symbol>();
-        sym->kind = SymKind::Module;
-        sym->typ = mod ? std::static_pointer_cast<Type>(mod) : std::static_pointer_cast<Type>(getJSON());
-        sym->declared = sym->typ;
-        sc->syms[bindAs] = sym;
+        auto itExisting = sc->syms.find(bindAs);
+        if (itExisting != sc->syms.end() && itExisting->second &&
+            std::dynamic_pointer_cast<ModuleType>(itExisting->second->typ)) {
+            if (mod) {
+                auto existingMod = std::dynamic_pointer_cast<ModuleType>(itExisting->second->typ);
+                for (const auto& kv : mod->members) {
+                    if (existingMod->members.find(kv.first) == existingMod->members.end()) {
+                        existingMod->members[kv.first] = kv.second;
+                    }
+                }
+            }
+        } else {
+            auto sym = std::make_shared<Symbol>();
+            sym->kind = SymKind::Module;
+            sym->typ = mod ? std::static_pointer_cast<Type>(mod) : std::static_pointer_cast<Type>(getJSON());
+            sym->declared = sym->typ;
+            sc->syms[bindAs] = sym;
+        }
+    } else if (auto sd = std::dynamic_pointer_cast<ast::StructDeclaration>(s)) {
+        auto st = structs_[sd->name];
+        for (size_t i = 0; i < sd->fields.size(); ++i) {
+            const auto& f = sd->fields[i];
+            if (f && f->defaultValue) {
+                auto dvT = expr(f->defaultValue, sc);
+                if (st && i < st->fields.size() && !assignable(st->fields[i].type, dvT)) {
+                    addError(f->token, "default value of type " + dvT->toString() +
+                             " is not assignable to field '" + f->name + "' of type " +
+                             st->fields[i].type->toString(), "fix the default value");
+                }
+            }
+        }
+    } else if (auto cd = std::dynamic_pointer_cast<ast::ClassDeclaration>(s)) {
+        auto ct = structs_[cd->name];
+        for (size_t i = 0; i < cd->fields.size(); ++i) {
+            const auto& f = cd->fields[i];
+            if (f && f->defaultValue) {
+                auto dvT = expr(f->defaultValue, sc);
+                if (ct && i < ct->fields.size() && !assignable(ct->fields[i].type, dvT)) {
+                    addError(f->token, "default value of type " + dvT->toString() +
+                             " is not assignable to field '" + f->name + "' of type " +
+                             ct->fields[i].type->toString(), "fix the default value");
+                }
+            }
+        }
+        for (const auto& m : cd->methods) {
+            if (m && m->func) {
+                funcBody(m->func, sc, ct);
+            }
+        }
+    } else if (auto ed = std::dynamic_pointer_cast<ast::EnumDeclaration>(s)) {
+        for (const auto& v : ed->variants) {
+            if (v && v->value) {
+                auto vt = expr(v->value, sc);
+                if (vt != getInt() && !isEscapeHatch(vt)) {
+                    addError(v->token, "enum variant value must be int, got " + vt->toString(),
+                             "use an integer constant");
+                }
+            }
+        }
     } else if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
-        funcBody(fn, sc);
+        funcBody(fn, sc, nullptr);
+    } else if (auto bs = std::dynamic_pointer_cast<ast::BlockStatement>(s)) {
+        block(bs, sc);
+    } else if (auto ts = std::dynamic_pointer_cast<ast::ThreadsStatement>(s)) {
+        if (ts->body) block(ts->body, sc);
+    } else if (auto ws = std::dynamic_pointer_cast<ast::WatchStatement>(s)) {
+        if (ws->target) expr(ws->target, sc);
+        if (ws->handler) block(ws->handler, sc);
+    } else if (auto testS = std::dynamic_pointer_cast<ast::TestStatement>(s)) {
+        if (testS->body) block(testS->body, sc);
+    } else if (auto mockS = std::dynamic_pointer_cast<ast::MockStatement>(s)) {
+        if (mockS->target) expr(mockS->target, sc);
+        if (mockS->body) block(mockS->body, sc);
+    } else if (auto ba = std::dynamic_pointer_cast<ast::BaStatement>(s)) {
+        if (ba->body) block(ba->body, sc);
+    } else if (auto baf = std::dynamic_pointer_cast<ast::BaForStatement>(s)) {
+        if (baf->iterable) expr(baf->iterable, sc);
+        auto inner = std::make_shared<Scope>(sc);
+        auto sym = std::make_shared<Symbol>();
+        sym->kind = SymKind::Var;
+        sym->typ = getAny();
+        sym->declared = getAny();
+        inner->syms[baf->variable] = sym;
+        loop_++;
+        if (baf->body) block(baf->body, inner);
+        loop_--;
+    } else if (auto tx = std::dynamic_pointer_cast<ast::TxStatement>(s)) {
+        if (tx->body) block(tx->body, sc);
+        if (tx->rollback) block(tx->rollback, sc);
     }
 }
 
@@ -399,6 +816,10 @@ static bool isCompileTimeExpr(const ast::Expression& e) {
 
 void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std::shared_ptr<Scope>& sc) {
     if (!vd || !vd->name) return;
+    if (vd->isConst && !vd->value) {
+        addError(vd->token, "const '" + vd->name->value + "' must be initialized",
+                 "provide an initial value");
+    }
     if (vd->isConstexpr && vd->value && !isCompileTimeExpr(*vd->value)) {
         addError(vd->token, "constexpr initializer must be a compile-time constant",
                  "use literals and arithmetic only");
@@ -431,16 +852,57 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
     sc->syms[name] = sym;
 }
 
-void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>& sc) {
-    auto inner = std::make_shared<Scope>(sc);
+void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const std::shared_ptr<Scope>& sc,
+                       const std::shared_ptr<StructType>& ownerClass) {
+    std::unordered_map<std::string, TypePtr> tpMap;
+    for (const auto& tp : fn->typeParams) {
+        tpMap[tp] = std::make_shared<TypeParam>(tp);
+    }
+
+    std::shared_ptr<Scope> baseScope = sc;
+    if (!fn->moduleName.empty()) {
+        auto itMod = sc->syms.find(fn->moduleName);
+        if (itMod != sc->syms.end() && itMod->second) {
+            if (auto mt = std::dynamic_pointer_cast<ModuleType>(itMod->second->typ)) {
+                auto modScope = std::make_shared<Scope>(sc);
+                for (const auto& kv : mt->members) {
+                    auto mSym = std::make_shared<Symbol>();
+                    mSym->kind = SymKind::Func;
+                    mSym->typ = kv.second;
+                    mSym->declared = kv.second;
+                    modScope->syms[kv.first] = mSym;
+                }
+                baseScope = modScope;
+            }
+        }
+    }
+    auto inner = std::make_shared<Scope>(baseScope);
     auto oldFn = fn_;
+    auto oldClass = class_;
     auto fCtx = std::make_shared<FuncCtx>();
     fCtx->name = fn->name;
-    fCtx->ret = fn->returnType ? resolve(fn->returnType) : getVoid();
+    fCtx->ret = fn->returnType ? resolve(fn->returnType, &tpMap) : getVoid();
     fn_ = fCtx;
+    class_ = ownerClass;
+
+    if (ownerClass) {
+        auto selfSym = std::make_shared<Symbol>();
+        selfSym->kind = SymKind::Param;
+        selfSym->typ = ownerClass;
+        selfSym->declared = ownerClass;
+        inner->syms["self"] = selfSym;
+    }
 
     for (const auto& p : fn->params) {
-        auto pType = p->typeAnnotation ? resolve(p->typeAnnotation) : getAny();
+        auto pType = p->typeAnnotation ? resolve(p->typeAnnotation, &tpMap) : getAny();
+        if (p->defaultValue) {
+            auto dvT = expr(p->defaultValue, sc);
+            if (!assignable(pType, dvT)) {
+                addError(p->token, "default value of type " + dvT->toString() +
+                         " is not assignable to parameter '" + p->name + "' of type " + pType->toString(),
+                         "fix the default value");
+            }
+        }
         auto sym = std::make_shared<Symbol>();
         sym->kind = SymKind::Param;
         sym->typ = pType;
@@ -448,9 +910,16 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
         inner->syms[p->name] = sym;
     }
 
+    if (fn->isExternDll || !fn->body) {
+        class_ = oldClass;
+        fn_ = oldFn;
+        return;
+    }
+
     private_++;
     block(fn->body, inner);
     private_--;
+    class_ = oldClass;
     fn_ = oldFn;
 }
 
@@ -477,9 +946,28 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
 
     if (auto pre = std::dynamic_pointer_cast<ast::PrefixExpression>(e)) {
         auto rightT = expr(pre->right, sc);
-        if (pre->op == "not" || pre->op == "!") return getBool();
+        if (pre->op == "not" || pre->op == "!") {
+            if (rightT != getBool() && !isEscapeHatch(rightT)) {
+                addError(pre->token, "operator '" + pre->op + "' requires bool, got " + rightT->toString(),
+                         "use a boolean expression");
+            }
+            return getBool();
+        }
         if (pre->op == "-" || pre->op == "+") {
+            if (!isNumeric(rightT) && !isEscapeHatch(rightT)) {
+                addError(pre->token, "unary '" + pre->op + "' requires numeric type, got " + rightT->toString(),
+                         "use int or float");
+                return getInvalid();
+            }
             if (rightT == getInt() || rightT == getFloat()) return rightT;
+            return getInt();
+        }
+        if (pre->op == "~") {
+            if (!isInteger(rightT) && !isEscapeHatch(rightT)) {
+                addError(pre->token, "bitwise '~' requires int, got " + rightT->toString(),
+                         "use an integer expression");
+                return getInvalid();
+            }
             return getInt();
         }
         return rightT;
@@ -506,14 +994,64 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
     if (auto call = std::dynamic_pointer_cast<ast::CallExpression>(e)) {
         return evalCall(call, sc);
     }
+    if (auto pipe = std::dynamic_pointer_cast<ast::PipeExpression>(e)) {
+        return evalPipe(pipe, sc);
+    }
+    if (auto lam = std::dynamic_pointer_cast<ast::LambdaExpression>(e)) {
+        return evalLambda(lam, sc);
+    }
+    if (auto si = std::dynamic_pointer_cast<ast::StructInstantiation>(e)) {
+        return evalStructInstantiation(si, sc);
+    }
+    if (auto aw = std::dynamic_pointer_cast<ast::AwaitExpression>(e)) {
+        return expr(aw->expression, sc);
+    }
+    if (auto to = std::dynamic_pointer_cast<ast::TimeoutExpression>(e)) {
+        if (to->duration) {
+            auto dt = expr(to->duration, sc);
+            if (!isNumeric(dt) && !isEscapeHatch(dt)) {
+                addError(to->token, "timeout duration must be numeric, got " + dt->toString(),
+                         "use int or float milliseconds/seconds");
+            }
+        }
+        return to->expression ? expr(to->expression, sc) : getJSON();
+    }
+    if (auto cl = std::dynamic_pointer_cast<ast::ConsoleLiteral>(e)) {
+        if (cl->prompt) expr(cl->prompt, sc);
+        return getString();
+    }
     if (auto errExp = std::dynamic_pointer_cast<ast::ErrExpression>(e)) {
-        if (errExp->message) expr(errExp->message, sc);
-        if (errExp->code) expr(errExp->code, sc);
+        if (errExp->message) {
+            auto mt = expr(errExp->message, sc);
+            if (mt != getString() && !isEscapeHatch(mt)) {
+                addError(errExp->token, "err() message must be string, got " + mt->toString(),
+                         "pass a string message");
+            }
+        }
+        if (errExp->code) {
+            auto ct = expr(errExp->code, sc);
+            if (ct != getInt() && !isEscapeHatch(ct)) {
+                addError(errExp->token, "err() code must be int, got " + ct->toString(),
+                         "pass an integer error code");
+            }
+        }
         return getNever();
     }
     if (auto range = std::dynamic_pointer_cast<ast::RangeLiteral>(e)) {
-        if (range->start) expr(range->start, sc);
-        if (range->end) expr(range->end, sc);
+        if (range->start) {
+            auto st = expr(range->start, sc);
+            if (st != getInt() && !isEscapeHatch(st)) {
+                addError(range->token, "range start must be int, got " + st->toString(),
+                         "use integer range bounds");
+            }
+        }
+        if (range->end) {
+            auto et = expr(range->end, sc);
+            if (et != getInt() && !isEscapeHatch(et)) {
+                addError(range->token, "range end must be int, got " + et->toString(),
+                         "use integer range bounds");
+            }
+        }
         return std::make_shared<ListType>(getInt());
     }
     if (auto stream = std::dynamic_pointer_cast<ast::StreamExpression>(e)) {
@@ -560,33 +1098,152 @@ TypePtr Checker::evalMapLiteral(const std::shared_ptr<ast::MapLiteral>& map, con
     return std::make_shared<MapType>(newUnion(ks), newUnion(vs));
 }
 
+TypePtr Checker::resolveOperator(const std::string& op, const TypePtr& lt, const TypePtr& rt,
+                                 const std::shared_ptr<Scope>& sc, bool& matched) {
+    matched = false;
+    auto [sym, t] = sc->lookup("__op_" + op);
+    if (!sym || !t) return getInvalid();
+
+    auto matchesSig = [&](const std::shared_ptr<FuncType>& ft) -> bool {
+        if (!ft || ft->params.size() != 2) return false;
+        std::unordered_set<std::string> tpNames(ft->typeParams.begin(), ft->typeParams.end());
+        std::unordered_map<std::string, TypePtr> inferred;
+        if (!inferTypeParams(ft->params[0].type, lt, tpNames, inferred)) return false;
+        if (!inferTypeParams(ft->params[1].type, rt, tpNames, inferred)) return false;
+        return assignable(substitute(ft->params[0].type, inferred), lt) &&
+               assignable(substitute(ft->params[1].type, inferred), rt);
+    };
+
+    if (auto ft = std::dynamic_pointer_cast<FuncType>(t)) {
+        if (matchesSig(ft)) {
+            std::unordered_set<std::string> tpNames(ft->typeParams.begin(), ft->typeParams.end());
+            std::unordered_map<std::string, TypePtr> inferred;
+            inferTypeParams(ft->params[0].type, lt, tpNames, inferred);
+            inferTypeParams(ft->params[1].type, rt, tpNames, inferred);
+            matched = true;
+            return ft->ret ? substitute(ft->ret, inferred) : getVoid();
+        }
+    } else if (auto ov = std::dynamic_pointer_cast<Overloads>(t)) {
+        for (const auto& sig : ov->sigs) {
+            if (matchesSig(sig)) {
+                std::unordered_set<std::string> tpNames(sig->typeParams.begin(), sig->typeParams.end());
+                std::unordered_map<std::string, TypePtr> inferred;
+                inferTypeParams(sig->params[0].type, lt, tpNames, inferred);
+                inferTypeParams(sig->params[1].type, rt, tpNames, inferred);
+                matched = true;
+                return sig->ret ? substitute(sig->ret, inferred) : getVoid();
+            }
+        }
+    }
+    return getInvalid();
+}
+
 TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, const std::shared_ptr<Scope>& sc) {
     auto lt = expr(in->left, sc);
     auto rt = expr(in->right, sc);
 
     const std::string& op = in->op;
-    if (op == "==" || op == "!=" || op == "===" || op == "!==") return getBool();
-    if (op == "<" || op == "<=" || op == ">" || op == ">=") return getBool();
-    if (op == "and" || op == "or") return getBool();
+
+    // Check overloaded user-defined operators first when structs/classes are involved
+    if (std::dynamic_pointer_cast<StructType>(lt) || std::dynamic_pointer_cast<StructType>(rt)) {
+        bool opMatched = false;
+        TypePtr opRet = resolveOperator(op, lt, rt, sc, opMatched);
+        if (opMatched) return opRet;
+    }
+
+    if (op == "==" || op == "!=" || op == "===" || op == "!==") {
+        if (!comparable(lt, rt)) {
+            addError(in->token, "cannot compare " + lt->toString() + " and " + rt->toString() + " with '" + op + "'",
+                     "ensure both sides have comparable types");
+        }
+        return getBool();
+    }
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") {
+        bool ok = isEscapeHatch(lt) || isEscapeHatch(rt) ||
+                  (isNumeric(lt) && isNumeric(rt)) ||
+                  (lt == getString() && rt == getString()) ||
+                  std::dynamic_pointer_cast<TypeParam>(lt) ||
+                  std::dynamic_pointer_cast<TypeParam>(rt);
+        if (!ok) {
+            addError(in->token, "cannot order " + lt->toString() + " and " + rt->toString() + " with '" + op + "'",
+                     "compare compatible numeric or string values");
+        }
+        return getBool();
+    }
+    if (op == "and" || op == "or") {
+        if (lt != getBool() && !isEscapeHatch(lt)) {
+            addError(in->token, "left operand of '" + op + "' must be bool, got " + lt->toString(),
+                     "use a boolean expression");
+        }
+        if (rt != getBool() && !isEscapeHatch(rt)) {
+            addError(in->token, "right operand of '" + op + "' must be bool, got " + rt->toString(),
+                     "use a boolean expression");
+        }
+        return getBool();
+    }
+    if (op == "in") {
+        bool ok = isEscapeHatch(rt) ||
+                  std::dynamic_pointer_cast<ListType>(rt) ||
+                  std::dynamic_pointer_cast<MapType>(rt) ||
+                  rt == getString();
+        if (!ok) {
+            addError(in->token, "right operand of 'in' must be a list, map, or string, got " + rt->toString(),
+                     "use an iterable container");
+        }
+        return getBool();
+    }
 
     if (op == "+") {
         // Function-address arithmetic produces a raw integer pointer.
         if (std::dynamic_pointer_cast<FuncType>(lt)) return getInt();
         if (lt == getString() && rt == getString()) return getString();
+        if (auto ll = std::dynamic_pointer_cast<ListType>(lt)) {
+            if (auto rl = std::dynamic_pointer_cast<ListType>(rt)) {
+                return std::make_shared<ListType>(newUnion({ll->elem(), rl->elem()}));
+            }
+        }
         if (lt == getFloat() && rt == getFloat()) return getFloat();
         if (lt == getInt() && rt == getInt()) return getInt();
-        if (lt == getString() || rt == getString()) return getString();
-        return lt;
+        if ((lt == getFloat() && rt == getInt()) || (lt == getInt() && rt == getFloat())) return getFloat();
+        if (isEscapeHatch(lt)) return isEscapeHatch(rt) ? lt : rt;
+        if (isEscapeHatch(rt)) return lt;
+        if (std::dynamic_pointer_cast<TypeParam>(lt) && equal(lt, rt)) return lt;
+        addError(in->token, "invalid operands for '+': " + lt->toString() + " and " + rt->toString(),
+                 "use matching types (or convert with string(), int(), float())");
+        return getInvalid();
     }
-    if (op == "-" || op == "*" || op == "%" || op == "**" || op == "/") {
-        if (lt == getFloat() || rt == getFloat()) return getFloat();
-        return getInt();
+    if (op == "-" || op == "*" || op == "**" || op == "/") {
+        if ((isNumeric(lt) || isEscapeHatch(lt) || std::dynamic_pointer_cast<TypeParam>(lt)) &&
+            (isNumeric(rt) || isEscapeHatch(rt) || std::dynamic_pointer_cast<TypeParam>(rt))) {
+            if (lt == getFloat() || rt == getFloat()) return getFloat();
+            if (std::dynamic_pointer_cast<TypeParam>(lt)) return lt;
+            return getInt();
+        }
+        addError(in->token, "invalid operands for '" + op + "': " + lt->toString() + " and " + rt->toString(),
+                 "arithmetic requires numeric types");
+        return getInvalid();
+    }
+    if (op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
+        if ((isInteger(lt) || isEscapeHatch(lt) || std::dynamic_pointer_cast<TypeParam>(lt)) &&
+            (isInteger(rt) || isEscapeHatch(rt) || std::dynamic_pointer_cast<TypeParam>(rt))) {
+            return getInt();
+        }
+        addError(in->token, "operator '" + op + "' requires int operands, got " + lt->toString() + " and " + rt->toString(),
+                 "use integer values");
+        return getInvalid();
     }
     return getJSON();
 }
 
 TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, const std::shared_ptr<Scope>& sc) {
+    bool isValidTarget = std::dynamic_pointer_cast<ast::Identifier>(as->target) ||
+                         std::dynamic_pointer_cast<ast::DotExpression>(as->target) ||
+                         std::dynamic_pointer_cast<ast::IndexExpression>(as->target);
+    if (!isValidTarget) {
+        addError(as->token, "invalid assignment target", "assign to a variable, field, or index expression");
+    }
     if (auto id = std::dynamic_pointer_cast<ast::Identifier>(as->target)) {
+        sc->clearNarrow(id->value);
         auto sym = sc->lookupLocalChain(id->value);
         if (sym && sym->isConst) {
             addError(as->token, "cannot assign to const '" + id->value + "'",
@@ -594,7 +1251,39 @@ TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, co
         }
     }
     auto lt = expr(as->target, sc);
+    if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(as->target)) {
+        auto objT = typeOf(dot->left);
+        if (auto st = std::dynamic_pointer_cast<StructType>(objT)) {
+            auto f = st->lookupField(dot->field);
+            if (f && f->isConst) {
+                addError(as->token, "cannot assign to const field '" + dot->field + "'",
+                         "remove 'const' from the field declaration");
+            }
+        }
+    }
     auto rt = expr(as->value, sc);
+    if (auto id = std::dynamic_pointer_cast<ast::Identifier>(as->target)) {
+        auto sym = sc->lookupLocalChain(id->value);
+        if (sym && sym->typ) {
+            bool refineEmpty = false;
+            if (auto llt = std::dynamic_pointer_cast<ListType>(sym->typ)) {
+                if (llt->elem() == getNever() && std::dynamic_pointer_cast<ListType>(rt)) {
+                    refineEmpty = true;
+                }
+            } else if (auto lmt = std::dynamic_pointer_cast<MapType>(sym->typ)) {
+                if (lmt->key() == getNever() && lmt->val() == getNever() &&
+                    std::dynamic_pointer_cast<MapType>(rt)) {
+                    refineEmpty = true;
+                }
+            }
+            if (refineEmpty) {
+                sym->typ = rt;
+                sym->declared = rt;
+                types_[as->target.get()] = rt;
+                return rt;
+            }
+        }
+    }
     if (!assignable(lt, rt)) {
         addError(as->token, "cannot assign " + rt->toString() + " to " + lt->toString(), "types must match");
     }
@@ -606,13 +1295,28 @@ TypePtr Checker::evalIndex(const std::shared_ptr<ast::IndexExpression>& idx, con
     auto it = expr(idx->index, sc);
 
     if (auto listT = std::dynamic_pointer_cast<ListType>(lt)) {
+        if (it != getInt() && !isEscapeHatch(it)) {
+            addError(idx->token, "list index must be int, got " + it->toString(), "use an integer index");
+        }
         return listT->elem();
     }
     if (auto mapT = std::dynamic_pointer_cast<MapType>(lt)) {
+        if (!assignable(mapT->key(), it)) {
+            addError(idx->token, "map key must be " + mapT->key()->toString() + ", got " + it->toString(),
+                     "use a compatible map key");
+        }
         return mapT->val();
     }
-    if (lt == getString()) return getString();
-    return getJSON();
+    if (lt == getString() || lt == getBlob()) {
+        if (it != getInt() && !isEscapeHatch(it)) {
+            addError(idx->token, "index must be int, got " + it->toString(), "use an integer index");
+        }
+        return getInt();
+    }
+    if (isEscapeHatch(lt)) return getJSON();
+    addError(idx->token, "type '" + lt->toString() + "' does not support indexing",
+             "index a list, map, string, or blob");
+    return getInvalid();
 }
 
 TypePtr Checker::evalDot(const std::shared_ptr<ast::DotExpression>& dot, const std::shared_ptr<Scope>& sc) {
@@ -629,49 +1333,398 @@ TypePtr Checker::evalDot(const std::shared_ptr<ast::DotExpression>& dot, const s
         addError(dot->token, "enum \"" + en->name + "\" has no variant \"" + dot->field + "\"", "check variant name");
         return getInvalid();
     }
-    if (auto s = std::dynamic_pointer_cast<StructType>(lt)) {
+    auto lookupStructMember = [&](const std::shared_ptr<StructType>& s) -> TypePtr {
         auto f = s->lookupField(dot->field);
-        if (f) return f->type;
+        if (f) {
+            if (f->visibility == "private" && class_ != f->owner &&
+                (!class_ || !class_->inherits(f->owner))) {
+                addError(dot->token, "field '" + dot->field + "' of '" + s->name + "' is private",
+                         "make the field public or access it from a method");
+            }
+            return f->type;
+        }
         auto m = s->lookupMethod(dot->field);
-        if (m) return m->signature;
+        if (m) {
+            if (m->visibility == "private" && class_ != m->owner &&
+                (!class_ || !class_->inherits(m->owner))) {
+                addError(dot->token, "method '" + dot->field + "' of '" + s->name + "' is private",
+                         "make the method public or call it from within the class");
+            }
+            return m->signature;
+        }
         addError(dot->token, "type \"" + s->name + "\" has no field \"" + dot->field + "\"", "check field name");
         return getInvalid();
+    };
+    if (auto s = std::dynamic_pointer_cast<StructType>(lt)) {
+        return lookupStructMember(s);
     }
-    return getJSON();
+    if (auto un = std::dynamic_pointer_cast<UnionType>(lt)) {
+        for (const auto& m : un->types) {
+            if (auto s = std::dynamic_pointer_cast<StructType>(m)) {
+                return lookupStructMember(s);
+            }
+        }
+    }
+    if (isEscapeHatch(lt)) return getJSON();
+    addError(dot->token, "type \"" + lt->toString() + "\" has no member \"" + dot->field + "\"",
+             "member access requires a struct, class, enum, or module");
+    return getInvalid();
+}
+
+void Checker::checkStructConstruction(const std::shared_ptr<StructType>& s,
+                                      const std::vector<TypePtr>& argTypes,
+                                      const token::Token& callTok) {
+    auto fields = s->allFields();
+    size_t required = 0;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (!fields[i].hasDefault) required = i + 1;
+    }
+    if (argTypes.size() < required || argTypes.size() > fields.size()) {
+        addError(callTok,
+                 "constructor '" + s->name + "' expects " + std::to_string(required) + "-" +
+                 std::to_string(fields.size()) + " arguments, got " + std::to_string(argTypes.size()),
+                 "check constructor arguments");
+        return;
+    }
+    for (size_t i = 0; i < argTypes.size(); ++i) {
+        if (!assignable(fields[i].type, argTypes[i])) {
+            addError(callTok,
+                     "argument " + std::to_string(i + 1) + " of '" + s->name + "' expects " +
+                     fields[i].type->toString() + ", got " + argTypes[i]->toString(),
+                     "pass a value of type " + fields[i].type->toString());
+        }
+    }
+}
+
+TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
+                                         const std::vector<TypePtr>& argTypes,
+                                         const std::vector<std::pair<std::string, TypePtr>>& kwargTypes,
+                                         const token::Token& callTok,
+                                         const std::string& calleeName) {
+    auto checkFunc = [&](const std::shared_ptr<FuncType>& f, bool emitErrors) -> std::pair<bool, TypePtr> {
+        if (!f) return {false, getInvalid()};
+        if (f->dynamic) {
+            return {true, f->ret ? f->ret : getJSON()};
+        }
+
+        size_t required = 0;
+        for (size_t i = 0; i < f->params.size(); ++i) {
+            if (f->variadic && i + 1 == f->params.size()) break;
+            if (!f->params[i].optional) required = i + 1;
+        }
+        size_t given = argTypes.size() + kwargTypes.size();
+        if (!f->variadic) {
+            if (given < required || given > f->params.size()) {
+                if (emitErrors) {
+                    addError(callTok,
+                             "function expects " + std::to_string(required) + "-" +
+                             std::to_string(f->params.size()) + " arguments, got " +
+                             std::to_string(given),
+                             "check the call arguments");
+                }
+                return {false, f->ret ? f->ret : getVoid()};
+            }
+        } else {
+            if (given < required) {
+                if (emitErrors) {
+                    addError(callTok,
+                             "function expects at least " + std::to_string(required) +
+                             " arguments, got " + std::to_string(given),
+                             "provide all required arguments");
+                }
+                return {false, f->ret ? f->ret : getVoid()};
+            }
+        }
+
+        std::unordered_set<std::string> tpNames(f->typeParams.begin(), f->typeParams.end());
+        std::unordered_map<std::string, TypePtr> inferred;
+        bool ok = true;
+
+        for (size_t i = 0; i < argTypes.size(); ++i) {
+            size_t pIdx = (f->variadic && i >= f->params.size()) ? (f->params.size() - 1) : i;
+            if (pIdx >= f->params.size()) break;
+            const auto& pType = f->params[pIdx].type;
+            if (!tpNames.empty() && !inferTypeParams(pType, argTypes[i], tpNames, inferred)) {
+                ok = false;
+                if (emitErrors) {
+                    addError(callTok,
+                             "conflicting type inference for generic argument " + std::to_string(i + 1) +
+                             ": got " + argTypes[i]->toString(),
+                             "ensure generic arguments have consistent types");
+                }
+            }
+            TypePtr expected = tpNames.empty() ? pType : substitute(pType, inferred);
+            if (!assignable(expected, argTypes[i])) {
+                ok = false;
+                if (emitErrors) {
+                    addError(callTok,
+                             "argument " + std::to_string(i + 1) +
+                             (calleeName.empty() ? "" : " to '" + calleeName + "'") +
+                             " expects " + expected->toString() + ", got " + argTypes[i]->toString(),
+                             "pass a value of type " + expected->toString());
+                }
+            }
+        }
+
+        for (const auto& kw : kwargTypes) {
+            bool foundParam = false;
+            for (size_t i = 0; i < f->params.size(); ++i) {
+                if (f->params[i].name == kw.first) {
+                    foundParam = true;
+                    if (i < argTypes.size()) {
+                        ok = false;
+                        if (emitErrors) {
+                            addError(callTok, "parameter '" + kw.first + "' specified both positionally and by name",
+                                     "remove the duplicate argument");
+                        }
+                    } else {
+                        TypePtr expected = tpNames.empty() ? f->params[i].type : substitute(f->params[i].type, inferred);
+                        if (!assignable(expected, kw.second)) {
+                            ok = false;
+                            if (emitErrors) {
+                                addError(callTok,
+                                         "keyword argument '" + kw.first + "' expects " + expected->toString() +
+                                         ", got " + kw.second->toString(),
+                                         "pass a value of type " + expected->toString());
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            if (!foundParam && !f->params.empty() && !f->params[0].name.empty()) {
+                ok = false;
+                if (emitErrors) {
+                    addError(callTok, "unknown keyword argument '" + kw.first + "'",
+                             "check the parameter name");
+                }
+            }
+        }
+
+        TypePtr retT = f->ret ? f->ret : getVoid();
+        if (!tpNames.empty()) retT = substitute(retT, inferred);
+        return {ok, retT};
+    };
+
+    if (auto f = std::dynamic_pointer_cast<FuncType>(calleeT)) {
+        auto [ok, retT] = checkFunc(f, true);
+        (void)ok;
+        return retT;
+    }
+    if (auto s = std::dynamic_pointer_cast<StructType>(calleeT)) {
+        checkStructConstruction(s, argTypes, callTok);
+        return s;
+    }
+    if (auto ov = std::dynamic_pointer_cast<Overloads>(calleeT)) {
+        for (const auto& sig : ov->sigs) {
+            auto [ok, retT] = checkFunc(sig, false);
+            if (ok) return retT;
+        }
+        std::string gotStr;
+        for (size_t i = 0; i < argTypes.size(); ++i) {
+            if (i > 0) gotStr += ", ";
+            gotStr += argTypes[i]->toString();
+        }
+        addError(callTok,
+                 "no matching overload" + (calleeName.empty() ? "" : " for '" + calleeName + "'") +
+                 " with argument types (" + gotStr + ")",
+                 "check argument count and types");
+        return (!ov->sigs.empty() && ov->sigs[0]->ret) ? ov->sigs[0]->ret : getInvalid();
+    }
+    if (calleeT == getInt()) {
+        // Raw function pointer / JIT code address call (Op::CallPtr -> I64)
+        return getInt();
+    }
+    if (isEscapeHatch(calleeT)) return getJSON();
+    addError(callTok, "cannot call non-function type '" + calleeT->toString() + "'",
+             "call a function, method, or struct constructor");
+    return getInvalid();
 }
 
 TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, const std::shared_ptr<Scope>& sc) {
-    auto fnT = expr(call->function, sc);
-    for (const auto& arg : call->arguments) {
-        expr(arg, sc);
-    }
-    for (const auto& pair : call->kwargs) {
-        expr(pair.second, sc);
-    }
-    if (auto f = std::dynamic_pointer_cast<FuncType>(fnT)) {
-        // Empty param lists are also used for unresolved/unknown callees in
-        // this checker; do not produce false errors for those.
-        if (!f->variadic && !f->params.empty()) {
-            size_t required = 0;
-            for (const auto& p : f->params) if (!p.optional) ++required;
-            size_t given = call->arguments.size() + call->kwargs.size();
-            if (given < required || given > f->params.size()) {
-                addError(call->token,
-                         "function expects " + std::to_string(required) + "-" +
-                         std::to_string(f->params.size()) + " arguments, got " +
-                         std::to_string(given),
-                         "check the call arguments");
+    // Handle polymorphic container builtins accurately before falling back to generic signatures
+    if (auto id = std::dynamic_pointer_cast<ast::Identifier>(call->function)) {
+        std::vector<TypePtr> argTypes;
+        argTypes.reserve(call->arguments.size());
+        for (const auto& arg : call->arguments) argTypes.push_back(expr(arg, sc));
+        for (const auto& pair : call->kwargs) expr(pair.second, sc);
+
+        if (id->value == "len") {
+            expr(call->function, sc);
+            if (argTypes.size() != 1) {
+                addError(call->token, "len() expects 1 argument, got " + std::to_string(argTypes.size()),
+                         "pass a single list, map, string, or blob");
+            } else if (!isEscapeHatch(argTypes[0]) &&
+                       !std::dynamic_pointer_cast<ListType>(argTypes[0]) &&
+                       !std::dynamic_pointer_cast<MapType>(argTypes[0]) &&
+                       argTypes[0] != getString() && argTypes[0] != getBlob()) {
+                addError(call->token, "len() requires list, map, string, or blob, got " + argTypes[0]->toString(),
+                         "pass a collection or string");
+            }
+            return getInt();
+        }
+        if (id->value == "push" || id->value == "append") {
+            expr(call->function, sc);
+            if (argTypes.size() != 2) {
+                addError(call->token, id->value + "() expects 2 arguments, got " + std::to_string(argTypes.size()),
+                         "pass (list, element)");
+                return std::make_shared<ListType>(getAny());
+            }
+            if (auto lt = std::dynamic_pointer_cast<ListType>(argTypes[0])) {
+                if (lt->elem() == getNever()) {
+                    auto refined = std::make_shared<ListType>(argTypes[1]);
+                    if (auto targetId = std::dynamic_pointer_cast<ast::Identifier>(call->arguments[0])) {
+                        if (auto sym = sc->lookupLocalChain(targetId->value)) {
+                            sym->typ = refined;
+                            sym->declared = refined;
+                            types_[call->arguments[0].get()] = refined;
+                        }
+                    }
+                    return refined;
+                }
+                if (!assignable(lt->elem(), argTypes[1])) {
+                    addError(call->token, "cannot push " + argTypes[1]->toString() + " into " + lt->toString(),
+                             "element type must match list type");
+                }
+                return lt;
+            }
+            if (!isEscapeHatch(argTypes[0])) {
+                addError(call->token, id->value + "() first argument must be list, got " + argTypes[0]->toString(),
+                         "pass a list");
+            }
+            return std::make_shared<ListType>(getAny());
+        }
+        if (id->value == "pop") {
+            expr(call->function, sc);
+            if (argTypes.size() != 1) {
+                addError(call->token, "pop() expects 1 argument, got " + std::to_string(argTypes.size()),
+                         "pass a list");
+                return getAny();
+            }
+            if (auto lt = std::dynamic_pointer_cast<ListType>(argTypes[0])) {
+                return lt->elem();
+            }
+            if (!isEscapeHatch(argTypes[0])) {
+                addError(call->token, "pop() requires a list, got " + argTypes[0]->toString(), "pass a list");
+            }
+            return getAny();
+        }
+        if (id->value == "keys" || id->value == "values") {
+            expr(call->function, sc);
+            if (argTypes.size() != 1) {
+                addError(call->token, id->value + "() expects 1 argument, got " + std::to_string(argTypes.size()),
+                         "pass a map or list");
+                return std::make_shared<ListType>(getAny());
+            }
+            if (auto mt = std::dynamic_pointer_cast<MapType>(argTypes[0])) {
+                return std::make_shared<ListType>(id->value == "keys" ? mt->key() : mt->val());
+            }
+            if (auto lt = std::dynamic_pointer_cast<ListType>(argTypes[0])) {
+                return std::make_shared<ListType>(id->value == "keys" ? getInt() : lt->elem());
+            }
+            return std::make_shared<ListType>(getAny());
+        }
+        if (id->value == "range") {
+            expr(call->function, sc);
+            if (argTypes.empty() || argTypes.size() > 3) {
+                addError(call->token, "range() expects 1-3 int arguments, got " + std::to_string(argTypes.size()),
+                         "use range(end), range(start, end), or range(start, end, step)");
+            }
+            for (size_t i = 0; i < argTypes.size(); ++i) {
+                if (argTypes[i] != getInt() && !isEscapeHatch(argTypes[i])) {
+                    addError(call->token, "range() argument " + std::to_string(i + 1) +
+                             " must be int, got " + argTypes[i]->toString(), "use integers");
+                }
+            }
+            return std::make_shared<ListType>(getInt());
+        }
+
+        auto fnT = expr(call->function, sc);
+        if (std::dynamic_pointer_cast<ModuleType>(fnT)) {
+            const auto& gb = globalBuiltins();
+            auto itGlob = gb.find(id->value);
+            if (itGlob != gb.end() && itGlob->second) {
+                fnT = itGlob->second;
             }
         }
-        return f->ret ? f->ret : getVoid();
+        std::vector<std::pair<std::string, TypePtr>> kwTypes;
+        for (const auto& pair : call->kwargs) {
+            kwTypes.emplace_back(pair.first, typeOf(pair.second));
+        }
+        return checkCallableInvocation(fnT, argTypes, kwTypes, call->token, id->value);
     }
-    if (auto s = std::dynamic_pointer_cast<StructType>(fnT)) {
-        return s;
+
+    auto fnT = expr(call->function, sc);
+    std::vector<TypePtr> argTypes;
+    argTypes.reserve(call->arguments.size());
+    for (const auto& arg : call->arguments) {
+        argTypes.push_back(expr(arg, sc));
     }
-    if (auto ov = std::dynamic_pointer_cast<Overloads>(fnT)) {
-        if (!ov->sigs.empty() && ov->sigs[0]->ret) return ov->sigs[0]->ret;
+    std::vector<std::pair<std::string, TypePtr>> kwTypes;
+    for (const auto& pair : call->kwargs) {
+        kwTypes.emplace_back(pair.first, expr(pair.second, sc));
     }
-    return getJSON();
+    return checkCallableInvocation(fnT, argTypes, kwTypes, call->token);
+}
+
+TypePtr Checker::evalPipe(const std::shared_ptr<ast::PipeExpression>& pipe, const std::shared_ptr<Scope>& sc) {
+    auto leftT = expr(pipe->left, sc);
+    if (!pipe->right) return getInvalid();
+    if (auto call = std::dynamic_pointer_cast<ast::CallExpression>(pipe->right)) {
+        auto fnT = expr(call->function, sc);
+        std::vector<TypePtr> argTypes;
+        argTypes.push_back(leftT);
+        for (const auto& arg : call->arguments) {
+            argTypes.push_back(expr(arg, sc));
+        }
+        std::vector<std::pair<std::string, TypePtr>> kwTypes;
+        for (const auto& pair : call->kwargs) {
+            kwTypes.emplace_back(pair.first, expr(pair.second, sc));
+        }
+        auto resT = checkCallableInvocation(fnT, argTypes, kwTypes, pipe->token,
+                                          call->function ? call->function->tokenLiteral() : "");
+        types_[pipe->right.get()] = resT;
+        return resT;
+    }
+    auto fnT = expr(pipe->right, sc);
+    return checkCallableInvocation(fnT, {leftT}, {}, pipe->token, pipe->right->tokenLiteral());
+}
+
+TypePtr Checker::evalLambda(const std::shared_ptr<ast::LambdaExpression>& lam, const std::shared_ptr<Scope>& sc) {
+    auto inner = std::make_shared<Scope>(sc);
+    auto ft = std::make_shared<FuncType>();
+    for (const auto& p : lam->params) {
+        auto pType = p->typeAnnotation ? resolve(p->typeAnnotation) : getAny();
+        Param param;
+        param.name = p->name;
+        param.type = pType;
+        param.optional = (p->defaultValue != nullptr);
+        ft->params.push_back(param);
+
+        auto sym = std::make_shared<Symbol>();
+        sym->kind = SymKind::Param;
+        sym->typ = pType;
+        sym->declared = pType;
+        inner->syms[p->name] = sym;
+    }
+    ft->ret = lam->body ? expr(lam->body, inner) : getVoid();
+    return ft;
+}
+
+TypePtr Checker::evalStructInstantiation(const std::shared_ptr<ast::StructInstantiation>& si,
+                                         const std::shared_ptr<Scope>& sc) {
+    std::vector<TypePtr> argTypes;
+    argTypes.reserve(si->args.size());
+    for (const auto& a : si->args) {
+        argTypes.push_back(expr(a, sc));
+    }
+    auto it = structs_.find(si->name);
+    if (it == structs_.end()) {
+        addError(si->token, "unknown struct or class '" + si->name + "'", "declare it before instantiating");
+        return getInvalid();
+    }
+    checkStructConstruction(it->second, argTypes, si->token);
+    return it->second;
 }
 
 } // namespace ulang::typecheck

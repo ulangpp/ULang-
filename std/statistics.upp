@@ -1,7 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/statistics.al - Descriptive statistics, central tendency & dispersion
+// std/statistics.upp - Descriptive statistics, central tendency & dispersion
+
+use std.math
 
 pub func mean(data: list[float]) -> float {
     total := 0.0
@@ -46,6 +48,55 @@ pub func pvariance(data: list[float]) -> float {
     return sqSum / float(count)
 }
 
+pub func stdev(data: list[float]) -> float {
+    return math.sqrt(variance(data))
+}
+
+pub func pstdev(data: list[float]) -> float {
+    return math.sqrt(pvariance(data))
+}
+
 pub func median(data: list[float]) -> float {
-    return mean(data)
+    n := len(data)
+    if n == 0 {
+        return 0.0
+    }
+    sorted: list[float] = []
+    for x in data {
+        push(sorted, x)
+    }
+    for i in 1..n {
+        key := sorted[i]
+        j := i - 1
+        while j >= 0 and sorted[j] > key {
+            sorted[j + 1] = sorted[j]
+            j = j - 1
+        }
+        sorted[j + 1] = key
+    }
+    mid := n / 2
+    if (n % 2) == 1 {
+        return sorted[mid]
+    }
+    return (sorted[mid - 1] + sorted[mid]) / 2.0
+}
+
+pub func min_val(data: list[float]) -> float {
+    n := len(data)
+    if n == 0 { return 0.0 }
+    best := data[0]
+    for i in 1..n {
+        if data[i] < best { best = data[i] }
+    }
+    return best
+}
+
+pub func max_val(data: list[float]) -> float {
+    n := len(data)
+    if n == 0 { return 0.0 }
+    best := data[0]
+    for i in 1..n {
+        if data[i] > best { best = data[i] }
+    }
+    return best
 }

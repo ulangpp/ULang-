@@ -1,14 +1,18 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/tempfile.al - Temporary files and directory creation
+// std/tempfile.upp - Temporary files and directory helpers
 
-use std.io
+use std.env
 
 pub func gettempdir() -> string {
-    return io.temp_dir()
+    t := env.get_env("TEMP")
+    if t != "" { return t }
+    t2 := env.get_env("TMP")
+    if t2 != "" { return t2 }
+    return "/tmp"
 }
 
 pub func mktemp(suffix: string) -> string {
-    return io.temp_file()
+    return gettempdir() + "\\ulang_tmp" + suffix
 }

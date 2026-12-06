@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 14: Complex collections - nested maps/lists, deep operations, and data structures.
 
 // 1. Nested list operations

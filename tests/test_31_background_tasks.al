@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 31: Background tasks (@ba) - timeout, result handling, and async execution.
 
 // 1. Simple background task

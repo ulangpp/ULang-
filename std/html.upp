@@ -1,12 +1,32 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/html.al - HTML Entity escape & unescape
+// std/html.upp - HTML Entity Escape & Unescape
+
+use std.string
 
 pub func escape(s: string) -> string {
-    return s
+    out := ""
+    n := string.length(s)
+    for i in 0..n {
+        c := s[i]
+        if c == 38 { out = out + "&amp;" }
+        elif c == 60 { out = out + "&lt;" }
+        elif c == 62 { out = out + "&gt;" }
+        elif c == 34 { out = out + "&quot;" }
+        elif c == 39 { out = out + "&#39;" }
+        else { out = out + string.from_code_point(c) }
+    }
+    return out
 }
 
 pub func unescape(s: string) -> string {
-    return s
+    res := string.replace(s, "&lt;", "<")
+    res = string.replace(res, "&gt;", ">")
+    res = string.replace(res, "&quot;", "\"")
+    res = string.replace(res, "&#39;", "'")
+    res = string.replace(res, "&#x27;", "'")
+    res = string.replace(res, "&apos;", "'")
+    res = string.replace(res, "&amp;", "&")
+    return res
 }

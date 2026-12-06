@@ -1,7 +1,7 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// Full lexical scanner for Pawl.  Faithful C++17 port of pkg/lexer/lexer.go.
+// Full lexical scanner for ULang++.
 
 #pragma once
 

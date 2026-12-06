@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 73: Stream pipes - >>, >!, >>>, and stream transformations.
 
 // 1. Basic stream simulation

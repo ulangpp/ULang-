@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 24: Encryption and decryption - AES, symmetric encryption, key management.
 
 use std.crypto

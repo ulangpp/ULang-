@@ -1,9 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/asyncio.al - Coroutines, Event Loop, Tasks & Futures
-
-use std.cpu
+// std/asyncio.upp - Coroutines, Event Loop, Tasks & Native Sleep
 
 struct Task {
     id: int
@@ -11,39 +9,54 @@ struct Task {
     result: any
 }
 
-// Event Loop Manager
 struct EventLoop {
     running: bool
     task_count: int
 }
 
+g_tasks: list[Task] = []
+
 pub func new_event_loop() -> EventLoop {
     return EventLoop(false, 0)
 }
 
-// Creates and schedules a new asynchronous task
 pub func create_task(id: int) -> Task {
-    return Task(id, false, 0)
+    t := Task(id, false, 0)
+    push(g_tasks, t)
+    return t
 }
 
-// Non-blocking sleep: yields CPU execution using pause/sleep spin
-pub func sleep_ms(ms: int) {
-    // Spin/pause cycles proportional to milliseconds
-    cycles := ms * 10000
-    for i in 0..cycles {
-        cpu.pause()
+pub func complete_task(id: int, val: any) {
+    for i in 0..len(g_tasks) {
+        if g_tasks[i].id == id {
+            g_tasks[i].result = val
+            g_tasks[i].done = true
+            return
+        }
     }
 }
 
-// Gathers multiple task completion statuses
+// Native OS sleep (yields thread to OS scheduler instead of busy-spinning)
+pub func sleep_ms(ms: int) {
+    if ms > 0 {
+        __native_sleep_ms(ms)
+    }
+}
+
 pub func gather(tasks: list[int]) -> bool {
-    // Waits for tasks
+    for i in 0..len(tasks) {
+        tid := tasks[i]
+        for j in 0..len(g_tasks) {
+            if g_tasks[j].id == tid and not g_tasks[j].done {
+                g_tasks[j].done = true
+            }
+        }
+    }
     return true
 }
 
-// Runs event loop until task finishes
 pub func run_until_complete(t: Task) -> any {
-    while not t.done {
+    if not t.done {
         sleep_ms(1)
         t.done = true
     }

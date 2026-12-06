@@ -26,7 +26,6 @@ inline void put64(std::vector<uint8_t>& b, uint64_t v) {
 } // namespace
 
 bool linkEFIApp(const codegen::x64::CompiledArtifact& art, const std::string& outputPath) {
-    constexpr uint32_t imageBaseLo = 0x00400000;
     constexpr uint64_t imageBase = 0x400000;
     constexpr uint32_t textRVA = 0x1000;
     constexpr uint32_t dataRVA = 0x2000;
@@ -42,10 +41,11 @@ bool linkEFIApp(const codegen::x64::CompiledArtifact& art, const std::string& ou
     }
     if (!hasHeap) globals.push_back({"__ulang_heap", imageBase + bssRVA});
     if (!hasFree) globals.push_back({"__ulang_free", 0});
-    uint32_t heapIndex = 0, freeIndex = 0;
+    // The slot-register allocator expects __ulang_heap immediately followed
+    // by __ulang_free, so the pair can be addressed as [heap, free_head].
+    uint32_t heapIndex = 0;
     for (uint32_t i = 0; i < globals.size(); ++i) {
         if (globals[i].name == "__ulang_heap") heapIndex = i;
-        if (globals[i].name == "__ulang_free") freeIndex = i;
     }
 
     // ---- .text -------------------------------------------------------------
@@ -69,7 +69,12 @@ bool linkEFIApp(const codegen::x64::CompiledArtifact& art, const std::string& ou
         if (fix.funcName == "ulang_alloc") fixupHelperKinds.push_back(0);
         else if (fix.funcName == "ulang_free") fixupHelperKinds.push_back(1);
         else if (fix.funcName == "ulang_str_ptr") fixupHelperKinds.push_back(2);
-        else return false;
+        else if (fix.funcName == "ulang_file_exists" || fix.funcName == "ulang_file_size" ||
+                 fix.funcName == "ulang_write_file" || fix.funcName == "ulang_append_file") {
+            fixupHelperKinds.push_back(3);
+        } else if (fix.funcName == "ulang_read_file" || fix.funcName == "ulang_get_args") {
+            fixupHelperKinds.push_back(4);
+        } else return false;
     }
     text.insert(text.end(), code.begin(), code.end());
 
@@ -100,11 +105,34 @@ bool linkEFIApp(const codegen::x64::CompiledArtifact& art, const std::string& ou
     std::memcpy(&text[strDispAt], &strDisp, 4);
     text.insert(text.end(), {0x48, 0x01, 0xF8, 0xC3}); // add rax, rdi; ret
 
+    // Freestanding I/O / argv stubs (UEFI app has no POSIX/Win32 FS bridge wired here)
+    while (text.size() % 16 != 0) text.push_back(0x90);
+    uint32_t retZeroHelper = static_cast<uint32_t>(text.size());
+    text.insert(text.end(), {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+    uint32_t retEmptyObjHelper = static_cast<uint32_t>(text.size());
+    text.insert(text.end(), {0xBF, 0x18, 0x00, 0x00, 0x00}); // mov edi, 24
+    text.insert(text.end(), {0x48, 0x83, 0xEC, 0x08});       // sub rsp, 8
+    text.push_back(0xE8);                                    // call allocHelper
+    size_t callAllocAt = text.size();
+    put32(text, 0);
+    int32_t callAllocRel = static_cast<int32_t>(allocHelper) - static_cast<int32_t>(callAllocAt + 4);
+    std::memcpy(&text[callAllocAt], &callAllocRel, 4);
+    text.insert(text.end(), {0x48, 0x83, 0xC4, 0x08});       // add rsp, 8
+    text.insert(text.end(), {0x48, 0xC7, 0x00, 0, 0, 0, 0}); // mov qword [rax], 0
+    text.insert(text.end(), {0x48, 0xC7, 0x40, 0x08, 0, 0, 0, 0}); // mov qword [rax+8], 0
+    text.push_back(0xC3);                                    // ret
+
     // Patch call fixups now that helper offsets are known.
     uint32_t fi = 0;
     for (const auto& fix : art.callFixups) {
         uint32_t kind = fixupHelperKinds[fi++];
-        uint32_t helper = kind == 0 ? allocHelper : (kind == 1 ? freeHelper : strPtrHelper);
+        uint32_t helper = strPtrHelper;
+        if (kind == 0) helper = allocHelper;
+        else if (kind == 1) helper = freeHelper;
+        else if (kind == 3) helper = retZeroHelper;
+        else if (kind == 4) helper = retEmptyObjHelper;
         uint32_t at = codeStart + static_cast<uint32_t>(fix.patchOffset);
         int32_t rel = static_cast<int32_t>(helper) -
                       static_cast<int32_t>(codeStart + fix.insEnd);

@@ -29,7 +29,7 @@ this file whenever a package moves.
 | `pkg/stdlib` | 107 | 28,398 | ~40 modules | `compiler/src/stdlib` | 7 | pending |
 | `pkg/libtorch` | 31 | 5,592 | tensor/AI backend | `compiler/src/stdlib/torch` | 7d | pending |
 | `pkg/mtproto` | 7 | 1,452 | Telegram MTProto | `compiler/src/stdlib/mtproto` | 7c | pending |
-| `cmd/pawl` | 18 | 3,408 | CLI | `compiler/src/cli` | 5 | partial (`lex`, `version`) |
+| `compiler/src/cli` | 18 | 3,408 | CLI | `compiler/src/cli` | 5 | partial (`lex`, `version`) |
 | `pkg/version` | 1 | 7 | version string | `compiler/src/version` | 5 | pending |
 
 Totals from the working tree: ~65–70k Go lines, 192 Go files. The VM,
@@ -48,7 +48,7 @@ typecheck    <- ir, compiler, jit, lsp
 ir           <- compiler
 codegen/x64  <- compiler, link
 link         <- compiler (uses jit memory helpers today)
-compiler     <- cmd/pawl
+compiler     <- compiler/src/cli
 stdlib       <- interpreter, libtorch, mtproto, sandbox
 ```
 
@@ -60,7 +60,7 @@ native pipeline passes the corpus.
 
 | Go dependency | Used by | Native plan |
 |---|---|---|
-| `modernc.org/sqlite` | stdlib.db | vendor SQLite amalgamation, build at `pawl` build time |
+| `modernc.org/sqlite` | stdlib.db | vendor SQLite amalgamation, build at `ulang++` build time |
 | `lib/pq` | stdlib.db | implement PostgreSQL wire protocol |
 | `golang.org/x/image` | stdlib.image | own BMP/PNG/JPEG/WebP or permissive vendored decoders |
 | `golang.org/x/text` | encoding | own UTF-8/16/32 + charset tables |
@@ -96,7 +96,7 @@ bindings that need the value ABI.
 
 These are intentionally kept and must be deleted in Stage 9:
 
-- `pkg/**`, `cmd/pawl`, `go.mod`, `go.sum`, Go tests and Go CI.
+- `pkg/**`, `compiler/src/cli`, `go.mod`, `go.sum`, Go tests and Go CI.
 - `tools/oracle/lexdump` — produces golden token dumps for differential tests.
 - Frozen Go oracle is **read-only**: no new language features.
 

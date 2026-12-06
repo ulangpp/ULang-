@@ -17,39 +17,42 @@ jobs:
         include:
           - os: linux
             arch: amd64
-            bin: pawl
-          - os: linux
-            arch: arm64
-            bin: pawl
+            bin: ulang++
           - os: windows
             arch: amd64
-            bin: pawl.exe
+            bin: ulang++.exe
 
     steps:
       - name: Check out code
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27'
-          cache: true
-
-      - name: Build Binary
-        env:
-          GOOS: ${{ matrix.os }}
-          GOARCH: ${{ matrix.arch }}
+      - name: Build Binary (Linux)
+        if: matrix.os == 'linux'
         run: |
-          OUTPUT="dist/pawl-${{ matrix.os }}-${{ matrix.arch }}"
-          mkdir -p dist
-          go build -ldflags="-s -w" -o "${OUTPUT}/${{ matrix.bin }}" ./cmd/pawl
+          OUTPUT="dist/ulang++-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "${OUTPUT}"
+          g++ -std=c++17 -O2 -Icompiler/src \
+            $(find compiler/src -name '*.cpp' ! -path '*/runtime/*' ! -name 'main_runner.cpp') \
+            -o "${OUTPUT}/${{ matrix.bin }}"
           cd dist
-          tar -czf "pawl-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" "pawl-${{ matrix.os }}-${{ matrix.arch }}"
+          tar -czf "ulang++-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" "ulang++-${{ matrix.os }}-${{ matrix.arch }}"
+
+      - name: Build Binary (Windows)
+        if: matrix.os == 'windows'
+        run: |
+          sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+          OUTPUT="dist/ulang++-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "${OUTPUT}"
+          x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -Icompiler/src \
+            $(find compiler/src -name '*.cpp' ! -path '*/runtime/*' ! -name 'main_runner.cpp') \
+            -o "${OUTPUT}/${{ matrix.bin }}"
+          cd dist
+          tar -czf "ulang++-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" "ulang++-${{ matrix.os }}-${{ matrix.arch }}"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pawl-${{ matrix.os }}-${{ matrix.arch }}
+          name: ulang++-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.tar.gz
 
   release:

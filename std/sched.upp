@@ -1,23 +1,64 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/sched.al - Task priorities, timer scheduling & execution queues
+// std/sched.upp - Priority-ordered Event Scheduler
 
 struct ScheduledEvent {
     id: int
     delay_ms: int
     priority: int
+    active: bool
+}
+
+struct Scheduler {
+    events: list[ScheduledEvent]
+}
+
+pub func new_scheduler() -> Scheduler {
+    evs: list[ScheduledEvent] = []
+    return Scheduler(evs)
 }
 
 pub func enter(delay: int, priority: int, id: int) -> ScheduledEvent {
-    return ScheduledEvent(id, delay, priority)
+    return ScheduledEvent(id, delay, priority, true)
+}
+
+pub func schedule(s: Scheduler, delay: int, priority: int, id: int) -> ScheduledEvent {
+    ev := ScheduledEvent(id, delay, priority, true)
+    push(s.events, ev)
+    return ev
 }
 
 pub func cancel(event: ScheduledEvent) -> bool {
+    event.active = false
     event.id = -1
     return true
 }
 
-pub func run_pending() -> int {
-    return 0
+// Pops and returns the id of the highest-priority (lowest priority number, then lowest delay) active event, or -1
+pub func next_event(s: Scheduler) -> int {
+    best_idx := -1
+    for i in 0..len(s.events) {
+        ev := s.events[i]
+        if not ev.active { continue }
+        if best_idx < 0 {
+            best_idx = i
+        } else {
+            best := s.events[best_idx]
+            if ev.priority < best.priority or (ev.priority == best.priority and ev.delay_ms < best.delay_ms) {
+                best_idx = i
+            }
+        }
+    }
+    if best_idx < 0 { return -1 }
+    s.events[best_idx].active = false
+    return s.events[best_idx].id
+}
+
+pub func pending_count(s: Scheduler) -> int {
+    cnt := 0
+    for ev in s.events {
+        if ev.active { cnt = cnt + 1 }
+    }
+    return cnt
 }

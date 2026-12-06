@@ -1,6 +1,6 @@
 # Standard Library Reference (Stdlib)
 
-The Pawl Standard Library provides built-in modules designed for high-performance system automation, networking, cryptography, formats, I/O, audio/GUI, and machine learning.
+The ULang++ Standard Library provides built-in modules designed for high-performance system automation, networking, cryptography, formats, I/O, audio/GUI, and machine learning.
 
 > 📘 **Looking for comprehensive guides and usage examples?**  
 > See the [**English Handbook**](handbook_EN.md) or [**Русская методичка**](handbook_RU.md) for conceptual explanations, architectural patterns, and real-world examples.
@@ -18,7 +18,7 @@ The Pawl Standard Library provides built-in modules designed for high-performanc
 
 Import a module with `use std.<name>;`, then call its members through the module namespace:
 
-```pawl
+```ulang++
 use std.io
 
 text := io.read_file("input.txt")
@@ -115,7 +115,7 @@ Comprehensive text encoding/decoding module supporting all major character sets 
 
 ### `marshal`
 
-Binary object serialization for fast, compact data interchange and caching of arbitrary Pawl values (null, bool, int, float, string, blob, list, map, error).
+Binary object serialization for fast, compact data interchange and caching of arbitrary ULang++ values (null, bool, int, float, string, blob, list, map, error).
 
 | Member | Signature |
 | --- | --- |
@@ -309,7 +309,7 @@ Unified high-performance machine learning and multidimensional tensor framework.
 | `libtorch.is_cuda` | `(Tensor)->bool` | Returns true if tensor resides on GPU |
 | `libtorch.save` | `(Tensor,string)->bool` | Serializes tensor to binary file |
 | `libtorch.load` | `(string)->Tensor` | Deserializes tensor from file |
-| `libtorch.to_list` | `(Tensor)->list[any]` | Converts tensor to nested Pawl list |
+| `libtorch.to_list` | `(Tensor)->list[any]` | Converts tensor to nested ULang++ list |
 | `libtorch.item` | `(Tensor)->float` | Extracts scalar value from 0-dim tensor |
 | `libtorch.shape` | `(Tensor)->list[int]` | Returns tensor shape dimensions |
 | `libtorch.dim` | `(Tensor)->int` | Returns number of tensor dimensions (rank) |
@@ -317,8 +317,8 @@ Unified high-performance machine learning and multidimensional tensor framework.
 | `libtorch.clone` | `(Tensor)->Tensor` | Deep copy of tensor data |
 
 #### Tensor Method Syntax
-Tensors in Pawl support chained OOP method call syntax:
-```pawl
+Tensors in ULang++ support chained OOP method call syntax:
+```ulang++
 use std.libtorch
 
 // Model training step with OOP tensor methods
@@ -469,7 +469,7 @@ Dynamic native shared library loading, C/C++ runtime compilation, and pointer me
 - Windows dynamically loads `.dll` libraries (Win32 API, Raylib, C/C++ DLLs).
 - Unix/Linux dynamically loads `.so` / `.dylib` shared libraries and plugins.
 - `ffi.compile` and `ffi.compile_file` compile C/C++ code into native shared libraries on the fly.
-- `ffi.build_native_dll` compiles Pawl source code into pure native PE DLLs.
+- `ffi.build_native_dll` compiles ULang++ source code into pure native PE DLLs.
 - Pointer operations (`c_str`, `utf16_str`, `alloc_ptr`, `copy_to_ptr`, `read_from_ptr`, `free`) allow zero-overhead buffer interchange with native libraries.
 
 | Member | Signature |
@@ -492,7 +492,7 @@ Dynamic native shared library loading, C/C++ runtime compilation, and pointer me
 
 `ffi.compile` compiles C/C++ source code dynamically at runtime into a native shared library (.dll / .so) and returns the library path.
 `ffi.compile_file` compiles a `.c` or `.cpp` file directly into a native shared library.
-`ffi.load_embedded` loads a native library that was packed into the program with `pawl build --embed` or native resource flags. The library is extracted to a temporary directory and loaded dynamically.
+`ffi.load_embedded` loads a native library that was packed into the program with `ulang++ build --embed` or native resource flags. The library is extracted to a temporary directory and loaded dynamically.
 
 ### `mem`
 
@@ -536,7 +536,7 @@ process. Trusted code only.
 The readers take the address and an optional offset, the writers the address,
 the value and an optional offset.
 
-```pawl
+```ulang++
 use std.mem
 addr := mem.alloc(8)
 mem.write_u32(addr, 305419896)
@@ -583,7 +583,7 @@ the module stays independent of the API schema.
 
 The members that open a connection need the network capability of the runtime.
 
-```pawl
+```ulang++
 use std.mtproto
 use std.crypto
 
@@ -830,7 +830,7 @@ serving with `router.serve(port)`. The returned `HTTPServer` exposes `port` and
 `close()`. `http.http_serve(port, handler)` remains available for single-handler
 servers.
 
-```pawl
+```ulang++
 use std.http
 
 router := http.router()
@@ -894,12 +894,12 @@ like `websocket_connect`; callers should migrate to the newer name.
 The legacy `websocket_frame_read` and `websocket_frame_write` helpers remain
 unsupported; use `websocket_receive` and `websocket_send` with a connection ID.
 
-```pawl
+```ulang++
 use std.urllib2
 
-parts := urllib2.parse("https://example.com/search?q=pawl")
+parts := urllib2.parse("https://example.com/search?q=ulang++")
 query: string = string(parts["query"])
-encoded: string = urllib2.urlencode({"q": "Pawl language", "page": "1"})
+encoded: string = urllib2.urlencode({"q": "ULang++ language", "page": "1"})
 response := urllib2.get("https://example.com/search?" + encoded)
 println(response["status"])
 println(response["body"])
@@ -1164,7 +1164,7 @@ Fast seedable pseudo-random number generator for games, graphics, procedural gen
 
 ### Error Handling & Inspection
 
-Errors in Pawl are first-class inspectable objects (`error` type) providing typed categories, standard error codes, and UTC timestamps:
+Errors in ULang++ are first-class inspectable objects (`error` type) providing typed categories, standard error codes, and UTC timestamps:
 
 | Category | Code | Description |
 | --- | --- | --- |
@@ -1197,7 +1197,7 @@ The following immutable built-in variables are always available globally:
 | `__dirname__` | `string` | Alias for `__dir__`. |
 | `__name__` | `string` | `"__main__"` when executing the top-level script, or the module path when imported. |
 | `__line__` | `int` | Current 1-based source code line number where the identifier appears. |
-| `__version__` | `string` | Pawl runtime and toolchain version (e.g. `"1.7.9"`). |
+| `__version__` | `string` | ULang++ runtime and toolchain version (e.g. `"1.7.9"`). |
 | `__column__` | `int` | Current 1-based source column where the identifier appears. |
 | `__os__` | `string` | Operating system (`runtime.GOOS`). |
 | `__arch__` | `string` | Target architecture (`runtime.GOARCH`). |
@@ -1422,5 +1422,5 @@ itself, so it is not a way around the policy, but it is still low level code.
 The members of `mtproto` that open a connection need the network capability;
 the rest of the module works without any grant.
 
-Denied operations return Pawl error code `403`, unwrap to
-`os.ErrPermission` in Go, and are handled by `io.is_permission_error` in Pawl.
+Denied operations return ULang++ error code `403`, unwrap to
+`os.ErrPermission` in Go, and are handled by `io.is_permission_error` in ULang++.

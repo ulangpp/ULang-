@@ -1,12 +1,14 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/lzma.al - LZMA / XZ compression interface
+// std/lzma.upp - LZSS Dictionary Compression & Decompression
+
+use std.zstd
 
 pub func compress(data: string) -> string {
-    return data
+    return zstd.compress(data)
 }
 
 pub func decompress(data: string) -> string {
-    return data
+    return zstd.decompress(data)
 }

@@ -1,21 +1,101 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/urllib2.al - HTTP Client, Request/Response & URL handling
+// std/urllib2.upp - RFC 3986 URL Parsing, Percent-Encoding & Decoding
 
-struct Response {
-    status_code: int
-    body: string
+use std.string
+
+struct URLParts {
+    scheme: string
+    host: string
+    port: int
+    path: string
+    query: string
 }
 
-pub func urlopen(url: string) -> Response {
-    return Response(200, "OK")
+func is_unreserved(c: int) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or
+           (c >= 48 and c <= 57) or c == 45 or c == 95 or c == 46 or c == 126
+}
+
+func hex_char(n: int) -> string {
+    h := "0123456789ABCDEF"
+    return string.char_at(h, n % 16)
+}
+
+func hex_val(c: int) -> int {
+    if c >= 48 and c <= 57 { return c - 48 }
+    if c >= 65 and c <= 70 { return c - 55 }
+    if c >= 97 and c <= 102 { return c - 87 }
+    return -1
 }
 
 pub func quote(s: string) -> string {
-    return s
+    n := string.length(s)
+    out := ""
+    for i in 0..n {
+        c := s[i]
+        if is_unreserved(c) {
+            out = out + string.from_code_point(c)
+        } else {
+            out = out + "%" + hex_char(c / 16) + hex_char(c % 16)
+        }
+    }
+    return out
 }
 
 pub func unquote(s: string) -> string {
-    return s
+    n := string.length(s)
+    out := ""
+    i := 0
+    while i < n {
+        c := s[i]
+        if c == 37 and i + 2 < n { // '%'
+            hi := hex_val(s[i + 1])
+            lo := hex_val(s[i + 2])
+            if hi >= 0 and lo >= 0 {
+                out = out + string.from_code_point(hi * 16 + lo)
+                i = i + 3
+                continue
+            }
+        }
+        if c == 43 { // '+'
+            out = out + " "
+        } else {
+            out = out + string.from_code_point(c)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+pub func parse_url(url: string) -> URLParts {
+    scheme := ""
+    rest := url
+    sc_idx := string.index_of(url, "://")
+    if sc_idx >= 0 {
+        scheme = string.substring(url, 0, sc_idx)
+        rest = string.substring(url, sc_idx + 3, string.length(url) - sc_idx - 3)
+    }
+    query := ""
+    q_idx := string.index_of(rest, "?")
+    if q_idx >= 0 {
+        query = string.substring(rest, q_idx + 1, string.length(rest) - q_idx - 1)
+        rest = string.substring(rest, 0, q_idx)
+    }
+    path := "/"
+    host_port := rest
+    sl_idx := string.index_of(rest, "/")
+    if sl_idx >= 0 {
+        host_port = string.substring(rest, 0, sl_idx)
+        path = string.substring(rest, sl_idx, string.length(rest) - sl_idx)
+    }
+    host := host_port
+    port := 0
+    col_idx := string.index_of(host_port, ":")
+    if col_idx >= 0 {
+        host = string.substring(host_port, 0, col_idx)
+        port = int(string.substring(host_port, col_idx + 1, string.length(host_port) - col_idx - 1))
+    }
+    return URLParts(scheme, host, port, path, query)
 }

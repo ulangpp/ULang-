@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 75: Functional pipes - |> chaining and functional composition.
 
 // 1. Basic pipe chaining

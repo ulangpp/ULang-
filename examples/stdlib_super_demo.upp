@@ -1,8 +1,8 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ==============================================================================
-// Pawl Lang: Комплексная демонстрация стандартных библиотек
+// ULang++: Комплексная демонстрация стандартных библиотек
 // ==============================================================================
 
 use std.re
@@ -27,7 +27,7 @@ ip_pattern := `\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`
 ip_addr: string = string(re.find(ip_pattern, log_line))
 println("IP адрес клиента: " + ip_addr)
 
-cleaned: string = re.replace(`\s+`, " ", "Pawl    Lang     Automation")
+cleaned: string = re.replace(`\s+`, " ", "ULang++    Lang     Automation")
 println("Нормализация пробелов: " + cleaned)
 
 // ------------------------------------------------------------------------------
@@ -36,7 +36,7 @@ println("Нормализация пробелов: " + cleaned)
 println("\n=== 2. std.archive ===")
 // Создадим тестовую папку и файл для архивации
 std.io.make_dir("demo_archive_tmp")
-std.io.write_file("demo_archive_tmp/notes.txt", "Pawl standard library is super fast!")
+std.io.write_file("demo_archive_tmp/notes.txt", "ULang++ standard library is super fast!")
 
 archive.zip_create("demo_archive_tmp", "demo.zip")
 entries := archive.list("demo.zip")

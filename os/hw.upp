@@ -1,0 +1,818 @@
+// Hardware Drivers: PIT, Serial COM1, CMOS RTC, CPUID, PCI, PS/2 Keyboard, Power
+use std.mem
+use std.cpu
+use std.string
+use bits
+
+g_hw_boot_tsc := 0
+g_hw_tsc_per_ms := 0
+g_hw_shift := 0
+g_hw_ctrl := 0
+g_hw_alt := 0
+g_hw_caps := 0
+g_hw_numlock := 1
+g_hw_keymap := 0 // 0=US, 1=RU, 2=UA
+g_hw_ext := 0
+g_hw_skip_e1 := 0
+
+// PS/2 Aux Mouse + Keyboard buffer state
+g_mouse_init_done := 0
+g_mouse_x := 512
+g_mouse_y := 384
+g_mouse_max_x := 1024
+g_mouse_max_y := 768
+g_mouse_btns := 0
+g_mouse_phase := 0
+g_mouse_b0 := 0
+g_mouse_b1 := 0
+g_hw_kbd_buf := 0
+g_hw_kbd_head := 0
+g_hw_kbd_tail := 0
+
+// Key event codes returned by hw_poll_key():
+//   0 = none
+//   1..127 = ASCII char (including 8=BS, 9=Tab, 10/13=Enter, 27=Esc)
+//   256 = Up, 257 = Down, 258 = Left, 259 = Right, 260 = Home, 261 = End, 262 = Del
+//   265 = F1, 266 = F2, 267 = F3, 268 = F4
+//   300+ch = Ctrl+letter (e.g. 303 = Ctrl+C, 312 = Ctrl+L, 319 = Ctrl+S, 324 = Ctrl+X)
+
+func hw_sleep_ms(ms: int) {
+    n := 0
+    while n < ms {
+        cpu.out8(67, 176)
+        cpu.out8(66, 169)
+        cpu.out8(66, 4)
+        cpu.out8(97, 0)
+        cpu.out8(97, 1)
+        guard := 0
+        while guard < 200000 {
+            st := cpu.in8(97)
+            if bits_test(st, 5) != 0 {
+                break
+            }
+            guard = guard + 1
+        }
+        n = n + 1
+    }
+}
+
+func hw_init_timer() {
+    t0 := cpu.rdtsc()
+    hw_sleep_ms(20)
+    t1 := cpu.rdtsc()
+    diff := t1 - t0
+    if diff <= 0 {
+        g_hw_tsc_per_ms = 2000000
+    } else {
+        g_hw_tsc_per_ms = diff / 20
+        if g_hw_tsc_per_ms < 10000 {
+            g_hw_tsc_per_ms = 1000000
+        }
+    }
+    g_hw_boot_tsc = t0
+}
+
+func hw_uptime_ms() -> int {
+    if g_hw_tsc_per_ms <= 0 {
+        return 0
+    }
+    now := cpu.rdtsc()
+    if now <= g_hw_boot_tsc {
+        return 0
+    }
+    return (now - g_hw_boot_tsc) / g_hw_tsc_per_ms
+}
+
+func hw_serial_init() {
+    cpu.out8(1016 + 1, 0) // Disable interrupts
+    cpu.out8(1016 + 3, 128) // Enable DLAB
+    cpu.out8(1016 + 0, 1) // 115200 baud lo
+    cpu.out8(1016 + 1, 0) // hi
+    cpu.out8(1016 + 3, 3) // 8N1
+    cpu.out8(1016 + 2, 199) // Enable FIFO
+    cpu.out8(1016 + 4, 11) // IRQs enabled, RTS/DSR set
+}
+
+func hw_serial_putc(ch: int) {
+    guard := 0
+    while guard < 10000 {
+        lsr := cpu.in8(1016 + 5)
+        if bits_test(lsr, 5) != 0 {
+            break
+        }
+        guard = guard + 1
+    }
+    cpu.out8(1016, ch % 256)
+}
+
+func hw_serial_has_rx() -> int {
+    lsr := cpu.in8(1016 + 5)
+    return bits_test(lsr, 0)
+}
+
+func hw_serial_getc() -> int {
+    return cpu.in8(1016)
+}
+
+func hw_beep(freq_hz: int, ms: int) {
+    if freq_hz < 20 {
+        return
+    }
+    div := 1193180 / freq_hz
+    cpu.out8(67, 182)
+    cpu.out8(66, div % 256)
+    cpu.out8(66, (div >> 8) % 256)
+    tmp := cpu.in8(97)
+    if bits_test(tmp, 0) == 0 or bits_test(tmp, 1) == 0 {
+        cpu.out8(97, bits_or(tmp, 3))
+    }
+    hw_sleep_ms(ms)
+    tmp2 := cpu.in8(97)
+    tmp2 = bits_clear(tmp2, 0)
+    tmp2 = bits_clear(tmp2, 1)
+    cpu.out8(97, tmp2)
+}
+
+// CMOS RTC
+func hw_rtc_read(reg: int) -> int {
+    cpu.out8(112, reg)
+    return cpu.in8(113)
+}
+
+func hw_bcd(v: int) -> int {
+    return ((v >> 4) * 10) + (v % 16)
+}
+
+func hw_rtc_wait_ready() {
+    g := 0
+    while g < 10000 {
+        cpu.out8(112, 10)
+        if bits_test(cpu.in8(113), 7) == 0 {
+            break
+        }
+        g = g + 1
+    }
+}
+
+func hw_two_digits(v: int) -> string {
+    if v < 10 {
+        return "0" + string(v)
+    }
+    return "" + string(v)
+}
+
+func hw_rtc_datetime_str() -> string {
+    hw_rtc_wait_ready()
+    sec := hw_rtc_read(0)
+    min := hw_rtc_read(2)
+    hr  := hw_rtc_read(4)
+    day := hw_rtc_read(7)
+    mon := hw_rtc_read(8)
+    yr  := hw_rtc_read(9)
+    regb := hw_rtc_read(11)
+    if bits_test(regb, 2) == 0 {
+        sec = hw_bcd(sec)
+        min = hw_bcd(min)
+        hr  = hw_bcd(bits_and(hr, 127))
+        day = hw_bcd(day)
+        mon = hw_bcd(mon)
+        yr  = hw_bcd(yr)
+    }
+    full_yr := 2000 + yr
+    return string(full_yr) + "-" + hw_two_digits(mon) + "-" + hw_two_digits(day) +
+           " " + hw_two_digits(hr) + ":" + hw_two_digits(min) + ":" + hw_two_digits(sec) + " UTC"
+}
+
+func hw_rtc_packed() -> int {
+    hw_rtc_wait_ready()
+    sec := hw_bcd(hw_rtc_read(0))
+    min := hw_bcd(hw_rtc_read(2))
+    hr  := hw_bcd(bits_and(hw_rtc_read(4), 127))
+    day := hw_bcd(hw_rtc_read(7))
+    mon := hw_bcd(hw_rtc_read(8))
+    yr  := hw_bcd(hw_rtc_read(9))
+    return (yr << 26) + (mon << 22) + (day << 17) + (hr << 12) + (min << 6) + sec
+}
+
+// CPUID helpers
+func hw_append_reg4(reg: int) -> string {
+    out := ""
+    i := 0
+    while i < 4 {
+        b := (reg >> (i * 8)) % 256
+        if b >= 32 and b < 127 {
+            out = out + string.from_code_point(b)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+func hw_cpu_vendor() -> string {
+    ebx := cpu.cpuid_ebx(0, 0)
+    edx := cpu.cpuid_edx(0, 0)
+    ecx := cpu.cpuid_ecx(0, 0)
+    return hw_append_reg4(ebx) + hw_append_reg4(edx) + hw_append_reg4(ecx)
+}
+
+func hw_cpu_brand() -> string {
+    max_ext := cpu.cpuid_eax(2147483648, 0)
+    if max_ext < 2147483652 {
+        return hw_cpu_vendor()
+    }
+    out := ""
+    leaf := 2147483650
+    while leaf <= 2147483652 {
+        out = out + hw_append_reg4(cpu.cpuid_eax(leaf, 0))
+        out = out + hw_append_reg4(cpu.cpuid_ebx(leaf, 0))
+        out = out + hw_append_reg4(cpu.cpuid_ecx(leaf, 0))
+        out = out + hw_append_reg4(cpu.cpuid_edx(leaf, 0))
+        leaf = leaf + 1
+    }
+    return string.trim(out)
+}
+
+// PCI Configuration Space (Mechanism #1: 0xCF8 / 0xCFC)
+func hw_pci_addr(bus: int, slot: int, pfn: int, off: int) -> int {
+    return 2147483648 + ((bus % 256) << 16) + ((slot % 32) << 11) + ((pfn % 8) << 8) + bits_and(off, 252)
+}
+
+func hw_pci_read32(bus: int, slot: int, pfn: int, off: int) -> int {
+    cpu.out32(3320, hw_pci_addr(bus, slot, pfn, off))
+    return cpu.in32(3324)
+}
+
+func hw_pci_write32(bus: int, slot: int, pfn: int, off: int, val: int) {
+    cpu.out32(3320, hw_pci_addr(bus, slot, pfn, off))
+    cpu.out32(3324, val)
+}
+
+func hw_pci_read16(bus: int, slot: int, pfn: int, off: int) -> int {
+    v := hw_pci_read32(bus, slot, pfn, off)
+    if bits_test(off, 1) != 0 {
+        return (v >> 16) % 65536
+    }
+    return v % 65536
+}
+
+func hw_pci_enable_bus_master(bus: int, slot: int, pfn: int) {
+    cmd := hw_pci_read32(bus, slot, pfn, 4)
+    // Set I/O space (bit 0), Memory space (bit 1), Bus Master (bit 2)
+    cmd = bits_or(cmd, 7)
+    hw_pci_write32(bus, slot, pfn, 4, cmd)
+}
+
+// Find PCI device by vendor & device ID; returns packed (1 << 24) | (bus << 16) | (slot << 8) | fn, or 0 if not found
+func hw_pci_find(vendor: int, dev: int) -> int {
+    bus := 0
+    while bus < 8 {
+        slot := 0
+        while slot < 32 {
+            vd := hw_pci_read32(bus, slot, 0, 0)
+            v := vd % 65536
+            if v != 65535 {
+                d := (vd >> 16) % 65536
+                if v == vendor and d == dev {
+                    return (1 << 24) + (bus << 16) + (slot << 8)
+                }
+                hdr := (hw_pci_read32(bus, slot, 0, 12) >> 16) % 256
+                if bits_test(hdr, 7) != 0 {
+                    pfn := 1
+                    while pfn < 8 {
+                        vd2 := hw_pci_read32(bus, slot, pfn, 0)
+                        v2 := vd2 % 65536
+                        d2 := (vd2 >> 16) % 65536
+                        if v2 == vendor and d2 == dev {
+                            return (1 << 24) + (bus << 16) + (slot << 8) + pfn
+                        }
+                        pfn = pfn + 1
+                    }
+                }
+            }
+            slot = slot + 1
+        }
+        bus = bus + 1
+    }
+    return 0
+}
+
+func hw_pci_class_name(cls: int, sub: int) -> string {
+    if cls == 1 and sub == 1 { return "IDE Controller" }
+    if cls == 1 and sub == 6 { return "SATA AHCI" }
+    if cls == 1 { return "Mass Storage" }
+    if cls == 2 and sub == 0 { return "Ethernet NIC" }
+    if cls == 2 { return "Network Controller" }
+    if cls == 3 { return "VGA Display" }
+    if cls == 4 { return "Multimedia" }
+    if cls == 6 and sub == 0 { return "Host Bridge" }
+    if cls == 6 and sub == 1 { return "ISA Bridge" }
+    if cls == 6 and sub == 4 { return "PCI-PCI Bridge" }
+    if cls == 6 { return "Bridge Device" }
+    if cls == 12 and sub == 3 { return "USB Controller" }
+    return "PCI Device"
+}
+
+// PS/2 Keyboard
+func hw_flush_kbd() {
+    g_hw_shift = 0
+    g_hw_ctrl = 0
+    g_hw_alt = 0
+    g_hw_caps = 0
+    g_hw_numlock = 1
+    g_hw_ext = 0
+    g_hw_skip_e1 = 0
+    g := 0
+    while g < 64 {
+        st := cpu.in8(100)
+        if bits_test(st, 0) == 0 {
+            break
+        }
+        cpu.in8(96)
+        g = g + 1
+    }
+}
+
+func hw_set_keymap(km: int) {
+    if km < 0 or km > 2 { km = 0 }
+    g_hw_keymap = km
+}
+func hw_get_keymap() -> int { return g_hw_keymap }
+func hw_keymap_name() -> string {
+    if g_hw_keymap == 1 { return "RU" }
+    if g_hw_keymap == 2 { return "UA" }
+    return "US"
+}
+func hw_cycle_keymap() -> int {
+    g_hw_keymap = (g_hw_keymap + 1) % 3
+    return g_hw_keymap
+}
+
+func hw_cyrillic_by_sc(sc: int, upper: int, km: int) -> int {
+    // Map PS/2 Set 1 scancodes to ЙЦУКЕН / Ukrainian glyph indices (128..201)
+    idx := -1
+    if sc == 16 { idx = 9 }   // q -> й/Й
+    if sc == 17 { idx = 22 }  // w -> ц/Ц
+    if sc == 18 { idx = 19 }  // e -> у/У
+    if sc == 19 { idx = 10 }  // r -> к/К
+    if sc == 20 { idx = 5 }   // t -> е/Е
+    if sc == 21 { idx = 13 }  // y -> н/Н
+    if sc == 22 { idx = 3 }   // u -> г/Г
+    if sc == 23 { idx = 24 }  // i -> ш/Ш
+    if sc == 24 { idx = 25 }  // o -> щ/Щ
+    if sc == 25 { idx = 7 }   // p -> з/З
+    if sc == 26 { idx = 21 }  // [ -> х/Х
+    if sc == 27 {
+        if km == 2 { if upper != 0 { return 196 }
+        return 197 } // ] -> ї/Ї
+        idx = 26 // ъ/Ъ
+    }
+    if sc == 30 { idx = 20 }  // a -> ф/Ф
+    if sc == 31 {
+        if km == 2 { if upper != 0 { return 194 }
+        return 195 } // s -> і/І
+        idx = 27 // ы/Ы
+    }
+    if sc == 32 { idx = 2 }   // d -> в/В
+    if sc == 33 { idx = 0 }   // f -> а/А
+    if sc == 34 { idx = 15 }  // g -> п/П
+    if sc == 35 { idx = 16 }  // h -> р/Р
+    if sc == 36 { idx = 14 }  // j -> о/О
+    if sc == 37 { idx = 11 }  // k -> л/Л
+    if sc == 38 { idx = 4 }   // l -> д/Д
+    if sc == 39 { idx = 6 }   // ; -> ж/Ж
+    if sc == 40 {
+        if km == 2 { if upper != 0 { return 198 }
+        return 199 } // ' -> є/Є
+        idx = 29 // э/Э
+    }
+    if sc == 41 {
+        if km == 2 { if upper != 0 { return 200 }
+        return 201 } // ` -> ґ/Ґ
+        if upper != 0 { return 192 }
+        return 193 // ё/Ё
+    }
+    if sc == 44 { idx = 31 }  // z -> я/Я
+    if sc == 45 { idx = 23 }  // x -> ч/Ч
+    if sc == 46 { idx = 17 }  // c -> с/С
+    if sc == 47 { idx = 12 }  // v -> м/М
+    if sc == 48 { idx = 8 }   // b -> и/И
+    if sc == 49 { idx = 18 }  // n -> т/Т
+    if sc == 50 { idx = 28 }  // m -> ь/Ь
+    if sc == 51 { idx = 1 }   // , -> б/Б
+    if sc == 52 { idx = 30 }  // . -> ю/Ю
+    if idx >= 0 {
+        if upper != 0 { return 128 + idx }
+        return 160 + idx
+    }
+    if sc == 53 { if upper != 0 { return 44 }
+    return 46 } // '/' -> '.' / ','
+    return 0
+}
+
+func hw_decode_scancode(sc: int) -> int {
+    // ISO Extra Key (< / > / |) at scancode 86
+    if sc == 86 {
+        if g_hw_shift != 0 { return 62 }
+        return 60
+    }
+    // Numpad keys 71..83 (when not 0xE0 prefixed)
+    if sc >= 71 and sc <= 83 {
+        if sc == 74 { return 45 } // Keypad '-'
+        if sc == 78 { return 43 } // Keypad '+'
+        if g_hw_numlock != 0 {
+            if sc == 71 { return 55 } // '7'
+            if sc == 72 { return 56 } // '8'
+            if sc == 73 { return 57 } // '9'
+            if sc == 75 { return 52 } // '4'
+            if sc == 76 { return 53 } // '5'
+            if sc == 77 { return 54 } // '6'
+            if sc == 79 { return 49 } // '1'
+            if sc == 80 { return 50 } // '2'
+            if sc == 81 { return 51 } // '3'
+            if sc == 82 { return 48 } // '0'
+            if sc == 83 { return 46 } // '.'
+        } else {
+            if sc == 71 { return 260 } // Home
+            if sc == 72 { return 256 } // Up
+            if sc == 73 { return 263 } // PgUp
+            if sc == 75 { return 258 } // Left
+            if sc == 76 { return 53 }  // '5'
+            if sc == 77 { return 259 } // Right
+            if sc == 79 { return 261 } // End
+            if sc == 80 { return 257 } // Down
+            if sc == 81 { return 264 } // PgDn
+            if sc == 82 { return 277 } // Insert
+            if sc == 83 { return 262 } // Delete
+        }
+        return 0
+    }
+
+    lower_map := "??1234567890-=??qwertyuiop[]??asdfghjkl;'`?\\zxcvbnm,./?*? "
+    shift_map := "??!@#$%^&*()_+??QWERTYUIOP{}??ASDFGHJKL:\"~?|ZXCVBNM<>??*? "
+    if sc < 0 or sc >= string.length(lower_map) {
+        return 0
+    }
+    if sc == 0 or sc == 1 or sc == 14 or sc == 15 or sc == 28 or sc == 29 or sc == 42 or sc == 54 or sc == 56 {
+        return 0
+    }
+    ch := string.code_point_at(lower_map, sc)
+    if g_hw_shift != 0 {
+        ch = string.code_point_at(shift_map, sc)
+    } else {
+        if g_hw_caps != 0 and ch >= 97 and ch <= 122 {
+            ch = ch - 32
+        }
+    }
+    if g_hw_ctrl != 0 {
+        base := string.code_point_at(lower_map, sc)
+        if base >= 97 and base <= 122 {
+            return 300 + (base - 96)
+        }
+    }
+    if g_hw_keymap != 0 {
+        upper := 0
+        if (g_hw_shift != 0 and g_hw_caps == 0) or (g_hw_shift == 0 and g_hw_caps != 0) { upper = 1 }
+        cyr := hw_cyrillic_by_sc(sc, upper, g_hw_keymap)
+        if cyr != 0 { return cyr }
+    }
+    return ch
+}
+
+func hw_mouse_wait_write() {
+    g := 0
+    while g < 20000 {
+        if bits_test(cpu.in8(100), 1) == 0 { return }
+        g = g + 1
+    }
+}
+
+func hw_mouse_wait_read() -> int {
+    g := 0
+    while g < 20000 {
+        if bits_test(cpu.in8(100), 0) != 0 { return 1 }
+        g = g + 1
+    }
+    return 0
+}
+
+func hw_mouse_write(val: int) {
+    hw_mouse_wait_write()
+    cpu.out8(100, 212) // 0xD4 write to aux
+    hw_mouse_wait_write()
+    cpu.out8(96, val)
+}
+
+func hw_mouse_init() {
+    if g_hw_kbd_buf == 0 {
+        g_hw_kbd_buf = mem.alloc(64)
+        g_hw_kbd_head = 0
+        g_hw_kbd_tail = 0
+    }
+    if g_mouse_init_done != 0 { return }
+    // Enable auxiliary mouse device on i8042
+    hw_mouse_wait_write()
+    cpu.out8(100, 168) // 0xA8
+    // Enable mouse IRQ/clock in controller command byte
+    hw_mouse_wait_write()
+    cpu.out8(100, 32)  // 0x20 read command byte
+    if hw_mouse_wait_read() != 0 {
+        st := cpu.in8(96)
+        st = bits_clear(st, 5) // enable aux clock
+        hw_mouse_wait_write()
+        cpu.out8(100, 96) // 0x60 write command byte
+        hw_mouse_wait_write()
+        cpu.out8(96, st)
+    }
+    // Set defaults (0xF6) & enable packet streaming (0xF4)
+    hw_mouse_write(246)
+    if hw_mouse_wait_read() != 0 { cpu.in8(96) }
+    hw_mouse_write(244)
+    if hw_mouse_wait_read() != 0 { cpu.in8(96) }
+    g_mouse_init_done = 1
+    g_mouse_phase = 0
+}
+
+func hw_mouse_set_bounds(w: int, h: int) {
+    if w < 16 { w = 16 }
+    if h < 16 { h = 16 }
+    g_mouse_max_x = w
+    g_mouse_max_y = h
+    if g_mouse_x >= w { g_mouse_x = w / 2 }
+    if g_mouse_y >= h { g_mouse_y = h / 2 }
+}
+
+func hw_mouse_x() -> int { return g_mouse_x }
+func hw_mouse_y() -> int { return g_mouse_y }
+func hw_mouse_buttons() -> int { return g_mouse_btns }
+
+func hw_mouse_move_rel(dx: int, dy: int) {
+    g_mouse_x = g_mouse_x + dx
+    g_mouse_y = g_mouse_y + dy
+    if g_mouse_x < 0 { g_mouse_x = 0 }
+    if g_mouse_y < 0 { g_mouse_y = 0 }
+    if g_mouse_x >= g_mouse_max_x { g_mouse_x = g_mouse_max_x - 1 }
+    if g_mouse_y >= g_mouse_max_y { g_mouse_y = g_mouse_max_y - 1 }
+}
+
+func hw_mouse_feed(b: int) {
+    if g_mouse_phase == 0 {
+        // Bit 3 must always be 1 in standard PS/2 byte 0
+        if bits_test(b, 3) == 0 { return }
+        g_mouse_b0 = b
+        g_mouse_phase = 1
+        return
+    }
+    if g_mouse_phase == 1 {
+        g_mouse_b1 = b
+        g_mouse_phase = 2
+        return
+    }
+    g_mouse_phase = 0
+    // Decode 3-byte packet
+    dx := g_mouse_b1
+    if bits_test(g_mouse_b0, 4) != 0 { dx = dx - 256 }
+    dy := b
+    if bits_test(g_mouse_b0, 5) != 0 { dy = dy - 256 }
+    // Discard overflow packets
+    if bits_test(g_mouse_b0, 6) != 0 or bits_test(g_mouse_b0, 7) != 0 { return }
+    g_mouse_btns = bits_and(g_mouse_b0, 7)
+    g_mouse_x = g_mouse_x + dx
+    g_mouse_y = g_mouse_y - dy
+    if g_mouse_x < 0 { g_mouse_x = 0 }
+    if g_mouse_y < 0 { g_mouse_y = 0 }
+    if g_mouse_x >= g_mouse_max_x { g_mouse_x = g_mouse_max_x - 1 }
+    if g_mouse_y >= g_mouse_max_y { g_mouse_y = g_mouse_max_y - 1 }
+}
+
+func hw_kbd_push_raw(sc: int) {
+    if g_hw_kbd_buf == 0 { return }
+    nxt := (g_hw_kbd_tail + 1) % 64
+    if nxt == g_hw_kbd_head { return }
+    mem.write_u8(g_hw_kbd_buf, sc, g_hw_kbd_tail)
+    g_hw_kbd_tail = nxt
+}
+
+func hw_mouse_poll() -> int {
+    if g_mouse_init_done == 0 { hw_mouse_init() }
+    moved := 0
+    guard := 0
+    while guard < 32 {
+        st := cpu.in8(100)
+        if bits_test(st, 0) == 0 { break }
+        b := cpu.in8(96)
+        if bits_test(st, 5) != 0 {
+            hw_mouse_feed(b)
+            moved = 1
+        } else {
+            hw_kbd_push_raw(b)
+        }
+        guard = guard + 1
+    }
+    return moved
+}
+
+func hw_poll_key() -> int {
+    // 1. Check COM1 serial RX (supports headless & automated interaction!)
+    if hw_serial_has_rx() != 0 {
+        sch := hw_serial_getc()
+        if sch == 13 or sch == 10 { return 13 }
+        if sch == 9 { return 9 }
+        if sch == 127 or sch == 8 { return 8 }
+        if sch == 3 { return 303 }  // Ctrl+C
+        if sch == 12 { return 312 } // Ctrl+L
+        if sch == 19 { return 319 } // Ctrl+S
+        if sch == 24 { return 324 } // Ctrl+X
+        if sch == 27 {
+            // Check ANSI escape arrow / nav / function sequence if available
+            hw_sleep_ms(2)
+            if hw_serial_has_rx() != 0 {
+                b1 := hw_serial_getc()
+                if b1 == 91 {
+                    hw_sleep_ms(1)
+                    if hw_serial_has_rx() != 0 {
+                        b2 := hw_serial_getc()
+                        if b2 == 65 { return 256 } // Up
+                        if b2 == 66 { return 257 } // Down
+                        if b2 == 68 { return 258 } // Left
+                        if b2 == 67 { return 259 } // Right
+                        if b2 == 72 { return 260 } // Home
+                        if b2 == 70 { return 261 } // End
+                        if b2 >= 49 and b2 <= 54 {
+                            hw_sleep_ms(1)
+                            if hw_serial_has_rx() != 0 {
+                                b3 := hw_serial_getc()
+                                if b3 == 126 {
+                                    if b2 == 49 { return 260 } // 1~ Home
+                                    if b2 == 50 { return 277 } // 2~ Ins
+                                    if b2 == 51 { return 262 } // 3~ Del
+                                    if b2 == 52 { return 261 } // 4~ End
+                                    if b2 == 53 { return 263 } // 5~ PgUp
+                                    if b2 == 54 { return 264 } // 6~ PgDn
+                                }
+                            }
+                        }
+                    }
+                }
+                if b1 == 79 {
+                    hw_sleep_ms(1)
+                    if hw_serial_has_rx() != 0 {
+                        b2 := hw_serial_getc()
+                        if b2 == 80 { return 265 } // F1
+                        if b2 == 81 { return 266 } // F2
+                        if b2 == 82 { return 267 } // F3
+                        if b2 == 83 { return 268 } // F4
+                    }
+                }
+            }
+            return 27
+        }
+        if sch >= 1 and sch <= 26 {
+            return 300 + sch
+        }
+        if sch >= 32 and sch <= 126 {
+            return sch
+        }
+    }
+
+    // 2. Check queued keyboard scancode or PS/2 controller
+    sc := -1
+    if g_hw_kbd_buf != 0 and g_hw_kbd_head != g_hw_kbd_tail {
+        sc = mem.read_u8(g_hw_kbd_buf, g_hw_kbd_head)
+        g_hw_kbd_head = (g_hw_kbd_head + 1) % 64
+    } else {
+        st := cpu.in8(100)
+        if bits_test(st, 0) == 0 {
+            return 0
+        }
+        b := cpu.in8(96)
+        if bits_test(st, 5) != 0 {
+            hw_mouse_feed(b)
+            return 0
+        }
+        sc = b
+    }
+    if g_hw_skip_e1 > 0 {
+        g_hw_skip_e1 = g_hw_skip_e1 - 1
+        return 0
+    }
+    if sc == 225 {
+        g_hw_skip_e1 = 2 // 0xE1 Pause sequence
+        return 0
+    }
+    if sc == 224 {
+        g_hw_ext = 1
+        return 0
+    }
+    if g_hw_ext != 0 {
+        g_hw_ext = 0
+        // Right Ctrl make/break
+        if sc == 29 { g_hw_ctrl = 1
+        return 0 }
+        if sc == 157 { g_hw_ctrl = 0
+        return 0 }
+        // Right Alt make/break
+        if sc == 56 { g_hw_alt = 1
+        return 0 }
+        if sc == 184 { g_hw_alt = 0
+        return 0 }
+        if sc >= 128 { return 0 }
+        if sc == 28 { return 13 }  // Numpad Enter
+        if sc == 53 { return 47 }  // Numpad '/'
+        if sc == 72 { return 256 } // Up
+        if sc == 80 { return 257 } // Down
+        if sc == 75 { return 258 } // Left
+        if sc == 77 { return 259 } // Right
+        if sc == 71 { return 260 } // Home
+        if sc == 79 { return 261 } // End
+        if sc == 83 { return 262 } // Delete
+        if sc == 73 { return 263 } // PageUp
+        if sc == 81 { return 264 } // PageDown
+        if sc == 82 { return 277 } // Insert
+        if sc == 91 or sc == 92 { return 278 } // Super / Start key
+        return 0
+    }
+    // Shift (L/R) -> Alt+Shift cycles keyboard layout
+    if sc == 42 or sc == 54 {
+        g_hw_shift = 1
+        if g_hw_alt != 0 {
+            hw_cycle_keymap()
+            return 280
+        }
+        return 0
+    }
+    if sc == 170 or sc == 182 {
+        g_hw_shift = 0
+        return 0
+    }
+    // Ctrl (Left)
+    if sc == 29 {
+        g_hw_ctrl = 1
+        return 0
+    }
+    if sc == 157 {
+        g_hw_ctrl = 0
+        return 0
+    }
+    // Alt (Left)
+    if sc == 56 {
+        g_hw_alt = 1
+        if g_hw_shift != 0 {
+            hw_cycle_keymap()
+            return 280
+        }
+        return 0
+    }
+    if sc == 184 {
+        g_hw_alt = 0
+        return 0
+    }
+    if sc >= 128 {
+        return 0
+    }
+    if sc == 58 {
+        if g_hw_caps == 0 { g_hw_caps = 1 } else { g_hw_caps = 0 }
+        return 0
+    }
+    if sc == 69 {
+        if g_hw_numlock == 0 { g_hw_numlock = 1 } else { g_hw_numlock = 0 }
+        return 0
+    }
+    if sc == 70 { return 0 }   // ScrollLock
+    if sc == 1 { return 27 }   // Esc
+    if sc == 28 { return 13 }  // Enter
+    if sc == 14 { return 8 }   // Backspace
+    if sc == 15 { return 9 }   // Tab
+    if sc >= 59 and sc <= 68 { return 265 + (sc - 59) } // F1..F10
+    if sc == 87 { return 275 } // F11
+    if sc == 88 { return 276 } // F12
+    return hw_decode_scancode(sc)
+}
+
+func hw_reboot() {
+    hw_sleep_ms(50)
+    // Pulse CPU reset line via 8042 keyboard controller
+    g := 0
+    while g < 10000 {
+        if bits_test(cpu.in8(100), 1) == 0 {
+            break
+        }
+        g = g + 1
+    }
+    cpu.out8(100, 254)
+    cpu.cli()
+    while 1 == 1 {
+        cpu.hlt()
+    }
+}
+
+func hw_shutdown() {
+    hw_sleep_ms(50)
+    // QEMU PIIX4 / Bochs / Q35 ACPI PM1a poweroff
+    cpu.out16(1540, 8192)
+    cpu.out16(45060, 8192)
+    cpu.out16(16388, 13312)
+    cpu.cli()
+    while 1 == 1 {
+        cpu.hlt()
+    }
+}

@@ -1,0 +1,3242 @@
+// Full Embedded ULang++ (u++) Native Compiler -> x86_64 PE32+ (.exe)
+use std.mem
+use std.string
+use bits
+use console
+use fs
+use pe_exec
+
+// Token types:
+// 0=EOF, 1=INT, 2=STR, 3=IDENT
+// 10=func, 11=if, 12=else, 13=while, 14=loop, 15=break, 16=continue, 17=return, 18=use
+// 19=and, 20=or, 21=not, 22=for, 23=in
+// 30=+, 31=-, 32=*, 33=/, 34=%, 35=<<, 36=>>
+// 40===, 41=!=, 42=<, 43=<=, 44=>, 45=>=
+// 50=:=, 51==, 52=(, 53=), 54={, 55=}, 56=,, 57=:, 58=->, 59=., 60=!
+// 61=[, 62=], 63=.., 64=..=, 65=+=, 66=-=, 67=*=, 68=/=
+
+// Types: 0=int, 1=str, 2=list
+
+g_upp_toks := 0
+g_upp_ntok := 0
+g_upp_pos := 0
+g_upp_src_ptr := 0
+g_upp_src_len := 0
+g_upp_str_pool := 0
+g_upp_str_pool_len := 0
+
+g_upp_text := 0
+g_upp_tlen := 0
+g_upp_rdata := 0
+g_upp_err := 0
+g_upp_err_msg := ""
+
+// Functions: max 64 * 64B: [name:40B][code_off:u32][nparams:u32][ret_type:u32]
+g_upp_funcs := 0
+g_upp_nfunc := 0
+g_upp_fixups := 0
+g_upp_nfix := 0
+
+// Globals (top-level variables): max 64 * 48B: [name:36B][bss_off:u32][vtype:u32]
+g_upp_globs := 0
+g_upp_nglob := 0
+
+// Locals in current function: max 64 * 48B: [name:36B][rbp_off:i32][vtype:u32]
+g_upp_locs := 0
+g_upp_nloc := 0
+g_upp_stack_sz := 0
+g_upp_expr_type := 0
+
+g_upp_lits := 0
+g_upp_nlit := 0
+g_upp_rfix := 0
+g_upp_nrfix := 0
+
+g_upp_bfix := 0
+g_upp_nbfix := 0
+g_upp_cfix := 0
+g_upp_ncfix := 0
+g_upp_loop_depth := 0
+g_upp_in_func := 0
+
+// Runtime helper offsets in .text
+g_rt_print := 0
+g_rt_println := 0
+g_rt_print_int := 0
+g_rt_println_int := 0
+g_rt_alloc := 0
+g_rt_int_to_str := 0
+g_rt_str_to_int := 0
+g_rt_str_concat := 0
+g_rt_str_eq := 0
+g_rt_ticks := 0
+g_rt_sleep := 0
+g_rt_substr := 0
+g_rt_list_concat := 0
+g_rt_str_contains := 0
+g_rt_str_case := 0
+g_rt_str_trim := 0
+g_rt_io_read := 0
+g_rt_io_write := 0
+g_rt_io_exists := 0
+
+func upp_init() {
+    g_upp_toks = mem.alloc(1024 * 16)
+    g_upp_str_pool = mem.alloc(32768)
+    g_upp_text = mem.alloc(65536)
+    g_upp_rdata = mem.alloc(32768)
+    g_upp_funcs = mem.alloc(64 * 64)
+    g_upp_globs = mem.alloc(64 * 48)
+    g_upp_fixups = mem.alloc(256 * 16)
+    g_upp_locs = mem.alloc(64 * 48)
+    g_upp_lits = mem.alloc(128 * 16)
+    g_upp_rfix = mem.alloc(256 * 16)
+    g_upp_bfix = mem.alloc(64 * 16)
+    g_upp_cfix = mem.alloc(64 * 16)
+}
+
+func upp_fail(msg: string) {
+    if g_upp_err == 0 {
+        g_upp_err = 1
+        g_upp_err_msg = msg
+    }
+}
+
+// --- Emit helpers ---
+func upp_e8(b: int) {
+    if g_upp_tlen >= 65400 { upp_fail("code buffer overflow")
+    return }
+    u := bits_and(b, 255)
+    mem.write_u8(g_upp_text, u, g_upp_tlen)
+    g_upp_tlen = g_upp_tlen + 1
+}
+
+func upp_e32(v: int) {
+    u := bits_and(v, 4294967295)
+    upp_e8(u % 256)
+    upp_e8((u >> 8) % 256)
+    upp_e8((u >> 16) % 256)
+    upp_e8((u >> 24) % 256)
+}
+
+func upp_e64(v: int) {
+    lo := bits_and(v, 4294967295)
+    hi := bits_and(v >> 32, 4294967295)
+    upp_e32(lo)
+    upp_e32(hi)
+}
+
+func upp_p32(off: int, v: int) {
+    u := bits_and(v, 4294967295)
+    mem.write_u8(g_upp_text, u % 256, off)
+    mem.write_u8(g_upp_text, (u >> 8) % 256, off + 1)
+    mem.write_u8(g_upp_text, (u >> 16) % 256, off + 2)
+    mem.write_u8(g_upp_text, (u >> 24) % 256, off + 3)
+}
+
+func upp_add_rfix(kind: int, arg: int) -> int {
+    off := g_upp_tlen
+    upp_e32(0)
+    if g_upp_nrfix < 256 {
+        e := g_upp_rfix + g_upp_nrfix * 16
+        mem.write_u32(e, off, 0)
+        mem.write_u32(e, kind, 4)
+        mem.write_u32(e, arg, 8)
+        g_upp_nrfix = g_upp_nrfix + 1
+    }
+    return off
+}
+
+func upp_add_call_fix(kind: int, fn_idx: int) {
+    upp_e8(232)
+    off := g_upp_tlen
+    upp_e32(0)
+    if g_upp_nfix < 256 {
+        e := g_upp_fixups + g_upp_nfix * 16
+        mem.write_u32(e, off, 0)
+        mem.write_u32(e, fn_idx, 4)
+        mem.write_u32(e, kind, 8)
+        g_upp_nfix = g_upp_nfix + 1
+    }
+}
+
+// --- Lexer ---
+func upp_is_alpha(c: int) -> int {
+    if c >= 65 and c <= 90 { return 1 }
+    if c >= 97 and c <= 122 { return 1 }
+    if c == 95 { return 1 }
+    return 0
+}
+
+func upp_is_digit(c: int) -> int {
+    if c >= 48 and c <= 57 { return 1 }
+    return 0
+}
+
+func upp_hex_val(c: int) -> int {
+    if c >= 48 and c <= 57 { return c - 48 }
+    if c >= 65 and c <= 70 { return 10 + c - 65 }
+    if c >= 97 and c <= 102 { return 10 + c - 97 }
+    return -1
+}
+
+func upp_push_tok(t: int, v: int, ln: int, line_no: int) {
+    if g_upp_ntok >= 1020 { upp_fail("too many tokens (max 1020)")
+    return }
+    e := g_upp_toks + g_upp_ntok * 16
+    mem.write_u32(e, t, 0)
+    mem.write_u32(e, v, 4)
+    mem.write_u32(e, ln, 8)
+    mem.write_u32(e, line_no, 12)
+    g_upp_ntok = g_upp_ntok + 1
+}
+
+func upp_kw_type(s: string) -> int {
+    if s == "func" or s == "fn" { return 10 }
+    if s == "if" { return 11 }
+    if s == "else" { return 12 }
+    if s == "while" { return 13 }
+    if s == "loop" { return 14 }
+    if s == "break" { return 15 }
+    if s == "continue" { return 16 }
+    if s == "return" { return 17 }
+    if s == "use" { return 18 }
+    if s == "and" { return 19 }
+    if s == "or" { return 20 }
+    if s == "not" { return 21 }
+    if s == "for" { return 22 }
+    if s == "in" { return 23 }
+    return 3
+}
+
+func upp_lex(src: string) {
+    g_upp_ntok = 0
+    g_upp_pos = 0
+    g_upp_str_pool_len = 0
+    g_upp_src_ptr = mem.str_data(src)
+    g_upp_src_len = string.length(src)
+
+    i := 0
+    line := 1
+    while i < g_upp_src_len and g_upp_err == 0 {
+        c := mem.read_u8(g_upp_src_ptr, i)
+        if c == 10 {
+            line = line + 1
+            i = i + 1
+        } else {
+            if c == 32 or c == 9 or c == 13 {
+                i = i + 1
+            } else {
+                if c == 47 and i + 1 < g_upp_src_len and mem.read_u8(g_upp_src_ptr, i + 1) == 47 {
+                    while i < g_upp_src_len and mem.read_u8(g_upp_src_ptr, i) != 10 {
+                        i = i + 1
+                    }
+                } else {
+                    if c == 34 or c == 39 {
+                        quote := c
+                        i = i + 1
+                        start := g_upp_str_pool_len
+                        while i < g_upp_src_len {
+                            sc := mem.read_u8(g_upp_src_ptr, i)
+                            if sc == quote { i = i + 1
+                            break }
+                            if sc == 92 and i + 1 < g_upp_src_len {
+                                nc := mem.read_u8(g_upp_src_ptr, i + 1)
+                                i = i + 2
+                                outc := nc
+                                if nc == 110 { outc = 10 }
+                                if nc == 114 { outc = 13 }
+                                if nc == 116 { outc = 9 }
+                                mem.write_u8(g_upp_str_pool, outc, g_upp_str_pool_len)
+                                g_upp_str_pool_len = g_upp_str_pool_len + 1
+                            } else {
+                                mem.write_u8(g_upp_str_pool, sc, g_upp_str_pool_len)
+                                g_upp_str_pool_len = g_upp_str_pool_len + 1
+                                i = i + 1
+                            }
+                        }
+                        slen := g_upp_str_pool_len - start
+                        mem.write_u8(g_upp_str_pool, 0, g_upp_str_pool_len)
+                        g_upp_str_pool_len = g_upp_str_pool_len + 1
+                        upp_push_tok(2, start, slen, line)
+                    } else {
+                        if upp_is_digit(c) != 0 {
+                            val := 0
+                            if c == 48 and i + 1 < g_upp_src_len and (mem.read_u8(g_upp_src_ptr, i + 1) == 120 or mem.read_u8(g_upp_src_ptr, i + 1) == 88) {
+                                i = i + 2
+                                while i < g_upp_src_len {
+                                    hv := upp_hex_val(mem.read_u8(g_upp_src_ptr, i))
+                                    if hv < 0 { break }
+                                    val = val * 16 + hv
+                                    i = i + 1
+                                }
+                            } else {
+                                while i < g_upp_src_len and upp_is_digit(mem.read_u8(g_upp_src_ptr, i)) != 0 {
+                                    val = val * 10 + (mem.read_u8(g_upp_src_ptr, i) - 48)
+                                    i = i + 1
+                                }
+                            }
+                            upp_push_tok(1, val, 0, line)
+                        } else {
+                            if upp_is_alpha(c) != 0 {
+                                start := g_upp_str_pool_len
+                                s := ""
+                                while i < g_upp_src_len {
+                                    ic := mem.read_u8(g_upp_src_ptr, i)
+                                    if upp_is_alpha(ic) == 0 and upp_is_digit(ic) == 0 { break }
+                                    mem.write_u8(g_upp_str_pool, ic, g_upp_str_pool_len)
+                                    g_upp_str_pool_len = g_upp_str_pool_len + 1
+                                    s = s + string.from_code_point(ic)
+                                    i = i + 1
+                                }
+                                ilen := g_upp_str_pool_len - start
+                                mem.write_u8(g_upp_str_pool, 0, g_upp_str_pool_len)
+                                g_upp_str_pool_len = g_upp_str_pool_len + 1
+                                kt := upp_kw_type(s)
+                                upp_push_tok(kt, start, ilen, line)
+                            } else {
+                                nxt := 0
+                                nxt2 := 0
+                                if i + 1 < g_upp_src_len { nxt = mem.read_u8(g_upp_src_ptr, i + 1) }
+                                if i + 2 < g_upp_src_len { nxt2 = mem.read_u8(g_upp_src_ptr, i + 2) }
+                                if c == 46 and nxt == 46 and nxt2 == 61 { upp_push_tok(64, 0, 0, line)
+                                i = i + 3 }
+                                else { if c == 46 and nxt == 46 { upp_push_tok(63, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 58 and nxt == 61 { upp_push_tok(50, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 61 and nxt == 61 { upp_push_tok(40, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 33 and nxt == 61 { upp_push_tok(41, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 60 and nxt == 61 { upp_push_tok(43, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 62 and nxt == 61 { upp_push_tok(45, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 60 and nxt == 60 { upp_push_tok(35, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 62 and nxt == 62 { upp_push_tok(36, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 45 and nxt == 62 { upp_push_tok(58, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 43 and nxt == 61 { upp_push_tok(65, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 45 and nxt == 61 { upp_push_tok(66, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 42 and nxt == 61 { upp_push_tok(67, 0, 0, line)
+                                i = i + 2 }
+                                else { if c == 47 and nxt == 61 { upp_push_tok(68, 0, 0, line)
+                                i = i + 2 }
+                                else {
+                                    tt := 0
+                                    if c == 43 { tt = 30 }
+                                    if c == 45 { tt = 31 }
+                                    if c == 42 { tt = 32 }
+                                    if c == 47 { tt = 33 }
+                                    if c == 37 { tt = 34 }
+                                    if c == 61 { tt = 51 }
+                                    if c == 60 { tt = 42 }
+                                    if c == 62 { tt = 44 }
+                                    if c == 40 { tt = 52 }
+                                    if c == 41 { tt = 53 }
+                                    if c == 123 { tt = 54 }
+                                    if c == 125 { tt = 55 }
+                                    if c == 44 { tt = 56 }
+                                    if c == 58 { tt = 57 }
+                                    if c == 46 { tt = 59 }
+                                    if c == 33 { tt = 60 }
+                                    if c == 91 { tt = 61 }
+                                    if c == 93 { tt = 62 }
+                                    if tt == 0 {
+                                        upp_fail("unexpected char at line " + string(line))
+                                        return
+                                    }
+                                    upp_push_tok(tt, 0, 0, line)
+                                    i = i + 1
+                                }}}}}}}}}}}}}}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    upp_push_tok(0, 0, 0, line)
+}
+
+func upp_tok_type(idx: int) -> int {
+    if idx >= g_upp_ntok { return 0 }
+    return mem.read_u32(g_upp_toks + idx * 16, 0)
+}
+
+func upp_tok_val(idx: int) -> int {
+    if idx >= g_upp_ntok { return 0 }
+    return mem.read_u32(g_upp_toks + idx * 16, 4)
+}
+
+func upp_tok_len(idx: int) -> int {
+    if idx >= g_upp_ntok { return 0 }
+    return mem.read_u32(g_upp_toks + idx * 16, 8)
+}
+
+func upp_tok_line(idx: int) -> int {
+    if idx >= g_upp_ntok { return 0 }
+    return mem.read_u32(g_upp_toks + idx * 16, 12)
+}
+
+func upp_tok_str(idx: int) -> string {
+    off := upp_tok_val(idx)
+    ln := upp_tok_len(idx)
+    return bits_read_cstr(g_upp_str_pool, off, ln + 1)
+}
+
+func upp_cur_type() -> int { return upp_tok_type(g_upp_pos) }
+
+func upp_expect(tt: int, msg: string) {
+    if upp_cur_type() != tt {
+        upp_fail("line " + string(upp_tok_line(g_upp_pos)) + ": expected " + msg)
+        return
+    }
+    g_upp_pos = g_upp_pos + 1
+}
+
+// --- Symbol tables ---
+func upp_add_lit(pool_off: int, slen: int) -> int {
+    idx := g_upp_nlit
+    if idx >= 128 { upp_fail("too many string literals")
+    return 0 }
+    e := g_upp_lits + idx * 16
+    mem.write_u32(e, pool_off, 0)
+    mem.write_u32(e, slen, 4)
+    mem.write_u32(e, 0, 8)
+    g_upp_nlit = g_upp_nlit + 1
+    return idx
+}
+
+func upp_find_func(name: string) -> int {
+    i := 0
+    while i < g_upp_nfunc {
+        if bits_read_cstr(g_upp_funcs + i * 64, 0, 40) == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func upp_add_func(name: string, nparams: int, ret_type: int) -> int {
+    if g_upp_nfunc >= 64 { upp_fail("too many functions")
+    return 0 }
+    idx := g_upp_nfunc
+    e := g_upp_funcs + idx * 64
+    bits_mem_zero(e, 64)
+    bits_write_str(e, 0, name, 40)
+    mem.write_u32(e, 0, 40)
+    mem.write_u32(e, nparams, 44)
+    mem.write_u32(e, ret_type, 48)
+    g_upp_nfunc = g_upp_nfunc + 1
+    return idx
+}
+
+func upp_find_glob(name: string) -> int {
+    i := 0
+    while i < g_upp_nglob {
+        if bits_read_cstr(g_upp_globs + i * 48, 0, 36) == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func upp_add_glob(name: string, vtype: int) -> int {
+    ex := upp_find_glob(name)
+    if ex >= 0 { return ex }
+    if g_upp_nglob >= 64 { upp_fail("too many globals")
+    return 0 }
+    idx := g_upp_nglob
+    e := g_upp_globs + idx * 48
+    bits_mem_zero(e, 48)
+    bits_write_str(e, 0, name, 36)
+    // bss + 0 = hStdout, bss + 8 = heap_ptr, bss + 64..575 = 64 globals, heap starts at bss + 1024
+    mem.write_u32(e, 64 + idx * 8, 36)
+    mem.write_u32(e, vtype, 40)
+    g_upp_nglob = g_upp_nglob + 1
+    return idx
+}
+
+func upp_find_loc(name: string) -> int {
+    i := 0
+    while i < g_upp_nloc {
+        if bits_read_cstr(g_upp_locs + i * 48, 0, 36) == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func upp_add_loc(name: string, vtype: int) -> int {
+    if g_upp_nloc >= 64 { upp_fail("too many locals")
+    return 0 }
+    idx := g_upp_nloc
+    g_upp_stack_sz = g_upp_stack_sz + 8
+    e := g_upp_locs + idx * 48
+    bits_mem_zero(e, 48)
+    bits_write_str(e, 0, name, 36)
+    mem.write_u32(e, g_upp_stack_sz, 36)
+    mem.write_u32(e, vtype, 40)
+    g_upp_nloc = g_upp_nloc + 1
+    return idx
+}
+
+func upp_loc_disp(idx: int) -> int { return mem.read_u32(g_upp_locs + idx * 48, 36) }
+func upp_loc_type(idx: int) -> int { return mem.read_u32(g_upp_locs + idx * 48, 40) }
+func upp_glob_bss(idx: int) -> int { return mem.read_u32(g_upp_globs + idx * 48, 36) }
+func upp_glob_type(idx: int) -> int { return mem.read_u32(g_upp_globs + idx * 48, 40) }
+
+func upp_emit_load_loc(disp: int) {
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(133)
+    upp_e32(0 - disp)
+}
+
+func upp_emit_store_loc(disp: int) {
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(133)
+    upp_e32(0 - disp)
+}
+
+func upp_emit_load_glob(bss_off: int) {
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(5)
+    upp_add_rfix(2, bss_off)
+}
+
+func upp_emit_store_glob(bss_off: int) {
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(5)
+    upp_add_rfix(2, bss_off)
+}
+
+func upp_emit_mov_rax_imm64(val: int) {
+    upp_e8(72)
+    upp_e8(184)
+    upp_e64(val)
+}
+
+func upp_emit_lea_rax_rip_lit(lit_idx: int) {
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(5)
+    upp_add_rfix(0, lit_idx)
+}
+
+func upp_emit_call_iat(iat_idx: int) {
+    upp_e8(255)
+    upp_e8(21)
+    upp_add_rfix(1, iat_idx)
+}
+
+func upp_emit_mov_bss(bss_off: int) {
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(5)
+    upp_add_rfix(2, bss_off)
+}
+
+func upp_emit_load_bss_rcx(bss_off: int) {
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(13)
+    upp_add_rfix(2, bss_off)
+}
+
+func upp_emit_lea_bss(bss_off: int) {
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(5)
+    upp_add_rfix(2, bss_off)
+}
+
+func upp_emit_call_rt(rt_off: int) {
+    upp_e8(232)
+    upp_e32(rt_off - (g_upp_tlen + 4))
+}
+
+// --- Runtime Helpers ---
+// IAT: 0=ExitProcess, 1=GetStdHandle, 2=WriteFile, 3=GetTickCount64, 4=Sleep,
+//      5=CreateFileA, 6=ReadFile, 7=CloseHandle, 8=GetFileSizeEx, 9=GetFileAttributesA
+func upp_emit_runtime(entry_fn_idx: int) {
+    g_upp_tlen = 0
+    g_upp_nrfix = 0
+    g_upp_nfix = 0
+
+    // 0. _start
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(56)
+    upp_e8(185)
+    upp_e32(4294967285)
+    upp_emit_call_iat(1) // GetStdHandle(-11)
+    upp_emit_mov_bss(0)
+    upp_emit_lea_bss(1024)
+    upp_emit_mov_bss(8) // heap_ptr = bss + 1024
+    upp_add_call_fix(0, entry_fn_idx)
+    upp_e8(137)
+    upp_e8(193)
+    upp_emit_call_iat(0) // ExitProcess(eax)
+    upp_e8(244)
+
+    // 1. rt_alloc(rcx = size) -> rax
+    g_rt_alloc = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(15)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(225)
+    upp_e8(240)
+    upp_e8(76)
+    upp_e8(141)
+    upp_e8(5)
+    upp_add_rfix(2, 8)
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(0)
+    upp_e8(73)
+    upp_e8(137)
+    upp_e8(193)
+    upp_e8(73)
+    upp_e8(1)
+    upp_e8(201)
+    upp_e8(77)
+    upp_e8(137)
+    upp_e8(8)
+    upp_e8(195)
+
+    // 2. rt_print(rcx = str_ptr)
+    g_rt_print = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(56)
+    upp_e8(76)
+    upp_e8(139)
+    upp_e8(1)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(81)
+    upp_e8(8)
+    upp_emit_load_bss_rcx(0)
+    upp_e8(76)
+    upp_e8(141)
+    upp_e8(76)
+    upp_e8(36)
+    upp_e8(40)
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(0)
+    upp_emit_call_iat(2)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(56)
+    upp_e8(195)
+
+    // 3. rt_println(rcx = str_ptr)
+    g_rt_println = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(56)
+    upp_e8(232)
+    upp_e32(g_rt_print - (g_upp_tlen + 4))
+    upp_emit_load_bss_rcx(0)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(21)
+    upp_add_rfix(3, 0)
+    upp_e8(65)
+    upp_e8(184)
+    upp_e32(2)
+    upp_e8(76)
+    upp_e8(141)
+    upp_e8(76)
+    upp_e8(36)
+    upp_e8(40)
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(0)
+    upp_emit_call_iat(2)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(56)
+    upp_e8(195)
+
+    // 4. rt_int_to_str(rcx = n) -> rax
+    g_rt_int_to_str = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(65)
+    upp_e8(84)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(56)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(207)
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(228)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(255)
+    upp_e8(0)
+    upp_e8(125)
+    upp_e8(9)
+    upp_e8(72)
+    upp_e8(247)
+    upp_e8(223)
+    upp_e8(65)
+    upp_e8(188)
+    upp_e32(1)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(116)
+    upp_e8(36)
+    upp_e8(48)
+    upp_e8(49)
+    upp_e8(219)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(255)
+    upp_e8(0)
+    upp_e8(117)
+    upp_e8(10)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(206)
+    upp_e8(198)
+    upp_e8(6)
+    upp_e8(48)
+    upp_e8(255)
+    upp_e8(195)
+    j_done_zero := g_upp_tlen
+    upp_e8(235)
+    upp_e8(0)
+    loop_pos := g_upp_tlen
+    upp_e8(49)
+    upp_e8(210)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(248)
+    upp_e8(185)
+    upp_e32(10)
+    upp_e8(72)
+    upp_e8(247)
+    upp_e8(241)
+    upp_e8(128)
+    upp_e8(194)
+    upp_e8(48)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(206)
+    upp_e8(136)
+    upp_e8(22)
+    upp_e8(255)
+    upp_e8(195)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(199)
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(255)
+    upp_e8(117)
+    upp_e8(bits_and(loop_pos - (g_upp_tlen + 1), 255))
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_done_zero + 2), j_done_zero + 1)
+    upp_e8(69)
+    upp_e8(133)
+    upp_e8(228)
+    upp_e8(116)
+    upp_e8(8)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(206)
+    upp_e8(198)
+    upp_e8(6)
+    upp_e8(45)
+    upp_e8(255)
+    upp_e8(195)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(75)
+    upp_e8(16)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(24)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(120)
+    upp_e8(8)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217)
+    upp_e8(243)
+    upp_e8(164)
+    upp_e8(198)
+    upp_e8(7)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(56)
+    upp_e8(65)
+    upp_e8(92)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+
+    // 5. rt_print_int & rt_println_int
+    g_rt_print_int = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(232)
+    upp_e32(g_rt_int_to_str - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(193)
+    upp_e8(232)
+    upp_e32(g_rt_print - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(195)
+
+    g_rt_println_int = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(232)
+    upp_e32(g_rt_int_to_str - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(193)
+    upp_e8(232)
+    upp_e32(g_rt_println - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(195)
+
+    // 6. rt_str_concat(rcx = s1, rdx = s2) -> rax
+    g_rt_str_concat = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(65)
+    upp_e8(84)
+    upp_e8(65)
+    upp_e8(85)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(73)
+    upp_e8(137)
+    upp_e8(204)
+    upp_e8(73)
+    upp_e8(137)
+    upp_e8(213)
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(28)
+    upp_e8(36)
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(77)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(1)
+    upp_e8(217)
+    upp_e8(81)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(16)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(90)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(16)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(120)
+    upp_e8(8)
+    upp_e8(73)
+    upp_e8(141)
+    upp_e8(116)
+    upp_e8(36)
+    upp_e8(8)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217)
+    upp_e8(243)
+    upp_e8(164)
+    upp_e8(73)
+    upp_e8(141)
+    upp_e8(117)
+    upp_e8(8)
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(77)
+    upp_e8(0)
+    upp_e8(243)
+    upp_e8(164)
+    upp_e8(198)
+    upp_e8(7)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(65)
+    upp_e8(93)
+    upp_e8(65)
+    upp_e8(92)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+
+    // 7. rt_str_eq(rcx = s1, rdx = s2) -> rax
+    g_rt_str_eq = g_upp_tlen
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(206)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(215)
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(14)
+    upp_e8(72)
+    upp_e8(59)
+    upp_e8(15)
+    upp_e8(117)
+    upp_e8(17)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(198)
+    upp_e8(8)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(199)
+    upp_e8(8)
+    upp_e8(49)
+    upp_e8(192)
+    upp_e8(243)
+    upp_e8(166)
+    upp_e8(15)
+    upp_e8(148)
+    upp_e8(192)
+    upp_e8(235)
+    upp_e8(2)
+    upp_e8(49)
+    upp_e8(192)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(195)
+
+    // 8. rt_str_to_int(rcx = s) -> rax
+    g_rt_str_to_int = g_upp_tlen
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(206)
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(14)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(198)
+    upp_e8(8)
+    upp_e8(49)
+    upp_e8(192)
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(192)
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(201)
+    j_sti_done := g_upp_tlen
+    upp_e8(116)
+    upp_e8(0)
+    upp_e8(128)
+    upp_e8(62)
+    upp_e8(45)
+    upp_e8(117)
+    upp_e8(12)
+    upp_e8(65)
+    upp_e8(184)
+    upp_e32(1)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(198)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(201)
+    sti_loop := g_upp_tlen
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(201)
+    j_sti_end1 := g_upp_tlen
+    upp_e8(116)
+    upp_e8(0)
+    upp_e8(68)
+    upp_e8(15)
+    upp_e8(182)
+    upp_e8(14)
+    upp_e8(65)
+    upp_e8(131)
+    upp_e8(233)
+    upp_e8(48)
+    upp_e8(65)
+    upp_e8(131)
+    upp_e8(249)
+    upp_e8(9)
+    j_sti_end2 := g_upp_tlen
+    upp_e8(119)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(107)
+    upp_e8(192)
+    upp_e8(10)
+    upp_e8(76)
+    upp_e8(1)
+    upp_e8(200)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(198)
+    upp_e8(72)
+    upp_e8(255)
+    upp_e8(201)
+    upp_e8(235)
+    upp_e8(bits_and(sti_loop - (g_upp_tlen + 1), 255))
+    sti_fin := g_upp_tlen
+    mem.write_u8(g_upp_text, sti_fin - (j_sti_end1 + 2), j_sti_end1 + 1)
+    mem.write_u8(g_upp_text, sti_fin - (j_sti_end2 + 2), j_sti_end2 + 1)
+    upp_e8(69)
+    upp_e8(133)
+    upp_e8(192)
+    upp_e8(116)
+    upp_e8(3)
+    upp_e8(72)
+    upp_e8(247)
+    upp_e8(216)
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_sti_done + 2), j_sti_done + 1)
+    upp_e8(195)
+
+    // 9. rt_ticks & rt_sleep
+    g_rt_ticks = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_emit_call_iat(3)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(195)
+
+    g_rt_sleep = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_emit_call_iat(4)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(195)
+
+    // 10. rt_substr(rcx = str, rdx = start, r8 = count) -> rax
+    g_rt_substr = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(65)
+    upp_e8(84)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(207) // rdi = str
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(214) // rsi = start
+    upp_e8(76)
+    upp_e8(137)
+    upp_e8(195) // rbx = count
+    // clamp start >= 0, count >= 0
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(246)
+    upp_e8(125)
+    upp_e8(3)
+    upp_e8(49)
+    upp_e8(246)
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(219)
+    upp_e8(125)
+    upp_e8(3)
+    upp_e8(49)
+    upp_e8(219)
+    // r12 = [rdi] (total len); if start > r12: start = r12; if start+rbx > r12: rbx = r12 - start
+    upp_e8(76)
+    upp_e8(139)
+    upp_e8(39) // mov r12, [rdi]
+    upp_e8(76)
+    upp_e8(57)
+    upp_e8(230) // cmp rsi, r12
+    upp_e8(126)
+    upp_e8(3)
+    upp_e8(76)
+    upp_e8(137)
+    upp_e8(230) // jle +3; mov rsi, r12
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(4)
+    upp_e8(51) // lea rax, [rbx+rsi]
+    upp_e8(76)
+    upp_e8(57)
+    upp_e8(224) // cmp rax, r12
+    upp_e8(126)
+    upp_e8(6)
+    upp_e8(76)
+    upp_e8(137)
+    upp_e8(227)
+    upp_e8(72)
+    upp_e8(41)
+    upp_e8(243) // mov rbx, r12; sub rbx, rsi
+    // alloc rbx + 16
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(75)
+    upp_e8(16)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(24) // mov [rax], rbx
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(194) // mov rdx, rax
+    // copy rbx bytes from rdi+8+rsi -> rdx+8
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(116)
+    upp_e8(55)
+    upp_e8(8) // lea rsi, [rdi+rsi+8]
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(122)
+    upp_e8(8) // lea rdi, [rdx+8]
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217) // mov rcx, rbx
+    upp_e8(243)
+    upp_e8(164)
+    upp_e8(198)
+    upp_e8(7)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(208) // mov rax, rdx
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(65)
+    upp_e8(92)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+
+    // 11. rt_list_concat(rcx = l1, rdx = l2) -> rax (list hdr: [cap:u64][len:u64][data_ptr:u64])
+    g_rt_list_concat = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(65)
+    upp_e8(84)
+    upp_e8(65)
+    upp_e8(85)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(73)
+    upp_e8(137)
+    upp_e8(204) // r12 = l1
+    upp_e8(73)
+    upp_e8(137)
+    upp_e8(213) // r13 = l2
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(92)
+    upp_e8(36)
+    upp_e8(8) // rbx = [r12+8] (len1)
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(77)
+    upp_e8(8)             // rcx = [r13+8] (len2)
+    upp_e8(72)
+    upp_e8(1)
+    upp_e8(217)   // rcx = total_len
+    upp_e8(81)                           // push total_len
+    // alloc data: total_len * 8 + 16
+    upp_e8(72)
+    upp_e8(193)
+    upp_e8(225)
+    upp_e8(3) // shl rcx, 3
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(16)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(199) // rdi = data
+    // copy len1 qwords from [r12+16]
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(116)
+    upp_e8(36)
+    upp_e8(16) // rsi = [r12+16]
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217) // rcx = len1
+    upp_e8(243)
+    upp_e8(72)
+    upp_e8(165) // rep movsq
+    // copy len2 qwords from [r13+16]
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(117)
+    upp_e8(16) // rsi = [r13+16]
+    upp_e8(73)
+    upp_e8(139)
+    upp_e8(77)
+    upp_e8(8)   // rcx = len2
+    upp_e8(243)
+    upp_e8(72)
+    upp_e8(165) // rep movsq
+    // compute data_start = rdi - total_len*8 -> or save data_start in rsi:
+    upp_e8(91) // pop rbx = total_len
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217) // rcx = total_len
+    upp_e8(72)
+    upp_e8(193)
+    upp_e8(225)
+    upp_e8(3) // shl rcx, 3
+    upp_e8(72)
+    upp_e8(41)
+    upp_e8(207)  // sub rdi, rcx -> rdi = data_start
+    upp_e8(87) // push data_start
+    upp_e8(185)
+    upp_e32(24)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(95) // pop data_start
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(24)  // [rax] = total_len (cap)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(88)
+    upp_e8(8)  // [rax+8] = total_len (len)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(120)
+    upp_e8(16) // [rax+16] = data_start
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(65)
+    upp_e8(93)
+    upp_e8(65)
+    upp_e8(92)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+
+    // 12. rt_io_exists(rcx = str) -> rax (0/1)
+    g_rt_io_exists = g_upp_tlen
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(40)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(8) // rcx = str+8
+    upp_emit_call_iat(9) // GetFileAttributesA
+    upp_e8(131)
+    upp_e8(248)
+    upp_e8(255) // cmp eax, -1
+    upp_e8(15)
+    upp_e8(149)
+    upp_e8(192)  // setne al
+    upp_e8(72)
+    upp_e8(15)
+    upp_e8(182)
+    upp_e8(192)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(40)
+    upp_e8(195)
+
+    // 13. rt_io_write(rcx = path_str, rdx = content_str) -> rax (1/0)
+    g_rt_io_write = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(56)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(214) // rsi = content_str
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(8) // rcx = path+8
+    upp_e8(186)
+    upp_e32(1073741824) // GENERIC_WRITE
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(192) // xor r8d, r8d
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(201) // xor r9d, r9d
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(2) // CREATE_ALWAYS
+    upp_emit_call_iat(5) // CreateFileA
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(195) // rbx = handle
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(248)
+    upp_e8(255) // cmp rax, -1
+    j_iow_fail := g_upp_tlen
+    upp_e8(116)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217) // rcx = handle
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(86)
+    upp_e8(8) // rdx = content+8
+    upp_e8(76)
+    upp_e8(139)
+    upp_e8(6) // r8 = [content]
+    upp_e8(76)
+    upp_e8(141)
+    upp_e8(76)
+    upp_e8(36)
+    upp_e8(44)
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(0)
+    upp_emit_call_iat(2) // WriteFile
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217)
+    upp_emit_call_iat(7) // CloseHandle
+    upp_e8(184)
+    upp_e32(1)
+    j_iow_done := g_upp_tlen
+    upp_e8(235)
+    upp_e8(0)
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_iow_fail + 2), j_iow_fail + 1)
+    upp_e8(49)
+    upp_e8(192)
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_iow_done + 2), j_iow_done + 1)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(56)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+
+    // 14. rt_io_read(rcx = path_str) -> rax (str)
+    g_rt_io_read = g_upp_tlen
+    upp_e8(83)
+    upp_e8(86)
+    upp_e8(87)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(236)
+    upp_e8(64)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(193)
+    upp_e8(8)
+    upp_e8(186)
+    upp_e32(2147483648) // GENERIC_READ
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(192)
+    upp_e8(69)
+    upp_e8(49)
+    upp_e8(201)
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(3) // OPEN_EXISTING
+    upp_emit_call_iat(5) // CreateFileA
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(195) // rbx = handle
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(248)
+    upp_e8(255)
+    j_ior_fail := g_upp_tlen
+    upp_e8(116)
+    upp_e8(0)
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217)
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(84)
+    upp_e8(36)
+    upp_e8(48) // &size
+    upp_emit_call_iat(8) // GetFileSizeEx
+    upp_e8(72)
+    upp_e8(139)
+    upp_e8(116)
+    upp_e8(36)
+    upp_e8(48) // rsi = size
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(78)
+    upp_e8(16) // rcx = size + 16
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(199) // rdi = str buf
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(55)  // [rdi] = size
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217) // rcx = handle
+    upp_e8(72)
+    upp_e8(141)
+    upp_e8(87)
+    upp_e8(8) // rdx = rdi+8
+    upp_e8(76)
+    upp_e8(137)
+    upp_e8(240) // r8 = size
+    upp_e8(76)
+    upp_e8(141)
+    upp_e8(76)
+    upp_e8(36)
+    upp_e8(56)
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(68)
+    upp_e8(36)
+    upp_e8(32)
+    upp_e32(0)
+    upp_emit_call_iat(6) // ReadFile
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(217)
+    upp_emit_call_iat(7) // CloseHandle
+    upp_e8(198)
+    upp_e8(68)
+    upp_e8(55)
+    upp_e8(8)
+    upp_e8(0) // [rdi+rsi+8]=0
+    upp_e8(72)
+    upp_e8(137)
+    upp_e8(248) // rax = rdi
+    j_ior_done := g_upp_tlen
+    upp_e8(235)
+    upp_e8(0)
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_ior_fail + 2), j_ior_fail + 1)
+    upp_e8(185)
+    upp_e32(16)
+    upp_e8(232)
+    upp_e32(g_rt_alloc - (g_upp_tlen + 4))
+    upp_e8(72)
+    upp_e8(199)
+    upp_e8(0)
+    upp_e32(0)
+    upp_e8(198)
+    upp_e8(64)
+    upp_e8(8)
+    upp_e8(0)
+    mem.write_u8(g_upp_text, g_upp_tlen - (j_ior_done + 2), j_ior_done + 1)
+    upp_e8(72)
+    upp_e8(131)
+    upp_e8(196)
+    upp_e8(64)
+    upp_e8(95)
+    upp_e8(94)
+    upp_e8(91)
+    upp_e8(195)
+}
+
+// --- Expression & Statement Parser + Codegen ---
+func upp_parse_expr() { upp_parse_or() }
+
+func upp_parse_postfix() {
+    while g_upp_err == 0 and upp_cur_type() == 61 { // '[' index ']'
+        lt := g_upp_expr_type
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80) // push container ptr
+        upp_parse_expr()
+        upp_expect(62, "']'")
+        upp_e8(89) // pop rcx = container ptr
+        if lt == 1 {
+            // string char byte at [rcx + 8 + rax]
+            upp_e8(15)
+            upp_e8(182)
+            upp_e8(68)
+            upp_e8(1)
+            upp_e8(8) // movzx eax, byte [rcx+rax+8]
+            g_upp_expr_type = 0
+        } else {
+            // list element: data_ptr = [rcx+16], val = [data_ptr + rax*8]
+            upp_e8(72)
+            upp_e8(139)
+            upp_e8(73)
+            upp_e8(16) // mov rcx, [rcx+16]
+            upp_e8(72)
+            upp_e8(139)
+            upp_e8(4)
+            upp_e8(193) // mov rax, [rcx+rax*8]
+            g_upp_expr_type = 0
+        }
+    }
+}
+
+func upp_parse_primary() {
+    t := upp_cur_type()
+    if t == 1 {
+        val := upp_tok_val(g_upp_pos)
+        g_upp_pos = g_upp_pos + 1
+        upp_emit_mov_rax_imm64(val)
+        g_upp_expr_type = 0
+        upp_parse_postfix()
+        return
+    }
+    if t == 2 {
+        poff := upp_tok_val(g_upp_pos)
+        sln := upp_tok_len(g_upp_pos)
+        g_upp_pos = g_upp_pos + 1
+        lidx := upp_add_lit(poff, sln)
+        upp_emit_lea_rax_rip_lit(lidx)
+        g_upp_expr_type = 1
+        upp_parse_postfix()
+        return
+    }
+    if t == 61 { // List literal [...]
+        g_upp_pos = g_upp_pos + 1
+        cnt := 0
+        if upp_cur_type() != 62 {
+            while 1 == 1 {
+                upp_parse_expr()
+                upp_e8(80) // push element
+                cnt = cnt + 1
+                if upp_cur_type() == 56 { g_upp_pos = g_upp_pos + 1 } else { break }
+            }
+        }
+        upp_expect(62, "']'")
+        cap := cnt
+        if cap < 4 { cap = 4 }
+        // Alloc data buffer (cap * 8)
+        upp_emit_mov_rax_imm64(cap * 8)
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193)
+        upp_emit_call_rt(g_rt_alloc)
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(194) // rdx = data_ptr
+        ei := cnt - 1
+        while ei >= 0 {
+            upp_e8(88) // pop rax
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(130)
+            upp_e32(ei * 8) // mov [rdx + ei*8], rax
+            ei = ei - 1
+        }
+        upp_e8(82) // push data_ptr
+        upp_emit_mov_rax_imm64(24)
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193)
+        upp_emit_call_rt(g_rt_alloc) // rax = list hdr
+        upp_e8(90) // pop rdx = data_ptr
+        upp_e8(72)
+        upp_e8(199)
+        upp_e8(0)
+        upp_e32(cap)
+        upp_e8(72)
+        upp_e8(199)
+        upp_e8(64)
+        upp_e8(8)
+        upp_e32(cnt)
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(80)
+        upp_e8(16) // [rax+16] = data_ptr
+        g_upp_expr_type = 2
+        upp_parse_postfix()
+        return
+    }
+    if t == 52 {
+        g_upp_pos = g_upp_pos + 1
+        upp_parse_expr()
+        upp_expect(53, "')'")
+        upp_parse_postfix()
+        return
+    }
+    if t == 31 {
+        g_upp_pos = g_upp_pos + 1
+        upp_parse_primary()
+        upp_e8(72)
+        upp_e8(247)
+        upp_e8(216)
+        g_upp_expr_type = 0
+        return
+    }
+    if t == 21 or t == 60 {
+        g_upp_pos = g_upp_pos + 1
+        upp_parse_primary()
+        upp_e8(72)
+        upp_e8(133)
+        upp_e8(192)
+        upp_e8(15)
+        upp_e8(148)
+        upp_e8(192)
+        upp_e8(72)
+        upp_e8(15)
+        upp_e8(182)
+        upp_e8(192)
+        g_upp_expr_type = 0
+        return
+    }
+    if t == 3 {
+        name := upp_tok_str(g_upp_pos)
+        g_upp_pos = g_upp_pos + 1
+        if name == "true" { upp_emit_mov_rax_imm64(1)
+        g_upp_expr_type = 0
+        return }
+        if name == "false" { upp_emit_mov_rax_imm64(0)
+        g_upp_expr_type = 0
+        return }
+
+        // Dotted stdlib module call
+        if upp_cur_type() == 59 {
+            g_upp_pos = g_upp_pos + 1
+            mname := upp_tok_str(g_upp_pos)
+            upp_expect(3, "member name")
+            upp_expect(52, "'('")
+            if name == "string" and mname == "length" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(139)
+                upp_e8(0)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "string" and mname == "code_point_at" {
+                upp_parse_expr()
+                upp_e8(80)
+                upp_expect(56, "','")
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(89)
+                upp_e8(15)
+                upp_e8(182)
+                upp_e8(68)
+                upp_e8(1)
+                upp_e8(8)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "string" and mname == "from_code_point" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(80)
+                upp_emit_mov_rax_imm64(16)
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_emit_call_rt(g_rt_alloc)
+                upp_e8(89) // pop byte
+                upp_e8(72)
+                upp_e8(199)
+                upp_e8(0)
+                upp_e32(1)
+                upp_e8(136)
+                upp_e8(72)
+                upp_e8(8)
+                upp_e8(198)
+                upp_e8(64)
+                upp_e8(9)
+                upp_e8(0)
+                g_upp_expr_type = 1
+                return
+            }
+            if name == "string" and mname == "substring" {
+                upp_parse_expr()
+                upp_e8(80)
+                upp_expect(56, "','")
+                upp_parse_expr()
+                upp_e8(80)
+                if upp_cur_type() == 56 {
+                    g_upp_pos = g_upp_pos + 1
+                    upp_parse_expr()
+                    upp_e8(73)
+                    upp_e8(137)
+                    upp_e8(192) // r8 = count
+                } else {
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(68)
+                    upp_e8(36)
+                    upp_e8(8) // str
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(0) // len
+                    upp_e8(72)
+                    upp_e8(43)
+                    upp_e8(4)
+                    upp_e8(36) // sub rax, [rsp] (start)
+                    upp_e8(73)
+                    upp_e8(137)
+                    upp_e8(192) // r8 = len - start
+                }
+                upp_expect(53, "')'")
+                upp_e8(90) // pop rdx = start
+                upp_e8(89) // pop rcx = str
+                upp_emit_call_rt(g_rt_substr)
+                g_upp_expr_type = 1
+                return
+            }
+            if name == "mem" and mname == "alloc" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_emit_call_rt(g_rt_alloc)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "mem" and mname == "free" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_emit_mov_rax_imm64(1)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "mem" and (mname == "read_u8" or mname == "read_u16" or mname == "read_u32" or mname == "read_u64") {
+                upp_parse_expr()
+                upp_e8(80)
+                if upp_cur_type() == 56 {
+                    g_upp_pos = g_upp_pos + 1
+                    upp_parse_expr()
+                    upp_e8(89)
+                    upp_e8(72)
+                    upp_e8(1)
+                    upp_e8(200)
+                } else {
+                    upp_e8(88)
+                }
+                upp_expect(53, "')'")
+                if mname == "read_u8" { upp_e8(15)
+                upp_e8(182)
+                upp_e8(0) }
+                if mname == "read_u16" { upp_e8(15)
+                upp_e8(183)
+                upp_e8(0) }
+                if mname == "read_u32" { upp_e8(139)
+                upp_e8(0) }
+                if mname == "read_u64" { upp_e8(72)
+                upp_e8(139)
+                upp_e8(0) }
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "mem" and (mname == "write_u8" or mname == "write_u16" or mname == "write_u32" or mname == "write_u64") {
+                upp_parse_expr()
+                upp_e8(80) // ptr
+                upp_expect(56, "','")
+                upp_parse_expr()
+                upp_e8(80) // val
+                if upp_cur_type() == 56 {
+                    g_upp_pos = g_upp_pos + 1
+                    upp_parse_expr()
+                    upp_e8(90) // val
+                    upp_e8(89) // ptr
+                    upp_e8(72)
+                    upp_e8(1)
+                    upp_e8(193) // ptr += off
+                } else {
+                    upp_e8(90) // val
+                    upp_e8(89) // ptr
+                }
+                upp_expect(53, "')'")
+                if mname == "write_u8" { upp_e8(136)
+                upp_e8(17) }
+                if mname == "write_u16" { upp_e8(102)
+                upp_e8(137)
+                upp_e8(17) }
+                if mname == "write_u32" { upp_e8(137)
+                upp_e8(17) }
+                if mname == "write_u64" { upp_e8(72)
+                upp_e8(137)
+                upp_e8(17) }
+                upp_emit_mov_rax_imm64(1)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "io" and (mname == "print" or mname == "println") {
+                if upp_cur_type() == 53 {
+                    g_upp_pos = g_upp_pos + 1
+                    upp_emit_mov_rax_imm64(0)
+                    g_upp_expr_type = 0
+                    return
+                }
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                if g_upp_expr_type == 1 {
+                    if mname == "println" { upp_emit_call_rt(g_rt_println) }
+                    else { upp_emit_call_rt(g_rt_print) }
+                } else {
+                    if mname == "println" { upp_emit_call_rt(g_rt_println_int) }
+                    else { upp_emit_call_rt(g_rt_print_int) }
+                }
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "io" and mname == "read_file" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_emit_call_rt(g_rt_io_read)
+                g_upp_expr_type = 1
+                return
+            }
+            if name == "io" and mname == "write_file" {
+                upp_parse_expr()
+                upp_e8(80)
+                upp_expect(56, "','")
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(194)
+                upp_e8(89)
+                upp_emit_call_rt(g_rt_io_write)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "io" and mname == "file_exists" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_emit_call_rt(g_rt_io_exists)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "math" and mname == "abs" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(133)
+                upp_e8(192)
+                upp_e8(125)
+                upp_e8(3)
+                upp_e8(72)
+                upp_e8(247)
+                upp_e8(216)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "math" and (mname == "min" or mname == "max") {
+                upp_parse_expr()
+                upp_e8(80)
+                upp_expect(56, "','")
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(89) // left in rcx, right in rax
+                upp_e8(72)
+                upp_e8(57)
+                upp_e8(193) // cmp rcx, rax
+                if mname == "min" { upp_e8(125)
+                upp_e8(3)
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(200) }
+                else { upp_e8(126)
+                upp_e8(3)
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(200) }
+                g_upp_expr_type = 0
+                return
+            }
+            upp_fail("unsupported module call: " + name + "." + mname)
+            return
+        }
+
+        // Function call
+        if upp_cur_type() == 52 {
+            g_upp_pos = g_upp_pos + 1
+            if name == "len" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                if g_upp_expr_type == 2 {
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(64)
+                    upp_e8(8) // mov rax, [rax+8]
+                } else {
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(0) // mov rax, [rax]
+                }
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "string" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                if g_upp_expr_type == 0 {
+                    upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(193)
+                    upp_emit_call_rt(g_rt_int_to_str)
+                }
+                g_upp_expr_type = 1
+                return
+            }
+            if name == "int" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                if g_upp_expr_type == 1 {
+                    upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(193)
+                    upp_emit_call_rt(g_rt_str_to_int)
+                }
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "ticks" {
+                upp_expect(53, "')'")
+                upp_emit_call_rt(g_rt_ticks)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "sleep" {
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_emit_call_rt(g_rt_sleep)
+                g_upp_expr_type = 0
+                return
+            }
+            if name == "print" or name == "println" {
+                if upp_cur_type() == 53 {
+                    g_upp_pos = g_upp_pos + 1
+                    upp_emit_mov_rax_imm64(0)
+                    g_upp_expr_type = 0
+                    return
+                }
+                upp_parse_expr()
+                upp_expect(53, "')'")
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                if g_upp_expr_type == 1 {
+                    if name == "println" { upp_emit_call_rt(g_rt_println) }
+                    else { upp_emit_call_rt(g_rt_print) }
+                } else {
+                    if name == "println" { upp_emit_call_rt(g_rt_println_int) }
+                    else { upp_emit_call_rt(g_rt_print_int) }
+                }
+                g_upp_expr_type = 0
+                return
+            }
+
+            fidx := upp_find_func(name)
+            if fidx < 0 {
+                upp_fail("undefined function: " + name)
+                return
+            }
+            argc := 0
+            if upp_cur_type() != 53 {
+                while 1 == 1 {
+                    upp_parse_expr()
+                    upp_e8(80)
+                    argc = argc + 1
+                    if upp_cur_type() == 56 { g_upp_pos = g_upp_pos + 1 } else { break }
+                }
+            }
+            upp_expect(53, "')'")
+            if argc > 8 { upp_fail("max 8 args supported")
+            return }
+            // Keep args >= 4 on stack (in forward order? No, pushed 0..n-1 so top of stack is last arg!)
+            // Wait: Win64 stack args are at [rsp+32], [rsp+40]... so push extra args in reverse, or easier:
+            // Pop into scratch or support 4 reg + up to 4 stack cleanly:
+            if argc <= 4 {
+                ai := argc - 1
+                while ai >= 0 {
+                    if ai == 0 { upp_e8(89) }
+                    if ai == 1 { upp_e8(90) }
+                    if ai == 2 { upp_e8(65)
+                    upp_e8(88) }
+                    if ai == 3 { upp_e8(65)
+                    upp_e8(89) }
+                    ai = ai - 1
+                }
+                upp_add_call_fix(0, fidx)
+            } else {
+                // Pop args 4..argc-1 into r10/r11 or reserve stack and place [rsp+32+...]
+                // Simple: sub rsp, 64; copy from [rsp+64 + (argc-1-i)*8] -> [rsp+32 + (i-4)*8], then load rcx..r9, call, add rsp, 64 + argc*8
+                extra := argc - 4
+                upp_e8(72)
+                upp_e8(131)
+                upp_e8(236)
+                upp_e8(64)
+                ei := 4
+                while ei < argc {
+                    src_off := 64 + (argc - 1 - ei) * 8
+                    dst_off := 32 + (ei - 4) * 8
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(68)
+                    upp_e8(36)
+                    upp_e8(src_off)
+                    upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(68)
+                    upp_e8(36)
+                    upp_e8(dst_off)
+                    ei = ei + 1
+                }
+                upp_e8(72)
+                upp_e8(139)
+                upp_e8(76)
+                upp_e8(36)
+                upp_e8(64 + (argc - 1) * 8)
+                upp_e8(72)
+                upp_e8(139)
+                upp_e8(84)
+                upp_e8(36)
+                upp_e8(64 + (argc - 2) * 8)
+                upp_e8(76)
+                upp_e8(139)
+                upp_e8(68)
+                upp_e8(36)
+                upp_e8(64 + (argc - 3) * 8)
+                upp_e8(76)
+                upp_e8(139)
+                upp_e8(76)
+                upp_e8(36)
+                upp_e8(64 + (argc - 4) * 8)
+                upp_add_call_fix(0, fidx)
+                upp_e8(72)
+                upp_e8(129)
+                upp_e8(196)
+                upp_e32(64 + argc * 8)
+            }
+            g_upp_expr_type = mem.read_u32(g_upp_funcs + fidx * 64, 48)
+            upp_parse_postfix()
+            return
+        }
+
+        // Variable read (local first, then global)
+        lidx := upp_find_loc(name)
+        if lidx >= 0 {
+            upp_emit_load_loc(upp_loc_disp(lidx))
+            g_upp_expr_type = upp_loc_type(lidx)
+            upp_parse_postfix()
+            return
+        }
+        gidx := upp_find_glob(name)
+        if gidx >= 0 {
+            upp_emit_load_glob(upp_glob_bss(gidx))
+            g_upp_expr_type = upp_glob_type(gidx)
+            upp_parse_postfix()
+            return
+        }
+        upp_fail("undefined variable: " + name)
+        return
+    }
+    upp_fail("unexpected token at line " + string(upp_tok_line(g_upp_pos)))
+}
+
+func upp_parse_mul() {
+    upp_parse_primary()
+    while g_upp_err == 0 {
+        t := upp_cur_type()
+        if t != 32 and t != 33 and t != 34 { break }
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_primary()
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193)
+        upp_e8(88)
+        if t == 32 {
+            upp_e8(72)
+            upp_e8(15)
+            upp_e8(175)
+            upp_e8(193)
+        } else {
+            upp_e8(72)
+            upp_e8(153)
+            upp_e8(72)
+            upp_e8(247)
+            upp_e8(249)
+            if t == 34 { upp_e8(72)
+            upp_e8(137)
+            upp_e8(208) }
+        }
+        g_upp_expr_type = 0
+    }
+}
+
+func upp_parse_add() {
+    upp_parse_mul()
+    while g_upp_err == 0 {
+        t := upp_cur_type()
+        if t != 30 and t != 31 { break }
+        lt := g_upp_expr_type
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_mul()
+        rt := g_upp_expr_type
+        if t == 30 and (lt == 2 or rt == 2) {
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(194)
+            upp_e8(89)
+            upp_emit_call_rt(g_rt_list_concat)
+            g_upp_expr_type = 2
+        } else {
+            if t == 30 and (lt == 1 or rt == 1) {
+                if rt == 0 {
+                    upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(193)
+                    upp_emit_call_rt(g_rt_int_to_str)
+                }
+                if lt == 0 {
+                    upp_e8(80)
+                    upp_e8(72)
+                    upp_e8(139)
+                    upp_e8(76)
+                    upp_e8(36)
+                    upp_e8(8)
+                    upp_emit_call_rt(g_rt_int_to_str)
+                    upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(68)
+                    upp_e8(36)
+                    upp_e8(8)
+                    upp_e8(88)
+                }
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(194)
+                upp_e8(89)
+                upp_emit_call_rt(g_rt_str_concat)
+                g_upp_expr_type = 1
+            } else {
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(193)
+                upp_e8(88)
+                if t == 30 { upp_e8(72)
+                upp_e8(1)
+                upp_e8(200) }
+                else { upp_e8(72)
+                upp_e8(41)
+                upp_e8(200) }
+                g_upp_expr_type = 0
+            }
+        }
+    }
+}
+
+func upp_parse_shift() {
+    upp_parse_add()
+    while g_upp_err == 0 {
+        t := upp_cur_type()
+        if t != 35 and t != 36 { break }
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_add()
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193)
+        upp_e8(88)
+        if t == 35 { upp_e8(72)
+        upp_e8(211)
+        upp_e8(224) }
+        else { upp_e8(72)
+        upp_e8(211)
+        upp_e8(232) }
+        g_upp_expr_type = 0
+    }
+}
+
+func upp_parse_cmp() {
+    upp_parse_shift()
+    while g_upp_err == 0 {
+        t := upp_cur_type()
+        if t < 40 or t > 45 { break }
+        lt := g_upp_expr_type
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_shift()
+        rt := g_upp_expr_type
+        if (t == 40 or t == 41) and (lt == 1 or rt == 1) {
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(194)
+            upp_e8(89)
+            upp_emit_call_rt(g_rt_str_eq)
+            if t == 41 { upp_e8(72)
+            upp_e8(131)
+            upp_e8(240)
+            upp_e8(1) }
+        } else {
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(193)
+            upp_e8(88)
+            upp_e8(72)
+            upp_e8(57)
+            upp_e8(200)
+            cc := 148
+            if t == 41 { cc = 149 }
+            if t == 42 { cc = 156 }
+            if t == 43 { cc = 158 }
+            if t == 44 { cc = 159 }
+            if t == 45 { cc = 157 }
+            upp_e8(15)
+            upp_e8(cc)
+            upp_e8(192)
+            upp_e8(72)
+            upp_e8(15)
+            upp_e8(182)
+            upp_e8(192)
+        }
+        g_upp_expr_type = 0
+    }
+}
+
+func upp_parse_and() {
+    upp_parse_cmp()
+    while g_upp_err == 0 and upp_cur_type() == 19 {
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_cmp()
+        upp_e8(89)
+        upp_e8(72)
+        upp_e8(133)
+        upp_e8(201)
+        upp_e8(15)
+        upp_e8(149)
+        upp_e8(193)
+        upp_e8(72)
+        upp_e8(133)
+        upp_e8(192)
+        upp_e8(15)
+        upp_e8(149)
+        upp_e8(192)
+        upp_e8(32)
+        upp_e8(200)
+        upp_e8(72)
+        upp_e8(15)
+        upp_e8(182)
+        upp_e8(192)
+        g_upp_expr_type = 0
+    }
+}
+
+func upp_parse_or() {
+    upp_parse_and()
+    while g_upp_err == 0 and upp_cur_type() == 20 {
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(80)
+        upp_parse_and()
+        upp_e8(89)
+        upp_e8(72)
+        upp_e8(9)
+        upp_e8(200)
+        upp_e8(72)
+        upp_e8(133)
+        upp_e8(192)
+        upp_e8(15)
+        upp_e8(149)
+        upp_e8(192)
+        upp_e8(72)
+        upp_e8(15)
+        upp_e8(182)
+        upp_e8(192)
+        g_upp_expr_type = 0
+    }
+}
+
+func upp_parse_block() {
+    upp_expect(54, "'{'")
+    while g_upp_err == 0 and upp_cur_type() != 55 and upp_cur_type() != 0 {
+        upp_parse_stmt()
+    }
+    upp_expect(55, "'}'")
+}
+
+func upp_parse_if() {
+    g_upp_pos = g_upp_pos + 1
+    upp_parse_expr()
+    upp_e8(72)
+    upp_e8(133)
+    upp_e8(192)
+    upp_e8(15)
+    upp_e8(132)
+    jz_patch := g_upp_tlen
+    upp_e32(0)
+    upp_parse_block()
+    if upp_cur_type() == 12 {
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(233)
+        jmp_end := g_upp_tlen
+        upp_e32(0)
+        upp_p32(jz_patch, g_upp_tlen - (jz_patch + 4))
+        if upp_cur_type() == 11 {
+            upp_parse_if()
+        } else {
+            upp_parse_block()
+        }
+        upp_p32(jmp_end, g_upp_tlen - (jmp_end + 4))
+    } else {
+        upp_p32(jz_patch, g_upp_tlen - (jz_patch + 4))
+    }
+}
+
+func upp_store_var_by_name(name: string, val_type: int, allow_decl: int) {
+    lidx := upp_find_loc(name)
+    if lidx >= 0 {
+        upp_emit_store_loc(upp_loc_disp(lidx))
+        return
+    }
+    gidx := upp_find_glob(name)
+    if gidx >= 0 {
+        if allow_decl != 0 {
+            mem.write_u32(g_upp_globs + gidx * 48, val_type, 40)
+        }
+        upp_emit_store_glob(upp_glob_bss(gidx))
+        return
+    }
+    if allow_decl == 0 {
+        upp_fail("undefined variable: " + name)
+        return
+    }
+    if g_upp_in_func != 0 {
+        nl := upp_add_loc(name, val_type)
+        upp_emit_store_loc(upp_loc_disp(nl))
+    } else {
+        ng := upp_add_glob(name, val_type)
+        upp_emit_store_glob(upp_glob_bss(ng))
+    }
+}
+
+func upp_parse_stmt() {
+    t := upp_cur_type()
+    if t == 11 {
+        upp_parse_if()
+        return
+    }
+    if t == 13 or t == 14 {
+        is_loop := 0
+        if t == 14 { is_loop = 1 }
+        g_upp_pos = g_upp_pos + 1
+        g_upp_loop_depth = g_upp_loop_depth + 1
+        depth := g_upp_loop_depth
+        cond_off := g_upp_tlen
+        jz_patch := 0
+        if is_loop == 0 {
+            upp_parse_expr()
+            upp_e8(72)
+            upp_e8(133)
+            upp_e8(192)
+            upp_e8(15)
+            upp_e8(132)
+            jz_patch = g_upp_tlen
+            upp_e32(0)
+        }
+        upp_parse_block()
+        ci := 0
+        while ci < g_upp_ncfix {
+            ce := g_upp_cfix + ci * 16
+            if mem.read_u32(ce, 4) == depth {
+                po := mem.read_u32(ce, 0)
+                upp_p32(po, cond_off - (po + 4))
+                mem.write_u32(ce, 0, 4)
+            }
+            ci = ci + 1
+        }
+        upp_e8(233)
+        upp_e32(cond_off - (g_upp_tlen + 4))
+        after_off := g_upp_tlen
+        if is_loop == 0 {
+            upp_p32(jz_patch, after_off - (jz_patch + 4))
+        }
+        bi := 0
+        while bi < g_upp_nbfix {
+            be := g_upp_bfix + bi * 16
+            if mem.read_u32(be, 4) == depth {
+                po := mem.read_u32(be, 0)
+                upp_p32(po, after_off - (po + 4))
+                mem.write_u32(be, 0, 4)
+            }
+            bi = bi + 1
+        }
+        g_upp_loop_depth = g_upp_loop_depth - 1
+        return
+    }
+    if t == 22 { // for v in start..end { ... } or for v in list { ... }
+        g_upp_pos = g_upp_pos + 1
+        vname := upp_tok_str(g_upp_pos)
+        upp_expect(3, "loop variable")
+        upp_expect(23, "'in'")
+        upp_parse_expr()
+        if upp_cur_type() == 63 or upp_cur_type() == 64 {
+            incl := 0
+            if upp_cur_type() == 64 { incl = 1 }
+            g_upp_pos = g_upp_pos + 1
+            // Store start in vname, evaluate end into hidden local
+            lidx := upp_find_loc(vname)
+            if lidx < 0 { lidx = upp_add_loc(vname, 0) }
+            upp_emit_store_loc(upp_loc_disp(lidx))
+            upp_parse_expr()
+            end_loc := upp_add_loc("__for_end_" + string(g_upp_nloc), 0)
+            upp_emit_store_loc(upp_loc_disp(end_loc))
+
+            g_upp_loop_depth = g_upp_loop_depth + 1
+            depth := g_upp_loop_depth
+            cond_off := g_upp_tlen
+            upp_emit_load_loc(upp_loc_disp(lidx))
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(193)
+            upp_emit_load_loc(upp_loc_disp(end_loc))
+            upp_e8(72)
+            upp_e8(57)
+            upp_e8(193) // cmp rcx (v), rax (end)
+            if incl != 0 { upp_e8(15)
+            upp_e8(143) } else { upp_e8(15)
+            upp_e8(141) } // jg / jge
+            jz_patch := g_upp_tlen
+            upp_e32(0)
+
+            upp_parse_block()
+            step_off := g_upp_tlen
+            ci := 0
+            while ci < g_upp_ncfix {
+                ce := g_upp_cfix + ci * 16
+                if mem.read_u32(ce, 4) == depth {
+                    po := mem.read_u32(ce, 0)
+                    upp_p32(po, step_off - (po + 4))
+                    mem.write_u32(ce, 0, 4)
+                }
+                ci = ci + 1
+            }
+            upp_emit_load_loc(upp_loc_disp(lidx))
+            upp_e8(72)
+            upp_e8(255)
+            upp_e8(192)
+            upp_emit_store_loc(upp_loc_disp(lidx))
+            upp_e8(233)
+            upp_e32(cond_off - (g_upp_tlen + 4))
+            after_off := g_upp_tlen
+            upp_p32(jz_patch, after_off - (jz_patch + 4))
+            bi := 0
+            while bi < g_upp_nbfix {
+                be := g_upp_bfix + bi * 16
+                if mem.read_u32(be, 4) == depth {
+                    po := mem.read_u32(be, 0)
+                    upp_p32(po, after_off - (po + 4))
+                    mem.write_u32(be, 0, 4)
+                }
+                bi = bi + 1
+            }
+            g_upp_loop_depth = g_upp_loop_depth - 1
+            return
+        }
+        // for item in list
+        list_loc := upp_add_loc("__for_lst_" + string(g_upp_nloc), 2)
+        upp_emit_store_loc(upp_loc_disp(list_loc))
+        idx_loc := upp_add_loc("__for_idx_" + string(g_upp_nloc), 0)
+        upp_emit_mov_rax_imm64(0)
+        upp_emit_store_loc(upp_loc_disp(idx_loc))
+        v_loc := upp_find_loc(vname)
+        if v_loc < 0 { v_loc = upp_add_loc(vname, 0) }
+
+        g_upp_loop_depth = g_upp_loop_depth + 1
+        depth := g_upp_loop_depth
+        cond_off := g_upp_tlen
+        upp_emit_load_loc(upp_loc_disp(list_loc))
+        upp_e8(72)
+        upp_e8(139)
+        upp_e8(64)
+        upp_e8(8) // rax = len
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193)
+        upp_emit_load_loc(upp_loc_disp(idx_loc))
+        upp_e8(72)
+        upp_e8(57)
+        upp_e8(200) // cmp rax (idx), rcx (len)
+        upp_e8(15)
+        upp_e8(141)
+        jz_patch := g_upp_tlen
+        upp_e32(0)
+        // Load list[idx] -> v_loc
+        upp_emit_load_loc(upp_loc_disp(list_loc))
+        upp_e8(72)
+        upp_e8(139)
+        upp_e8(72)
+        upp_e8(16) // rcx = data_ptr
+        upp_emit_load_loc(upp_loc_disp(idx_loc))
+        upp_e8(72)
+        upp_e8(139)
+        upp_e8(4)
+        upp_e8(193) // rax = [rcx + rax*8]
+        upp_emit_store_loc(upp_loc_disp(v_loc))
+
+        upp_parse_block()
+        step_off := g_upp_tlen
+        ci := 0
+        while ci < g_upp_ncfix {
+            ce := g_upp_cfix + ci * 16
+            if mem.read_u32(ce, 4) == depth {
+                po := mem.read_u32(ce, 0)
+                upp_p32(po, step_off - (po + 4))
+                mem.write_u32(ce, 0, 4)
+            }
+            ci = ci + 1
+        }
+        upp_emit_load_loc(upp_loc_disp(idx_loc))
+        upp_e8(72)
+        upp_e8(255)
+        upp_e8(192)
+        upp_emit_store_loc(upp_loc_disp(idx_loc))
+        upp_e8(233)
+        upp_e32(cond_off - (g_upp_tlen + 4))
+        after_off := g_upp_tlen
+        upp_p32(jz_patch, after_off - (jz_patch + 4))
+        bi := 0
+        while bi < g_upp_nbfix {
+            be := g_upp_bfix + bi * 16
+            if mem.read_u32(be, 4) == depth {
+                po := mem.read_u32(be, 0)
+                upp_p32(po, after_off - (po + 4))
+                mem.write_u32(be, 0, 4)
+            }
+            bi = bi + 1
+        }
+        g_upp_loop_depth = g_upp_loop_depth - 1
+        return
+    }
+    if t == 15 {
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(233)
+        po := g_upp_tlen
+        upp_e32(0)
+        if g_upp_nbfix < 64 {
+            be := g_upp_bfix + g_upp_nbfix * 16
+            mem.write_u32(be, po, 0)
+            mem.write_u32(be, g_upp_loop_depth, 4)
+            g_upp_nbfix = g_upp_nbfix + 1
+        }
+        return
+    }
+    if t == 16 {
+        g_upp_pos = g_upp_pos + 1
+        upp_e8(233)
+        po := g_upp_tlen
+        upp_e32(0)
+        if g_upp_ncfix < 64 {
+            ce := g_upp_cfix + g_upp_ncfix * 16
+            mem.write_u32(ce, po, 0)
+            mem.write_u32(ce, g_upp_loop_depth, 4)
+            g_upp_ncfix = g_upp_ncfix + 1
+        }
+        return
+    }
+    if t == 17 {
+        g_upp_pos = g_upp_pos + 1
+        nxt := upp_cur_type()
+        if nxt != 55 and nxt != 0 and upp_tok_line(g_upp_pos) == upp_tok_line(g_upp_pos - 1) {
+            upp_parse_expr()
+        } else {
+            upp_emit_mov_rax_imm64(0)
+        }
+        upp_e8(201)
+        upp_e8(195)
+        return
+    }
+    if t == 3 and upp_tok_type(g_upp_pos + 1) == 50 { // name := expr
+        name := upp_tok_str(g_upp_pos)
+        g_upp_pos = g_upp_pos + 2
+        upp_parse_expr()
+        upp_store_var_by_name(name, g_upp_expr_type, 1)
+        return
+    }
+    if t == 3 and upp_tok_type(g_upp_pos + 1) == 51 { // name = expr
+        name := upp_tok_str(g_upp_pos)
+        g_upp_pos = g_upp_pos + 2
+        upp_parse_expr()
+        upp_store_var_by_name(name, g_upp_expr_type, 0)
+        return
+    }
+    if t == 3 and (upp_tok_type(g_upp_pos + 1) >= 65 and upp_tok_type(g_upp_pos + 1) <= 68) {
+        name := upp_tok_str(g_upp_pos)
+        op := upp_tok_type(g_upp_pos + 1)
+        g_upp_pos = g_upp_pos + 2
+        upp_parse_expr()
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(193) // rcx = rhs
+        lidx := upp_find_loc(name)
+        gidx := upp_find_glob(name)
+        if lidx >= 0 { upp_emit_load_loc(upp_loc_disp(lidx)) }
+        else { if gidx >= 0 { upp_emit_load_glob(upp_glob_bss(gidx)) } else { upp_fail("undefined: " + name)
+        return } }
+        if op == 65 { upp_e8(72)
+        upp_e8(1)
+        upp_e8(200) }
+        if op == 66 { upp_e8(72)
+        upp_e8(41)
+        upp_e8(200) }
+        if op == 67 { upp_e8(72)
+        upp_e8(15)
+        upp_e8(175)
+        upp_e8(193) }
+        if op == 68 { upp_e8(72)
+        upp_e8(153)
+        upp_e8(72)
+        upp_e8(247)
+        upp_e8(249) }
+        if lidx >= 0 { upp_emit_store_loc(upp_loc_disp(lidx)) }
+        else { upp_emit_store_glob(upp_glob_bss(gidx)) }
+        return
+    }
+    if t == 3 and upp_tok_type(g_upp_pos + 1) == 61 { // arr[idx] = val
+        name := upp_tok_str(g_upp_pos)
+        save_p := g_upp_pos
+        g_upp_pos = g_upp_pos + 2
+        upp_parse_expr()
+        upp_expect(62, "']'")
+        if upp_cur_type() == 51 {
+            g_upp_pos = g_upp_pos + 1
+            upp_e8(80) // push idx
+            upp_parse_expr()
+            upp_e8(89) // pop rcx = idx
+            upp_e8(80) // push val
+            lidx := upp_find_loc(name)
+            gidx := upp_find_glob(name)
+            if lidx >= 0 { upp_emit_load_loc(upp_loc_disp(lidx)) }
+            else { if gidx >= 0 { upp_emit_load_glob(upp_glob_bss(gidx)) } else { upp_fail("undefined: " + name)
+            return } }
+            upp_e8(72)
+            upp_e8(139)
+            upp_e8(80)
+            upp_e8(16) // rdx = [rax+16] (data_ptr)
+            upp_e8(88) // pop rax = val
+            upp_e8(72)
+            upp_e8(137)
+            upp_e8(4)
+            upp_e8(202) // mov [rdx + rcx*8], rax
+            return
+        }
+        g_upp_pos = save_p
+    }
+    upp_parse_expr()
+}
+
+func upp_parse_func_sig() {
+    g_upp_pos = g_upp_pos + 2
+    upp_expect(52, "'('")
+    while upp_cur_type() != 53 and upp_cur_type() != 0 {
+        pname := upp_tok_str(g_upp_pos)
+        upp_expect(3, "param name")
+        vtype := 0
+        if upp_cur_type() == 57 {
+            g_upp_pos = g_upp_pos + 1
+            ts := upp_tok_str(g_upp_pos)
+            if ts == "string" { vtype = 1 }
+            if ts == "list" { vtype = 2 }
+            g_upp_pos = g_upp_pos + 1
+            if upp_cur_type() == 61 {
+                while upp_cur_type() != 62 and upp_cur_type() != 0 { g_upp_pos = g_upp_pos + 1 }
+                if upp_cur_type() == 62 { g_upp_pos = g_upp_pos + 1 }
+            }
+        }
+        upp_add_loc(pname, vtype)
+        if upp_cur_type() == 56 { g_upp_pos = g_upp_pos + 1 } else { break }
+    }
+    upp_expect(53, "')'")
+    if upp_cur_type() == 58 {
+        g_upp_pos = g_upp_pos + 2
+        if upp_cur_type() == 61 {
+            while upp_cur_type() != 62 and upp_cur_type() != 0 { g_upp_pos = g_upp_pos + 1 }
+            if upp_cur_type() == 62 { g_upp_pos = g_upp_pos + 1 }
+        }
+    }
+}
+
+func upp_compile(src: string, out_path: string) -> int {
+    g_upp_err = 0
+    g_upp_err_msg = ""
+    g_upp_nfunc = 0
+    g_upp_nglob = 0
+    g_upp_nlit = 0
+    g_upp_nbfix = 0
+    g_upp_ncfix = 0
+    g_upp_loop_depth = 0
+
+    upp_lex(src)
+    if g_upp_err != 0 {
+        con_println_err("u++ lex error: " + g_upp_err_msg)
+        return -1
+    }
+
+    // Pass 1: collect all functions + reserve synthetic __entry_main
+    p := 0
+    while p < g_upp_ntok and upp_tok_type(p) != 0 {
+        if upp_tok_type(p) == 10 {
+            fname := upp_tok_str(p + 1)
+            q := p + 3
+            npar := 0
+            while q < g_upp_ntok and upp_tok_type(q) != 53 {
+                if upp_tok_type(q) == 3 {
+                    npar = npar + 1
+                    q = q + 1
+                    if upp_tok_type(q) == 57 { q = q + 2 }
+                    if upp_tok_type(q) == 56 { q = q + 1 }
+                } else {
+                    q = q + 1
+                }
+            }
+            ret_t := 0
+            if q + 2 < g_upp_ntok and upp_tok_type(q + 1) == 58 {
+                if upp_tok_str(q + 2) == "string" { ret_t = 1 }
+            }
+            upp_add_func(fname, npar, ret_t)
+            while q < g_upp_ntok and upp_tok_type(q) != 54 { q = q + 1 }
+            if q < g_upp_ntok {
+                depth := 1
+                q = q + 1
+                while q < g_upp_ntok and depth > 0 {
+                    if upp_tok_type(q) == 54 { depth = depth + 1 }
+                    if upp_tok_type(q) == 55 { depth = depth - 1 }
+                    q = q + 1
+                }
+            }
+            p = q
+        } else {
+            p = p + 1
+        }
+    }
+
+    entry_idx := upp_add_func("__entry_main", 0, 0)
+    upp_emit_runtime(entry_idx)
+
+    // Pass 2a: compile all declared functions
+    g_upp_pos = 0
+    g_upp_in_func = 1
+    while g_upp_err == 0 and upp_cur_type() != 0 {
+        t := upp_cur_type()
+        if t == 18 {
+            ln := upp_tok_line(g_upp_pos)
+            while upp_cur_type() != 0 and upp_tok_line(g_upp_pos) == ln { g_upp_pos = g_upp_pos + 1 }
+        } else {
+            if t == 10 {
+                fname := upp_tok_str(g_upp_pos + 1)
+                fidx := upp_find_func(fname)
+                g_upp_nloc = 0
+                g_upp_stack_sz = 0
+                while (g_upp_tlen % 16) != 0 { upp_e8(144) }
+                mem.write_u32(g_upp_funcs + fidx * 64, g_upp_tlen, 40)
+
+                upp_parse_func_sig()
+                npar := g_upp_nloc
+
+                upp_e8(85)
+                upp_e8(72)
+                upp_e8(137)
+                upp_e8(229)
+                upp_e8(72)
+                upp_e8(129)
+                upp_e8(236)
+                sub_patch := g_upp_tlen
+                upp_e32(0)
+
+                pi := 0
+                while pi < npar {
+                    disp := upp_loc_disp(pi)
+                    if pi == 0 { upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(141)
+                    upp_e32(0 - disp) }
+                    if pi == 1 { upp_e8(72)
+                    upp_e8(137)
+                    upp_e8(149)
+                    upp_e32(0 - disp) }
+                    if pi == 2 { upp_e8(76)
+                    upp_e8(137)
+                    upp_e8(133)
+                    upp_e32(0 - disp) }
+                    if pi == 3 { upp_e8(76)
+                    upp_e8(137)
+                    upp_e8(141)
+                    upp_e32(0 - disp) }
+                    if pi >= 4 {
+                        caller_off := 48 + (pi - 4) * 8
+                        upp_e8(72)
+                        upp_e8(139)
+                        upp_e8(69)
+                        upp_e8(caller_off)
+                        upp_emit_store_loc(disp)
+                    }
+                    pi = pi + 1
+                }
+
+                upp_parse_block()
+                upp_emit_mov_rax_imm64(0)
+                upp_e8(201)
+                upp_e8(195)
+                frame := ((g_upp_stack_sz + 47) / 16) * 16
+                upp_p32(sub_patch, frame)
+            } else {
+                // Skip top-level statement in pass 2a (Wait: if top-level var, pre-register global!)
+                if t == 3 and upp_tok_type(g_upp_pos + 1) == 50 {
+                    upp_add_glob(upp_tok_str(g_upp_pos), 0)
+                }
+                if t == 54 {
+                    depth := 1
+                    g_upp_pos = g_upp_pos + 1
+                    while upp_cur_type() != 0 and depth > 0 {
+                        if upp_cur_type() == 54 { depth = depth + 1 }
+                        if upp_cur_type() == 55 { depth = depth - 1 }
+                        g_upp_pos = g_upp_pos + 1
+                    }
+                } else {
+                    ln := upp_tok_line(g_upp_pos)
+                    while upp_cur_type() != 0 and upp_tok_line(g_upp_pos) == ln { g_upp_pos = g_upp_pos + 1 }
+                }
+            }
+        }
+    }
+
+    // Pass 2b: compile synthetic __entry_main (runs top-level statements, then calls user main() if present)
+    if g_upp_err == 0 {
+        g_upp_nloc = 0
+        g_upp_stack_sz = 0
+        while (g_upp_tlen % 16) != 0 { upp_e8(144) }
+        mem.write_u32(g_upp_funcs + entry_idx * 64, g_upp_tlen, 40)
+        upp_e8(85)
+        upp_e8(72)
+        upp_e8(137)
+        upp_e8(229)
+        upp_e8(72)
+        upp_e8(129)
+        upp_e8(236)
+        sub_patch := g_upp_tlen
+        upp_e32(0)
+
+        g_upp_pos = 0
+        g_upp_in_func = 0
+        while g_upp_err == 0 and upp_cur_type() != 0 {
+            t := upp_cur_type()
+            if t == 18 {
+                ln := upp_tok_line(g_upp_pos)
+                while upp_cur_type() != 0 and upp_tok_line(g_upp_pos) == ln { g_upp_pos = g_upp_pos + 1 }
+            } else {
+                if t == 10 {
+                    while upp_cur_type() != 0 and upp_cur_type() != 54 { g_upp_pos = g_upp_pos + 1 }
+                    if upp_cur_type() == 54 {
+                        depth := 1
+                        g_upp_pos = g_upp_pos + 1
+                        while upp_cur_type() != 0 and depth > 0 {
+                            if upp_cur_type() == 54 { depth = depth + 1 }
+                            if upp_cur_type() == 55 { depth = depth - 1 }
+                            g_upp_pos = g_upp_pos + 1
+                        }
+                    }
+                } else {
+                    upp_parse_stmt()
+                }
+            }
+        }
+
+        main_idx := upp_find_func("main")
+        if main_idx >= 0 {
+            upp_add_call_fix(0, main_idx)
+        } else {
+            upp_emit_mov_rax_imm64(0)
+        }
+        upp_e8(201)
+        upp_e8(195)
+        frame := ((g_upp_stack_sz + 47) / 16) * 16
+        upp_p32(sub_patch, frame)
+    }
+
+    if g_upp_err != 0 {
+        con_println_err("u++ compile error: " + g_upp_err_msg)
+        return -1
+    }
+
+    fi := 0
+    while fi < g_upp_nfix {
+        fe := g_upp_fixups + fi * 16
+        po := mem.read_u32(fe, 0)
+        fidx := mem.read_u32(fe, 4)
+        target := mem.read_u32(g_upp_funcs + fidx * 64, 40)
+        upp_p32(po, target - (po + 4))
+        fi = fi + 1
+    }
+
+    // Build .rdata: 10 IAT entries (88B), IDT (40B), ILT (88B), DLL name (14B), Hints, newline, literals
+    bits_mem_zero(g_upp_rdata, 32768)
+    iat_off := 0
+    idt_off := 88
+    ilt_off := 128
+    dll_off := 216
+    bits_write_str(g_upp_rdata, dll_off, "KERNEL32.dll", 14)
+
+    imp_names := ["ExitProcess", "GetStdHandle", "WriteFile", "GetTickCount64", "Sleep", "CreateFileA", "ReadFile", "CloseHandle", "GetFileSizeEx", "GetFileAttributesA"]
+    cur_h := 230
+    ii := 0
+    hint_offs := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    while ii < 10 {
+        hint_offs[ii] = cur_h
+        iname := "" + imp_names[ii]
+        mem.write_u16(g_upp_rdata, 0, cur_h)
+        bits_write_str(g_upp_rdata, cur_h + 2, iname, string.length(iname) + 1)
+        cur_h = cur_h + 2 + string.length(iname) + 1
+        if (cur_h % 2) != 0 { cur_h = cur_h + 1 }
+        ii = ii + 1
+    }
+    while (cur_h % 8) != 0 { cur_h = cur_h + 1 }
+    nl_off := cur_h
+    mem.write_u8(g_upp_rdata, 13, nl_off)
+    mem.write_u8(g_upp_rdata, 10, nl_off + 1)
+    cur_h = cur_h + 8
+
+    li := 0
+    while li < g_upp_nlit {
+        le := g_upp_lits + li * 16
+        poff := mem.read_u32(le, 0)
+        sln := mem.read_u32(le, 4)
+        mem.write_u32(le, cur_h, 8)
+        mem.write_u64(g_upp_rdata, sln, cur_h)
+        if sln > 0 {
+            bits_mem_copy(g_upp_rdata + cur_h + 8, g_upp_str_pool + poff, sln)
+        }
+        mem.write_u8(g_upp_rdata, 0, cur_h + 8 + sln)
+        cur_h = ((cur_h + 8 + sln + 1 + 7) / 8) * 8
+        li = li + 1
+    }
+
+    text_rva := 4096
+    text_raw := ((g_upp_tlen + 511) / 512) * 512
+    text_virt := ((g_upp_tlen + 4095) / 4096) * 4096
+    rdata_rva := text_rva + text_virt
+    rdata_raw := ((cur_h + 511) / 512) * 512
+    rdata_virt := ((cur_h + 4095) / 4096) * 4096
+    bss_rva := rdata_rva + rdata_virt
+    bss_virt := 4194304 // 4 MiB heap
+
+    ii = 0
+    while ii < 10 {
+        hrva := rdata_rva + hint_offs[ii]
+        mem.write_u64(g_upp_rdata, hrva, iat_off + ii * 8)
+        mem.write_u64(g_upp_rdata, hrva, ilt_off + ii * 8)
+        ii = ii + 1
+    }
+    mem.write_u32(g_upp_rdata, rdata_rva + ilt_off, idt_off + 0)
+    mem.write_u32(g_upp_rdata, rdata_rva + dll_off, idt_off + 12)
+    mem.write_u32(g_upp_rdata, rdata_rva + iat_off, idt_off + 16)
+
+    ri := 0
+    while ri < g_upp_nrfix {
+        re := g_upp_rfix + ri * 16
+        po := mem.read_u32(re, 0)
+        kind := mem.read_u32(re, 4)
+        arg := mem.read_u32(re, 8)
+        target_rva := 0
+        if kind == 0 { target_rva = rdata_rva + mem.read_u32(g_upp_lits + arg * 16, 8) }
+        if kind == 1 { target_rva = rdata_rva + iat_off + arg * 8 }
+        if kind == 2 { target_rva = bss_rva + arg }
+        if kind == 3 { target_rva = rdata_rva + nl_off }
+        upp_p32(po, target_rva - (text_rva + po + 4))
+        ri = ri + 1
+    }
+
+    hdr_raw := 1024
+    total_sz := hdr_raw + text_raw + rdata_raw
+    pe := mem.alloc(total_sz + 16)
+    bits_mem_zero(pe, total_sz)
+
+    mem.write_u16(pe, 23117, 0)
+    mem.write_u32(pe, 64, 60)
+    mem.write_u32(pe, 17744, 64)
+    mem.write_u16(pe, 34404, 68)
+    mem.write_u16(pe, 3, 70)
+    mem.write_u16(pe, 240, 84)
+    mem.write_u16(pe, 34, 86)
+
+    opt := 88
+    mem.write_u16(pe, 523, opt)
+    mem.write_u16(pe, 256, opt + 2)
+    mem.write_u32(pe, text_raw, opt + 4)
+    mem.write_u32(pe, rdata_raw, opt + 8)
+    mem.write_u32(pe, text_rva, opt + 16)
+    mem.write_u32(pe, text_rva, opt + 20)
+    mem.write_u64(pe, 5368709120, opt + 24)
+    mem.write_u32(pe, 4096, opt + 32)
+    mem.write_u32(pe, 512, opt + 36)
+    mem.write_u16(pe, 6, opt + 40)
+    mem.write_u16(pe, 6, opt + 48)
+    mem.write_u32(pe, bss_rva + bss_virt, opt + 56)
+    mem.write_u32(pe, hdr_raw, opt + 60)
+    mem.write_u16(pe, 3, opt + 68)
+    mem.write_u16(pe, 352, opt + 70)
+    mem.write_u64(pe, 1048576, opt + 72)
+    mem.write_u64(pe, 65536, opt + 80)
+    mem.write_u64(pe, 1048576, opt + 88)
+    mem.write_u64(pe, 65536, opt + 96)
+    mem.write_u32(pe, 16, opt + 108)
+    mem.write_u32(pe, rdata_rva + idt_off, opt + 120)
+    mem.write_u32(pe, 40, opt + 124)
+    mem.write_u32(pe, rdata_rva + iat_off, opt + 208)
+    mem.write_u32(pe, 88, opt + 212)
+
+    s1 := 328
+    bits_write_str(pe, s1, ".text", 8)
+    mem.write_u32(pe, text_virt, s1 + 8)
+    mem.write_u32(pe, text_rva, s1 + 12)
+    mem.write_u32(pe, text_raw, s1 + 16)
+    mem.write_u32(pe, hdr_raw, s1 + 20)
+    mem.write_u32(pe, 1610612768, s1 + 36)
+
+    s2 := 368
+    bits_write_str(pe, s2, ".rdata", 8)
+    mem.write_u32(pe, rdata_virt, s2 + 8)
+    mem.write_u32(pe, rdata_rva, s2 + 12)
+    mem.write_u32(pe, rdata_raw, s2 + 16)
+    mem.write_u32(pe, hdr_raw + text_raw, s2 + 20)
+    mem.write_u32(pe, 1073741888, s2 + 36)
+
+    s3 := 408
+    bits_write_str(pe, s3, ".bss", 8)
+    mem.write_u32(pe, bss_virt, s3 + 8)
+    mem.write_u32(pe, bss_rva, s3 + 12)
+    mem.write_u32(pe, 0, s3 + 16)
+    mem.write_u32(pe, 0, s3 + 20)
+    mem.write_u32(pe, 3221225600, s3 + 36)
+
+    bits_mem_copy(pe + hdr_raw, g_upp_text, g_upp_tlen)
+    bits_mem_copy(pe + hdr_raw + text_raw, g_upp_rdata, cur_h)
+
+    rc := fs_write_bytes(out_path, pe, total_sz)
+    mem.free(pe)
+    if rc != 0 {
+        con_println_err("u++: failed to write " + out_path)
+        return -1
+    }
+    return total_sz
+}
+
+func upp_stem_exe(path: string) -> string {
+    if string.ends_with(path, ".upp") {
+        return string.substring(path, 0, string.length(path) - 4) + ".exe"
+    }
+    return path + ".exe"
+}
+
+func upp_cli_line(raw_line: string) {
+    parts := string.split(string.trim(raw_line), " ")
+    args := []
+    i := 0
+    while i < len(parts) {
+        t := string.trim(parts[i])
+        if string.length(t) > 0 { args = args + [t] }
+        i = i + 1
+    }
+    argc := len(args)
+    if argc < 2 {
+        con_println_accent("ULang++ (u++) 3.0 Full Embedded x86_64 PE32+ Compiler")
+        con_println("Usage:")
+        con_println("  u++ version")
+        con_println("  u++ check <file.upp>")
+        con_println("  u++ build <file.upp> [-o <out.exe>]")
+        con_println("  u++ run <file.upp>   (or: u++ <file.upp>)")
+        return
+    }
+    sub := string.lower("" + args[1])
+    if sub == "version" or sub == "-v" {
+        con_println("ULang++ (u++) 3.0 Full Embedded x86_64 PE32+ Compiler")
+        return
+    }
+    if sub == "help" or sub == "-h" {
+        upp_cli_line("u++")
+        return
+    }
+    if sub == "check" {
+        if argc < 3 { con_println_err("usage: u++ check <file.upp>")
+        return }
+        in_f := "" + args[2]
+        src := fs_read_file(in_f)
+        if string.length(src) == 0 { con_println_err("u++: cannot read " + in_f)
+        return }
+        sz := upp_compile(src, "/var/_chk.exe")
+        if sz > 0 {
+            fs_rm("/var/_chk.exe")
+            con_println_ok("OK: " + in_f + " (" + string(sz) + " bytes PE32+)")
+        }
+        return
+    }
+    if sub == "build" {
+        in_file := ""
+        out_file := ""
+        idx := 2
+        while idx < argc {
+            tok := "" + args[idx]
+            if tok == "-o" and idx + 1 < argc {
+                out_file = "" + args[idx + 1]
+                idx = idx + 2
+            } else {
+                if tok == "--target" and idx + 1 < argc {
+                    idx = idx + 2
+                } else {
+                    in_file = tok
+                    idx = idx + 1
+                }
+            }
+        }
+        if string.length(in_file) == 0 {
+            con_println_err("usage: u++ build <file.upp> [-o <out.exe>]")
+            return
+        }
+        if string.length(out_file) == 0 { out_file = upp_stem_exe(in_file) }
+        src := fs_read_file(in_file)
+        if string.length(src) == 0 { con_println_err("u++: cannot read " + in_file)
+        return }
+        sz := upp_compile(src, out_file)
+        if sz > 0 {
+            con_println_ok("[OK] compiled " + in_file + " -> " + out_file + " (" + string(sz) + " bytes PE32+)")
+        }
+        return
+    }
+    if sub == "run" or string.ends_with(sub, ".upp") {
+        in_file := sub
+        if sub == "run" {
+            if argc < 3 { con_println_err("usage: u++ run <file.upp>")
+            return }
+            in_file = "" + args[2]
+        } else {
+            in_file = "" + args[1]
+        }
+        src := fs_read_file(in_file)
+        if string.length(src) == 0 { con_println_err("u++: cannot read " + in_file)
+        return }
+        tmp_exe := "/var/_run.exe"
+        sz := upp_compile(src, tmp_exe)
+        if sz > 0 {
+            rc := pe_exec_file(tmp_exe, tmp_exe)
+            fs_rm(tmp_exe)
+            con_println_accent("[u++] exited with code " + string(rc))
+        }
+        return
+    }
+    con_println_err("u++: unknown subcommand '" + sub + "'")
+}

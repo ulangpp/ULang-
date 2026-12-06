@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 77: Capability deny - sandbox denial without flags.
 
 // 1. File read without permission

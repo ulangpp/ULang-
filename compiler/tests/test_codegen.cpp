@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "lexer/lexer.h"
@@ -9,9 +9,16 @@
 #include "ir/lower.h"
 #include "codegen/x64/codegen.h"
 #include "codegen/x86/codegen.h"
+#include "codegen/arm64/codegen.h"
 #include "link/elf/elf32_writer.h"
+#include "link/elf/elf64_arm64_writer.h"
 #include "link/pe/pe_writer.h"
+#include "link/pe/efi_writer.h"
+#include "link/pe/pe_arm64_writer.h"
+#include "link/pe/efi_arm64_writer.h"
 #include "link/elf/elf_writer.h"
+#include "mod/dll_mod.h"
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -512,4 +519,664 @@ MT_TEST(codegen, x64_full_features_link) {
 
     bool elfOk = link::elf::linkELF(art, "compiler/build_bin/full_test.elf");
     MT_CHECK_EQ(elfOk, true);
+}
+
+MT_TEST(codegen, arm64_full_features_and_all_targets) {
+    ensureBuildDir();
+    std::string source =
+        "use std.mem\n"
+        "use std.math\n"
+        "count := 0\n"
+        "func identity[T](v: T) -> T {\n"
+        "    return v\n"
+        "}\n"
+        "func bump() {\n"
+        "    count = count + 1\n"
+        "}\n"
+        "func main() {\n"
+        "    f := bump\n"
+        "    f()\n"
+        "    f()\n"
+        "    n := identity(42)\n"
+        "    s := \"count=\" + string(count) + \" n=\" + string(n)\n"
+        "    if s == \"count=2 n=42\" {\n"
+        "        println(s)\n"
+        "    }\n"
+        "    parsed := int(\"123\")\n"
+        "    println(parsed + 4)\n"
+        "    buf := mem.alloc(64)\n"
+        "    mem.write_u64(buf, 99)\n"
+        "    mem.free(buf)\n"
+        "    buf2 := mem.alloc(64)\n"
+        "    defer mem.free(buf2)\n"
+        "    a := math.sin(0.5)\n"
+        "    b := math.cos(0.5)\n"
+        "    c := math.tan(0.5)\n"
+        "    d := math.atan(0.5)\n"
+        "    e := math.asin(0.5)\n"
+        "    g := math.acos(0.5)\n"
+        "    h := math.log(2.0)\n"
+        "    k := math.log10(100.0)\n"
+        "    m := math.pow(2.0, 3.0)\n"
+        "    q := math.sqrt(a * a + b * b) + math.hypot(3.0, 4.0)\n"
+        "    try {\n"
+        "        throw \"err\"\n"
+        "    } catch (ex) {\n"
+        "        println(\"caught\")\n"
+        "    } finally {\n"
+        "        println(\"done\")\n"
+        "    }\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("arm64_full.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::arm64::CodeGenerator cg;
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK(art.code.size() > 0);
+    MT_CHECK(art.functionRVAs.count("bump") != 0u);
+    MT_CHECK(art.functionRVAs.count("identity_int") != 0u);
+
+    // 1. Linux/Android ARM64 PIE ELF64
+    MT_CHECK_EQ(link::elf_arm64::linkELF64_ARM64(art, "compiler/build_bin/arm64_full.elf"), true);
+    {
+        std::ifstream in("compiler/build_bin/arm64_full.elf", std::ios::binary);
+        unsigned char h[20] = {};
+        in.read(reinterpret_cast<char*>(h), sizeof(h));
+        MT_CHECK_EQ(h[0], 0x7F);
+        MT_CHECK_EQ(h[4], 2);   // ELFCLASS64
+        uint16_t e_type = static_cast<uint16_t>(h[16] | (h[17] << 8));
+        uint16_t e_machine = static_cast<uint16_t>(h[18] | (h[19] << 8));
+        MT_CHECK_EQ(e_type, 3);    // ET_DYN
+        MT_CHECK_EQ(e_machine, 183); // EM_AARCH64
+    }
+
+    // 2. Freestanding bare-metal ARM64 ELF64
+    MT_CHECK_EQ(link::elf_arm64::linkFreestandingELF_ARM64(art, "compiler/build_bin/arm64_kernel.elf"), true);
+    {
+        std::ifstream in("compiler/build_bin/arm64_kernel.elf", std::ios::binary);
+        unsigned char h[20] = {};
+        in.read(reinterpret_cast<char*>(h), sizeof(h));
+        MT_CHECK_EQ(h[4], 2);
+        uint16_t e_type = static_cast<uint16_t>(h[16] | (h[17] << 8));
+        uint16_t e_machine = static_cast<uint16_t>(h[18] | (h[19] << 8));
+        MT_CHECK_EQ(e_type, 2);    // ET_EXEC
+        MT_CHECK_EQ(e_machine, 183); // EM_AARCH64
+    }
+
+    // 3. Raw binary ARM64
+    MT_CHECK_EQ(link::elf_arm64::linkRawBinary_ARM64(art, "compiler/build_bin/arm64_raw.bin"), true);
+    MT_CHECK(std::filesystem::file_size("compiler/build_bin/arm64_raw.bin") >= art.code.size());
+
+    // 4. Windows ARM64 PE32+
+    MT_CHECK_EQ(link::pe_arm64::linkPE_ARM64(art, "compiler/build_bin/arm64_win.exe", false), true);
+    {
+        std::ifstream in("compiler/build_bin/arm64_win.exe", std::ios::binary);
+        std::vector<unsigned char> hdr(0x100, 0);
+        in.read(reinterpret_cast<char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
+        MT_CHECK_EQ(hdr[0], 'M');
+        MT_CHECK_EQ(hdr[1], 'Z');
+        uint32_t peOff = static_cast<uint32_t>(hdr[0x3C] | (hdr[0x3D] << 8));
+        MT_CHECK_EQ(hdr[peOff], 'P');
+        MT_CHECK_EQ(hdr[peOff + 1], 'E');
+        uint16_t machine = static_cast<uint16_t>(hdr[peOff + 4] | (hdr[peOff + 5] << 8));
+        uint16_t magic = static_cast<uint16_t>(hdr[peOff + 24] | (hdr[peOff + 25] << 8));
+        uint16_t subsys = static_cast<uint16_t>(hdr[peOff + 24 + 68] | (hdr[peOff + 24 + 69] << 8));
+        MT_CHECK_EQ(machine, 0xAA64); // IMAGE_FILE_MACHINE_ARM64
+        MT_CHECK_EQ(magic, 0x020B);   // PE32+
+        MT_CHECK_EQ(subsys, 3);       // Windows CUI
+    }
+
+    // 5. UEFI ARM64 EFI_APPLICATION
+    MT_CHECK_EQ(link::efi_arm64::linkEFIApp_ARM64(art, "compiler/build_bin/BOOTAA64.EFI"), true);
+    {
+        std::ifstream in("compiler/build_bin/BOOTAA64.EFI", std::ios::binary);
+        std::vector<unsigned char> hdr(0x100, 0);
+        in.read(reinterpret_cast<char*>(hdr.data()), static_cast<std::streamsize>(hdr.size()));
+        uint32_t peOff = static_cast<uint32_t>(hdr[0x3C] | (hdr[0x3D] << 8));
+        uint16_t machine = static_cast<uint16_t>(hdr[peOff + 4] | (hdr[peOff + 5] << 8));
+        uint16_t magic = static_cast<uint16_t>(hdr[peOff + 24] | (hdr[peOff + 25] << 8));
+        uint16_t subsys = static_cast<uint16_t>(hdr[peOff + 24 + 68] | (hdr[peOff + 24 + 69] << 8));
+        MT_CHECK_EQ(machine, 0xAA64); // IMAGE_FILE_MACHINE_ARM64
+        MT_CHECK_EQ(magic, 0x020B);   // PE32+
+        MT_CHECK_EQ(subsys, 10);      // EFI_APPLICATION
+    }
+}
+
+MT_TEST(codegen, arm64_large_frame_stack_args_and_intrinsics) {
+    ensureBuildDir();
+    std::string source =
+        "use std.cpu\n"
+        "use std.mem\n"
+        "func sum10(a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int) -> int {\n"
+        "    return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9\n"
+        "}\n"
+        "func many_locals() -> int {\n";
+    for (int i = 0; i < 80; ++i) {
+        source += "    v" + std::to_string(i) + " := " + std::to_string(i) + "\n";
+    }
+    source +=
+        "    return v0 + v79 + sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)\n"
+        "}\n"
+        "func kernel_main() {\n"
+        "    cpu.cli()\n"
+        "    cpu.sti()\n"
+        "    cpu.pause()\n"
+        "    r := many_locals()\n"
+        "    println(r)\n"
+        "    cpu.hlt()\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("arm64_kernel.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::arm64::CodeGenerator cg;
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK(art.functionRVAs.count("sum10") != 0u);
+    MT_CHECK(art.functionRVAs.count("many_locals") != 0u);
+    MT_CHECK(art.functionRVAs.count("kernel_main") != 0u);
+    MT_CHECK_EQ(link::elf_arm64::linkFreestandingELF_ARM64(art, "compiler/build_bin/arm64_large.elf"), true);
+}
+
+MT_TEST(codegen, x64_file_io_args_atomics_and_selfhost_minicompiler) {
+    ensureBuildDir();
+    std::string source =
+        "use std.io\n"
+        "use std.cli\n"
+        "use std.mem\n"
+        "use std.cpu\n"
+        "use std.list\n"
+        "use std.string\n"
+        "struct Pair {\n"
+        "    x: int\n"
+        "    y: int\n"
+        "}\n"
+        "func +(a: Pair, b: Pair) -> Pair {\n"
+        "    return Pair(a.x + b.x, a.y + b.y)\n"
+        "}\n"
+        "func parse_num(src: string, start: int, end_idx: int) -> int {\n"
+        "    acc := 0\n"
+        "    i := start\n"
+        "    while i < end_idx {\n"
+        "        cp := string.code_point_at(src, i)\n"
+        "        acc = acc * 10 + (cp - 48)\n"
+        "        i = i + 1\n"
+        "    }\n"
+        "    return acc\n"
+        "}\n"
+        "func main() {\n"
+        "    p1 := Pair(4, 7)\n"
+        "    p2 := Pair(7, 15)\n"
+        "    p3 := p1 + p2\n"
+        "    greeting := \"self\" + \"-\" + \"host\"\n"
+        "    args := cli.args()\n"
+        "    raw_argv := __argv__\n"
+        "    in_path := args[1]\n"
+        "    out_path := raw_argv[2]\n"
+        "    log_path := args[3]\n"
+        "    io.write_file(log_path, greeting)\n"
+        "    io.append_file(log_path, \"!\")\n"
+        "    has_log := io.file_exists(log_path)\n"
+        "    log_sz := io.file_size(log_path)\n"
+        "    log_txt := io.read_file(log_path)\n"
+        "    src := io.read_file(in_path)\n"
+        "    plus_pos := 0\n"
+        "    i := 0\n"
+        "    while i < string.length(src) {\n"
+        "        if string.char_at(src, i) == \"+\" {\n"
+        "            plus_pos = i\n"
+        "        }\n"
+        "        i = i + 1\n"
+        "    }\n"
+        "    lhs := parse_num(src, 0, plus_pos)\n"
+        "    rhs := parse_num(src, plus_pos + 1, string.length(src))\n"
+        "    res := lhs + rhs\n"
+        "    xs := [10]\n"
+        "    list.push(xs, 20)\n"
+        "    list.push(xs, 30)\n"
+        "    list.pop(xs)\n"
+        "    cpu.mfence()\n"
+        "    atom := mem.alloc(16)\n"
+        "    cpu.atomic_store(atom, 100)\n"
+        "    old_add := cpu.atomic_add(atom, 23)\n"
+        "    old_cas := cpu.atomic_cas(atom, 123, 777)\n"
+        "    final_atom := cpu.atomic_load(atom)\n"
+        "    mem.free(atom)\n"
+        "    buf := mem.alloc(16)\n"
+        "    mem.fill(buf, 144, 8)\n"
+        "    mem.zero(buf, 8)\n"
+        "    stub := mem.alloc(16)\n"
+        "    mem.write_u8(stub, 184)\n"
+        "    mem.write_u8(stub + 1, res)\n"
+        "    mem.write_u8(stub + 2, 0)\n"
+        "    mem.write_u8(stub + 3, 0)\n"
+        "    mem.write_u8(stub + 4, 0)\n"
+        "    mem.write_u8(stub + 5, 195)\n"
+        "    mem.copy(buf, stub, 6)\n"
+        "    wrote := io.write_raw(out_path, buf, 6)\n"
+        "    mem.free(stub)\n"
+        "    mem.free(buf)\n"
+        "    ch := string.from_code_point(65)\n"
+        "    if has_log and wrote {\n"
+        "        println(log_txt + \":\" + string(log_sz) + \":\" + string(p3.x) + \",\" + string(p3.y) + \":\" + string(res) + \":\" + string(list.length(xs)) + \":\" + string(old_add) + \":\" + string(old_cas) + \":\" + string(final_atom) + \":\" + ch)\n"
+        "    }\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("selfhost_test.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::Win64);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::pe::linkPE(art, "compiler/build_bin/selfhost_test.exe", false), true);
+
+    codegen::x64::CodeGenerator cgElf(codegen::x64::ABI::SysV);
+    auto artElf = cgElf.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(artElf, "compiler/build_bin/selfhost_test.elf"), true);
+
+    // Also verify x64 UEFI freestanding linking when std.io/std.cli/std.cpu are referenced
+    {
+        std::string efiSrc =
+            "use std.cpu\n"
+            "use std.mem\n"
+            "use std.io\n"
+            "use std.cli\n"
+            "use std.list\n"
+            "func main() -> int {\n"
+            "    cpu.mfence()\n"
+            "    p := mem.alloc(16)\n"
+            "    cpu.atomic_store(p, 7)\n"
+            "    args := cli.args()\n"
+            "    if io.file_exists(\"a\") {\n"
+            "        return list.length(args)\n"
+            "    }\n"
+            "    return cpu.atomic_load(p)\n"
+            "}\n";
+        auto eLex = std::make_unique<lexer::Lexer>(efiSrc);
+        parser::Parser eP(std::move(eLex));
+        auto eAst = eP.parseProgram();
+        MT_CHECK_EQ(eP.syntaxErrors().size(), 0u);
+        typecheck::Checker eTc("efi_stub.upp", efiSrc);
+        MT_CHECK_EQ(eTc.check(eAst).size(), 0u);
+        auto eIr = ir::lower(eAst, eTc);
+        MT_CHECK_EQ(eIr.ok(), true);
+        codegen::x64::CodeGenerator eCg(codegen::x64::ABI::Win64);
+        auto eArt = eCg.generate(*eIr.program);
+        MT_CHECK_EQ(link::efi::linkEFIApp(eArt, "compiler/build_bin/selfhost_test.efi"), true);
+    }
+
+#ifdef _WIN32
+    {
+        std::ofstream srcOut("compiler/build_bin/mini_src.txt", std::ios::binary);
+        srcOut << "40+2";
+    }
+    std::string cmd =
+        "compiler\\build_bin\\selfhost_test.exe "
+        "compiler/build_bin/mini_src.txt "
+        "compiler/build_bin/mini_out.bin "
+        "compiler/build_bin/mini_log.txt";
+    FILE* pipe = _popen(cmd.c_str(), "r");
+    MT_CHECK(pipe != nullptr);
+    std::string output;
+    char buf[256];
+    while (fgets(buf, sizeof(buf), pipe) != nullptr) output += buf;
+    int rc = _pclose(pipe);
+    MT_CHECK_EQ(rc, 0);
+    MT_CHECK(output.find("self-host!:10:11,22:42:2:100:123:777:A") != std::string::npos);
+
+    std::ifstream binIn("compiler/build_bin/mini_out.bin", std::ios::binary);
+    MT_CHECK(binIn.good());
+    std::vector<unsigned char> emitted((std::istreambuf_iterator<char>(binIn)),
+                                       std::istreambuf_iterator<char>());
+    MT_CHECK_EQ(emitted.size(), 6u);
+    if (emitted.size() == 6u) {
+        MT_CHECK_EQ(emitted[0], 0xB8);
+        MT_CHECK_EQ(emitted[1], 42);
+        MT_CHECK_EQ(emitted[2], 0x00);
+        MT_CHECK_EQ(emitted[3], 0x00);
+        MT_CHECK_EQ(emitted[4], 0x00);
+        MT_CHECK_EQ(emitted[5], 0xC3);
+    }
+#endif
+}
+
+MT_TEST(codegen, arm64_os_intrinsics_and_selfhost_targets) {
+    ensureBuildDir();
+    std::string source =
+        "use std.cpu\n"
+        "use std.mem\n"
+        "use std.io\n"
+        "use std.cli\n"
+        "use std.list\n"
+        "use std.string\n"
+        "struct Vec2 {\n"
+        "    a: int\n"
+        "    b: int\n"
+        "}\n"
+        "func +(u: Vec2, v: Vec2) -> Vec2 {\n"
+        "    return Vec2(u.a + v.a, u.b + v.b)\n"
+        "}\n"
+        "func kernel_main() {\n"
+        "    cpu.dsb()\n"
+        "    cpu.dmb()\n"
+        "    cpu.isb()\n"
+        "    sctlr := cpu.read_sctlr_el1()\n"
+        "    spv := cpu.read_sp()\n"
+        "    v := Vec2(5, 8) + Vec2(10, 12)\n"
+        "    msg := \"arm64\" + \"-\" + \"os\"\n"
+        "    mem_a := mem.alloc(32)\n"
+        "    mem_b := mem.alloc(32)\n"
+        "    mem.fill(mem_a, 65, 4)\n"
+        "    mem.copy(mem_b, mem_a, 4)\n"
+        "    b0 := mem.read_u8(mem_b)\n"
+        "    cpu.atomic_store(mem_a, 10)\n"
+        "    old1 := cpu.atomic_add(mem_a, 5)\n"
+        "    old2 := cpu.atomic_cas(mem_a, 15, 99)\n"
+        "    cur := cpu.atomic_load(mem_a)\n"
+        "    xs := [3, 4]\n"
+        "    list.push(xs, 5)\n"
+        "    args := cli.args()\n"
+        "    ex := io.file_exists(\"none\")\n"
+        "    if sctlr >= 0 and spv > 0 and not ex and list.length(args) == 0 {\n"
+        "        println(msg + \":\" + string(v.a) + \",\" + string(v.b) + \":\" + string(b0) + \":\" + string(old1) + \":\" + string(old2) + \":\" + string(cur) + \":\" + string(list.length(xs)))\n"
+        "    }\n"
+        "    mem.free(mem_a)\n"
+        "    mem.free(mem_b)\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("arm64_os_test.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::arm64::CodeGenerator cg;
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK(art.code.size() > 0);
+    MT_CHECK_EQ(link::elf_arm64::linkELF64_ARM64(art, "compiler/build_bin/arm64_os_linux.elf"), true);
+    MT_CHECK_EQ(link::elf_arm64::linkFreestandingELF_ARM64(art, "compiler/build_bin/arm64_os_test.elf"), true);
+    MT_CHECK_EQ(link::pe_arm64::linkPE_ARM64(art, "compiler/build_bin/arm64_os_win.exe", false), true);
+    MT_CHECK_EQ(link::efi_arm64::linkEFIApp_ARM64(art, "compiler/build_bin/arm64_os_efi.efi"), true);
+}
+
+MT_TEST(codegen, x64_and_arm64_full_os_primitives_kernel) {
+    ensureBuildDir();
+    std::string source =
+        "use std.cpu\n"
+        "use std.mem\n"
+        "pf_count := 0\n"
+        "last_cr2 := 0\n"
+        "func pf_handler(frame: int) -> int {\n"
+        "    last_cr2 = cpu.read_cr2()\n"
+        "    pf_count = pf_count + 1\n"
+        "    pd0 := 1060864\n" // 0x103000 = offPd0 in linkMultibootELF
+        "    mem.write_u64(pd0, 10485891, 40)\n" // pd0[5] = 0xA00083 (10MiB | Present | RW | PS)
+        "    cpu.invlpg(10485760)\n"
+        "    return 0\n"
+        "}\n"
+        "func ring3_helper(stub: int) {\n"
+        "    cpu.ltr(40)\n"
+        "    cpu.swapgs()\n"
+        "    cpu.enter_userspace(4194304, 8388608, 27, 35, 514)\n"
+        "    cpu.sysretq()\n"
+        "    cpu.eret()\n"
+        "}\n"
+        "func kernel_main() {\n"
+        "    cr4 := cpu.read_cr4()\n"
+        "    cpu.write_cr4(cr4)\n"
+        "    t0 := cpu.rdtsc()\n"
+        "    // Build minimal 64-bit GDT + GDTR and load with cpu.lgdt\n"
+        "    gdt := mem.alloc(32)\n"
+        "    mem.write_u64(gdt, 0, 0)\n"
+        "    mem.write_u64(gdt, 49427445715107839, 8)\n"  // 0x00AF9A000000FFFF
+        "    mem.write_u64(gdt, 58425848876826623, 16)\n" // 0x00CF92000000FFFF
+        "    gdtr := mem.alloc(16)\n"
+        "    mem.write_u16(gdtr, 23, 0)\n"
+        "    mem.write_u64(gdtr, gdt, 2)\n"
+        "    cpu.lgdt(gdtr)\n"
+        "    // Build IDT (256 entries * 16B = 4096B) and install cpu.isr_stub for #PF (vec 14)\n"
+        "    idt := mem.alloc(4096)\n"
+        "    mem.zero(idt, 4096)\n"
+        "    pf_stub := cpu.isr_stub(pf_handler, 1)\n"
+        "    sys_stub := cpu.syscall_stub(pf_handler, 2097152)\n"
+        "    // IDT[14] at offset 14*16 = 224; selector=0x08, type_attr=0x8E (142)\n"
+        "    off := 224\n"
+        "    mem.write_u16(idt, pf_stub, off)\n"
+        "    mem.write_u16(idt, 8, off + 2)\n"
+        "    mem.write_u8(idt, 0, off + 4)\n"
+        "    mem.write_u8(idt, 142, off + 5)\n"
+        "    mem.write_u16(idt, pf_stub >> 16, off + 6)\n"
+        "    mem.write_u32(idt, pf_stub >> 32, off + 8)\n"
+        "    mem.write_u32(idt, 0, off + 12)\n"
+        "    idtr := mem.alloc(16)\n"
+        "    mem.write_u16(idtr, 4095, 0)\n"
+        "    mem.write_u64(idtr, idt, 2)\n"
+        "    cpu.lidt(idtr)\n"
+        "    // Test high MMIO (LAPIC ID @ 0xFEE00020 = 4276092960) inside 4GiB identity map\n"
+        "    lapic := mem.read_u32(4276092960)\n"
+        "    // Test PCI config space probe (0xCF8=3320, 0xCFC=3324, 0x80000000=2147483648)\n"
+        "    cpu.out32(3320, 2147483648)\n"
+        "    pci0 := cpu.in32(3324)\n"
+        "    // Write sentinel at 10MiB (0xA00000 = 10485760), unmap pd0[5], read to trigger real #PF + IRETQ!\n"
+        "    mem.write_u64(10485760, 123456)\n"
+        "    pd0 := 1060864\n"
+        "    mem.write_u64(pd0, 0, 40)\n"
+        "    cpu.invlpg(10485760)\n"
+        "    recovered := mem.read_u64(10485760)\n"
+        "    t1 := cpu.rdtsc()\n"
+        "    if t0 < 0 and sys_stub == 0 and lapic < 0 {\n"
+        "        ring3_helper(sys_stub)\n"
+        "    }\n"
+        "    println(\"OS_OK:pf=\" + string(pf_count) + \":cr2=\" + string(last_cr2) + \":val=\" + string(recovered) + \":pci=\" + string(pci0) + \":tsc=\" + string(t1 >= t0) + \":stub=\" + string(sys_stub != 0) + \":cr4=\" + string(cr4))\n"
+        "    cpu.cli()\n"
+        "    loop {\n"
+        "        cpu.wfi()\n"
+        "    }\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("os_full_kernel.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK(art.code.size() > 0);
+    MT_CHECK_EQ(link::elf::linkMultibootELF(art, "compiler/build_bin/os_full_kernel.elf", "x86_64"), true);
+
+    codegen::arm64::CodeGenerator cgArm;
+    auto artArm = cgArm.generate(*irRes.program);
+    MT_CHECK(artArm.code.size() > 0);
+    MT_CHECK_EQ(link::elf_arm64::linkFreestandingELF_ARM64(artArm, "compiler/build_bin/arm64_full_kernel.elf"), true);
+}
+
+MT_TEST(codegen, win64_stack_args_string_map_and_native_os) {
+    ensureBuildDir();
+    std::string source =
+        "use std.env\n"
+        "use std.process\n"
+        "use std.string\n"
+        "func sum6(a: int, b: int, c: int, d: int, e: int, f: int) -> int {\n"
+        "    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    s1 := sum6(1, 2, 3, 4, 5, 6)\n"
+        "    s2 := sum6(2, 3, 4, 5, 6, 7)\n"
+        "    assert s1 == 91\n"
+        "    assert s2 == 112\n"
+        "    k1 := \"alpha_\" + \"key\"\n"
+        "    k2 := string.substring(\"__alpha_key__\", 2, 9)\n"
+        "    m: map[string, string] = {}\n"
+        "    m[k1] = \"val1\"\n"
+        "    assert k2 in m\n"
+        "    assert m[k2] == \"val1\"\n"
+        "    m[k2] = \"val2\"\n"
+        "    assert m[\"alpha_key\"] == \"val2\"\n"
+        "    t0 := __native_time_ms()\n"
+        "    __native_sleep_ms(5)\n"
+        "    t1 := __native_time_ms()\n"
+        "    assert t1 >= t0\n"
+        "    p := __native_mmap(4096, 3)\n"
+        "    assert p != 0\n"
+        "    assert __native_munmap(p, 4096)\n"
+        "    pid := process.get_pid()\n"
+        "    k32 := __native_dlopen(\"kernel32.dll\")\n"
+        "    assert k32 != 0\n"
+        "    fn_pid := __native_dlsym(k32, \"GetCurrentProcessId\")\n"
+        "    assert fn_pid != 0\n"
+        "    assert fn_pid() == pid\n"
+        "    assert __native_dlclose(k32)\n"
+        "    assert env.set_env(\"ULANG_CTEST_VAR\", \"ok99\")\n"
+        "    assert env.get_env(\"ULANG_CTEST_VAR\") == \"ok99\"\n"
+        "    assert string.length(env.working_dir()) > 0\n"
+        "    println(\"NATIVE_OS_OK:\" + string(s1) + \":\" + string(s2) + \":\" + m[k2])\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("native_os_test.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::x64::CodeGenerator cgElf(codegen::x64::ABI::SysV);
+    auto artElf = cgElf.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(artElf, "compiler/build_bin/native_os_test.elf"), true);
+
+    codegen::x64::CodeGenerator cgWin(codegen::x64::ABI::Win64);
+    auto artWin = cgWin.generate(*irRes.program);
+    MT_CHECK_EQ(link::pe::linkPE(artWin, "compiler/build_bin/native_os_test.exe", false), true);
+#ifdef _WIN32
+    FILE* pipe = _popen("compiler\\build_bin\\native_os_test.exe", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(_pclose(pipe), 0);
+    MT_CHECK(runOut.find("NATIVE_OS_OK:91:112:val2") != std::string::npos);
+#endif
+}
+
+MT_TEST(codegen, win64_real_dll_export_and_import_execution) {
+    ensureBuildDir();
+    std::string libSrc =
+        "pub func add_mul(a: int, b: int) -> int {\n"
+        "    return (a + b) * 3\n"
+        "}\n"
+        "pub func greet(name: string) -> string {\n"
+        "    return \"Hello, \" + name + \"!\"\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(libSrc);
+    parser::Parser p(std::move(lex));
+    auto libAst = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+    size_t rootCount = libAst->statements.size();
+
+    typecheck::Checker libTc("mathlib.upp", libSrc);
+    MT_CHECK_EQ(libTc.check(libAst).size(), 0u);
+    auto libIr = ir::lower(libAst, libTc);
+    MT_CHECK_EQ(libIr.ok(), true);
+
+    codegen::x64::CodeGenerator cgLib(codegen::x64::ABI::Win64, true);
+    auto artLib = cgLib.generate(*libIr.program);
+    auto exports = mod::collectModuleExports(*libAst, rootCount);
+    auto meta = mod::serializeModuleMetadata(*libAst, rootCount, "test_mathlib.dll");
+    MT_CHECK_EQ(exports.size(), 2u);
+    MT_CHECK_EQ(link::pe::linkPEDLL(artLib, "compiler/build_bin/test_mathlib.dll",
+                                    "test_mathlib.dll", exports, meta), true);
+
+    // Verify PE DLL header has IMAGE_FILE_DLL (0x2000) and Export Directory RVA != 0
+    {
+        std::ifstream in("compiler/build_bin/test_mathlib.dll", std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MT_CHECK(bytes.size() > 0x200);
+        uint32_t peOff = 0;
+        std::memcpy(&peOff, &bytes[0x3C], 4);
+        uint16_t chars = 0;
+        std::memcpy(&chars, &bytes[peOff + 22], 2);
+        MT_CHECK((chars & 0x2000) != 0);
+        uint32_t expRva = 0;
+        std::memcpy(&expRva, &bytes[peOff + 24 + 112], 4);
+        MT_CHECK(expRva != 0);
+    }
+
+    // Now compile an EXE importing ONLY from test_mathlib.dll via .ulmeta
+    std::string appSrc =
+        "use test_mathlib\n"
+        "func main() -> int {\n"
+        "    v := test_mathlib.add_mul(4, 5)\n"
+        "    g := test_mathlib.greet(\"ULang\")\n"
+        "    println(g + \":\" + string(v))\n"
+        "    return 0\n"
+        "}\n";
+    auto appLex = std::make_unique<lexer::Lexer>(appSrc);
+    parser::Parser appP(std::move(appLex));
+    auto appAst = appP.parseProgram();
+    MT_CHECK_EQ(appP.syntaxErrors().size(), 0u);
+    MT_CHECK_EQ(mod::loadDllModule(appAst, "compiler/build_bin/test_mathlib.dll", "test_mathlib"), true);
+
+    typecheck::Checker appTc("dll_app.upp", appSrc);
+    MT_CHECK_EQ(appTc.check(appAst).size(), 0u);
+    auto appIr = ir::lower(appAst, appTc);
+    MT_CHECK_EQ(appIr.ok(), true);
+
+    codegen::x64::CodeGenerator cgApp(codegen::x64::ABI::Win64, true);
+    auto artApp = cgApp.generate(*appIr.program);
+    MT_CHECK_EQ(link::pe::linkPE(artApp, "compiler/build_bin/dll_app.exe", false), true);
+
+#ifdef _WIN32
+    FILE* pipe = _popen("compiler\\build_bin\\dll_app.exe", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(_pclose(pipe), 0);
+    MT_CHECK(runOut.find("Hello, ULang!:27") != std::string::npos);
+#endif
 }

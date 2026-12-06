@@ -1,0 +1,265 @@
+// Bitwise, Endianness, Hex, IP/MAC, and Raw Memory Utilities for ULangOS
+use std.mem
+use std.string
+
+func bits_lsb(x: int) -> int {
+    return x - ((x >> 1) << 1)
+}
+
+func bits_and(a: int, b: int) -> int {
+    res := 0
+    bit := 1
+    x := a
+    y := b
+    i := 0
+    while i < 64 {
+        if x == 0 or y == 0 {
+            break
+        }
+        if bits_lsb(x) != 0 and bits_lsb(y) != 0 {
+            res = res + bit
+        }
+        x = (x >> 1)
+        y = (y >> 1)
+        bit = (bit << 1)
+        i = i + 1
+    }
+    return res
+}
+
+func bits_or(a: int, b: int) -> int {
+    res := 0
+    bit := 1
+    x := a
+    y := b
+    i := 0
+    while i < 64 {
+        if x == 0 and y == 0 {
+            break
+        }
+        if bits_lsb(x) != 0 or bits_lsb(y) != 0 {
+            res = res + bit
+        }
+        x = (x >> 1)
+        y = (y >> 1)
+        bit = (bit << 1)
+        i = i + 1
+    }
+    return res
+}
+
+func bits_xor(a: int, b: int) -> int {
+    res := 0
+    bit := 1
+    x := a
+    y := b
+    i := 0
+    while i < 64 {
+        if x == 0 and y == 0 {
+            break
+        }
+        bx := bits_lsb(x)
+        by := bits_lsb(y)
+        if bx != by {
+            res = res + bit
+        }
+        x = (x >> 1)
+        y = (y >> 1)
+        bit = (bit << 1)
+        i = i + 1
+    }
+    return res
+}
+
+func bits_not32(a: int) -> int {
+    return 4294967295 - bits_and(a, 4294967295)
+}
+
+func bits_test(val: int, bit_idx: int) -> int {
+    return bits_lsb(val >> bit_idx)
+}
+
+func bits_set(val: int, bit_idx: int) -> int {
+    if bits_test(val, bit_idx) != 0 {
+        return val
+    }
+    return val + (1 << bit_idx)
+}
+
+func bits_clear(val: int, bit_idx: int) -> int {
+    if bits_test(val, bit_idx) == 0 {
+        return val
+    }
+    return val - (1 << bit_idx)
+}
+
+func bits_bswap16(v: int) -> int {
+    lo := v % 256
+    hi := (v >> 8) % 256
+    return (lo << 8) + hi
+}
+
+func bits_bswap32(v: int) -> int {
+    b0 := v % 256
+    b1 := (v >> 8) % 256
+    b2 := (v >> 16) % 256
+    b3 := (v >> 24) % 256
+    return (b0 << 24) + (b1 << 16) + (b2 << 8) + b3
+}
+
+func bits_read_u16_be(ptr: int, off: int) -> int {
+    hi := mem.read_u8(ptr, off)
+    lo := mem.read_u8(ptr, off + 1)
+    return (hi << 8) + lo
+}
+
+func bits_write_u16_be(ptr: int, off: int, val: int) {
+    mem.write_u8(ptr, (val >> 8) % 256, off)
+    mem.write_u8(ptr, val % 256, off + 1)
+}
+
+func bits_read_u32_be(ptr: int, off: int) -> int {
+    b0 := mem.read_u8(ptr, off)
+    b1 := mem.read_u8(ptr, off + 1)
+    b2 := mem.read_u8(ptr, off + 2)
+    b3 := mem.read_u8(ptr, off + 3)
+    return (b0 << 24) + (b1 << 16) + (b2 << 8) + b3
+}
+
+func bits_write_u32_be(ptr: int, off: int, val: int) {
+    mem.write_u8(ptr, (val >> 24) % 256, off)
+    mem.write_u8(ptr, (val >> 16) % 256, off + 1)
+    mem.write_u8(ptr, (val >> 8) % 256, off + 2)
+    mem.write_u8(ptr, val % 256, off + 3)
+}
+
+func bits_hex_digit(n: int) -> string {
+    digits := "0123456789ABCDEF"
+    return string.char_at(digits, n % 16)
+}
+
+func bits_hex8(v: int) -> string {
+    return bits_hex_digit((v >> 4) % 16) + bits_hex_digit(v % 16)
+}
+
+func bits_hex16(v: int) -> string {
+    return bits_hex8((v >> 8) % 256) + bits_hex8(v % 256)
+}
+
+func bits_hex32(v: int) -> string {
+    return bits_hex16((v >> 16) % 65536) + bits_hex16(v % 65536)
+}
+
+func bits_ip_make(a: int, b: int, c: int, d: int) -> int {
+    return ((a % 256) << 24) + ((b % 256) << 16) + ((c % 256) << 8) + (d % 256)
+}
+
+func bits_ip_str(ip: int) -> string {
+    a := (ip >> 24) % 256
+    b := (ip >> 16) % 256
+    c := (ip >> 8) % 256
+    d := ip % 256
+    return string(a) + "." + string(b) + "." + string(c) + "." + string(d)
+}
+
+func bits_parse_ip(s: string) -> int {
+    t := string.trim(s)
+    n := string.length(t)
+    if n < 7 or n > 15 {
+        return -1
+    }
+    octets := 0
+    cur := 0
+    digits := 0
+    res := 0
+    i := 0
+    while i < n {
+        ch := string.code_point_at(t, i)
+        if ch == 46 {
+            if digits == 0 or cur > 255 or octets >= 3 {
+                return -1
+            }
+            res = (res << 8) + cur
+            octets = octets + 1
+            cur = 0
+            digits = 0
+        } else {
+            if ch < 48 or ch > 57 {
+                return -1
+            }
+            cur = cur * 10 + (ch - 48)
+            digits = digits + 1
+            if cur > 255 {
+                return -1
+            }
+        }
+        i = i + 1
+    }
+    if octets != 3 or digits == 0 or cur > 255 {
+        return -1
+    }
+    return (res << 8) + cur
+}
+
+func bits_mac_str(buf: int, off: int) -> string {
+    return bits_hex8(mem.read_u8(buf, off)) + ":" +
+           bits_hex8(mem.read_u8(buf, off + 1)) + ":" +
+           bits_hex8(mem.read_u8(buf, off + 2)) + ":" +
+           bits_hex8(mem.read_u8(buf, off + 3)) + ":" +
+           bits_hex8(mem.read_u8(buf, off + 4)) + ":" +
+           bits_hex8(mem.read_u8(buf, off + 5))
+}
+
+func bits_write_str(ptr: int, off: int, s: string, max_len: int) {
+    n := string.length(s)
+    if n >= max_len {
+        n = max_len - 1
+    }
+    i := 0
+    while i < n {
+        mem.write_u8(ptr, string.code_point_at(s, i), off + i)
+        i = i + 1
+    }
+    while i < max_len {
+        mem.write_u8(ptr, 0, off + i)
+        i = i + 1
+    }
+}
+
+func bits_read_cstr(ptr: int, off: int, max_len: int) -> string {
+    out := ""
+    i := 0
+    while i < max_len {
+        ch := mem.read_u8(ptr, off + i)
+        if ch == 0 {
+            break
+        }
+        out = out + string.from_code_point(ch)
+        i = i + 1
+    }
+    return out
+}
+
+func bits_mem_zero(ptr: int, size: int) {
+    mem.zero(ptr, size)
+}
+
+func bits_mem_copy(dst: int, src: int, size: int) {
+    mem.copy(dst, src, size)
+}
+
+func bits_pad_right(s: string, width: int) -> string {
+    out := s
+    while string.length(out) < width {
+        out = out + " "
+    }
+    return out
+}
+
+func bits_pad_left(s: string, width: int) -> string {
+    out := s
+    while string.length(out) < width {
+        out = " " + out
+    }
+    return out
+}

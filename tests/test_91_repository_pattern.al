@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 91: Repository pattern - data access abstraction.
 
 // 1. Simple repository

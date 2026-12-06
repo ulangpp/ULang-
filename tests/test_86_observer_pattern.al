@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 86: Observer pattern - event subscription and notification.
 
 // 1. Observer registration

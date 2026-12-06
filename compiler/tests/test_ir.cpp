@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "lexer/lexer.h"
@@ -487,4 +487,53 @@ MT_TEST(ir, list_and_for_loop) {
     MT_CHECK(irStr.find("for_cond") != std::string::npos);
     MT_CHECK(irStr.find("for_body") != std::string::npos);
     MT_CHECK(irStr.find("for_step") != std::string::npos);
+}
+
+MT_TEST(ir, os_full_kernel_primitives) {
+    std::string source =
+        "use std.cpu\n"
+        "func isr(frame: int) -> int {\n"
+        "    return 0\n"
+        "}\n"
+        "func test_os() {\n"
+        "    cr4 := cpu.read_cr4()\n"
+        "    cpu.write_cr4(cr4)\n"
+        "    t := cpu.rdtsc()\n"
+        "    s1 := cpu.isr_stub(isr, 1)\n"
+        "    s2 := cpu.syscall_stub(isr, 2097152)\n"
+        "    cpu.lgdt(4096)\n"
+        "    cpu.ltr(40)\n"
+        "    cpu.swapgs()\n"
+        "    cpu.wfi()\n"
+        "    cpu.eret()\n"
+        "    if t < 0 {\n"
+        "        cpu.enter_userspace(s1, s2, 27, 35, 514)\n"
+        "        cpu.sysretq()\n"
+        "    }\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("os_full.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    std::string irStr = irRes.program->toString();
+    MT_CHECK(irStr.find("read_cr4") != std::string::npos);
+    MT_CHECK(irStr.find("write_cr4") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_rdtsc") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_isr_stub") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_syscall_stub") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_lgdt") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_ltr") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_swapgs") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_eret") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_enter_user") != std::string::npos);
+    MT_CHECK(irStr.find("cpu_sysretq") != std::string::npos);
 }

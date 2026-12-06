@@ -1,7 +1,8 @@
-# ULang++ 2.4 Complete Language & Architecture Specification (LLM Reference)
+# ULang++ 2.4.4 Complete Language & Architecture Specification (LLM Reference)
 
 > **Target Audience: Large Language Models (LLMs), AI code assistants, compiler engineers.**
-> **Language Name:** ULang++ (version 2.4)
+> **Language Name:** ULang++ (version 2.4.4)
+> **Repository:** https://github.com/ulangpp/ULang-
 > **Primary Executable:** `u++` (alias `ulang++`)
 > **Source File Extension:** `.upp`
 > **Dynamic Library Extension:** `.dll` (PE x64 on Windows) / `.so` (ELF on Linux)
@@ -53,7 +54,7 @@ u++ check <file.upp>                                 # Typecheck and validate AS
 u++ parse <file.upp>                                 # Dump AST structure
 u++ lex <file.upp>                                   # Tokenize input
 u++ ir <file.upp>                                    # Emit low-level intermediate representation
-u++ version                                          # Output "ULang++ 2.4"
+u++ version                                          # Output "ULang++ 2.4.4"
 ```
 
 ---
@@ -63,9 +64,9 @@ u++ version                                          # Output "ULang++ 2.4"
 ## --- Documentation Section: language_EN.md ---
 
 
-# ulang++ Language Specification & Reference
+# ULang++uage Specification & Reference
 
-ulang++ is a statically typed, memory-safe systems automation language. It combines clean scripting syntax with static analysis, fast bytecode VM execution, multi-tier JIT acceleration, and capability-based sandboxing.
+ULang++ is a statically typed, memory-safe systems automation language. It combines clean scripting syntax with static analysis, fast bytecode VM execution, multi-tier JIT acceleration, and capability-based sandboxing.
 
 ---
 
@@ -108,7 +109,7 @@ Modules are imported using `use`:
 
 ## 2. Type System
 
-ulang++ enforces **strict static typing** with bidirectional inference. Implicit narrowing, widening, or silent coercion is strictly prohibited.
+ULang++ enforces **strict static typing** with bidirectional inference. Implicit narrowing, widening, or silent coercion is strictly prohibited.
 
 ### Built-in Types
 - **Primitive types**: `int`, `float`, `string`, `bool`
@@ -125,7 +126,7 @@ ulang++ enforces **strict static typing** with bidirectional inference. Implicit
 // Explicit typing
 count: int = 10
 price: float = 99.95
-name: string = "ulang++"
+name: string = "ULang++"
 active: bool = true
 
 // Type inference (inferred once at compile time, never becomes dynamic)
@@ -189,7 +190,7 @@ val := 10 |> double |> add(5) // add(double(10), 5) -> 25
 ```
 
 ### Stream Pipelines (`>>`, `>!`, `>>>`, `<<`, `&>>`, `?>>`, `?>>>`)
-ulang++ provides native stream operators for piping data between variables, files, network sockets, and consoles:
+ULang++ provides native stream operators for piping data between variables, files, network sockets, and consoles:
 - `data >> "file.log"`: Append content to file or POST payload to URL (`STREAM_APPEND`).
 - `data >! "file.txt"`: Overwrite file with content (`STREAM_OVERWRITE`).
 - `expr >>> var_name`: Stream result directly into an environment variable (`STREAM_VAR`).
@@ -386,7 +387,7 @@ sender.notify("System alert")
 
 ## 7. Error Handling & Stream Pipelines
 
-ulang++ uses explicit error values instead of uncontrolled stack unwinding.
+ULang++ uses explicit error values instead of uncontrolled stack unwinding.
 
 ### Error Creation & Capture
 - Use `err(message, code=...)` to raise an error value.
@@ -437,9 +438,9 @@ Global built-ins are always available without importing any module:
 - `str_trim(s)`, `str_upper(s)`, `str_lower(s)`, `str_contains(s, sub)`, `str_starts_with(s, prefix)`, `str_ends_with(s, suffix)`, `str_split(s, sep)`, `str_replace(s, old, new)`.
 
 ### JSON Helpers (Zero-import)
-- `json_encode(val) -> string`: serializes a ulang++ value to compact JSON.
+- `json_encode(val) -> string`: serializes a ULang++ value to compact JSON.
 - `json_decode(str) -> json`: parses a JSON string into a dynamic `json` value.
-- `json_prettify(val) -> string`: formats a ulang++ value as indented JSON.
+- `json_prettify(val) -> string`: formats a ULang++ value as indented JSON.
 - `json_query(json, query) -> json`: queries a JSON document using dot/index path notation.
 *(For modular access, `use std.json;` provides `json.parse`, `json.encode` / `json.stringify`, `json.prettify`, `json.query`, and `json.validate`.)*
 
@@ -458,13 +459,13 @@ Global built-ins are always available without importing any module:
 - `__dir__` / `__dirname__`: directory of current file.
 - `__line__`: current source line number.
 - `__name__`: module name or `"__main__"`.
-- `__version__`: ulang++ compiler/runtime version string.
+- `__version__`: ULang++ compiler/runtime version string.
 
 ---
 
 ## 9. Capability-Based Sandboxing
 
-ulang++ scripts run by default in a non-permissive sandbox. Operations requiring elevated host resources must be explicitly enabled at invocation:
+ULang++ scripts run by default in a non-permissive sandbox. Operations requiring elevated host resources must be explicitly enabled at invocation:
 
 - Filesystem: `--allow-read[=<path>]`, `--allow-write[=<path>]`
 - Network: `--allow-net[=<host[:port]>]`
@@ -482,10 +483,12 @@ Attempting an unpermitted operation returns an `error` with code `403` and recor
 
 # Standard Library Reference (Stdlib)
 
-The ulang++ Standard Library provides built-in modules designed for high-performance system automation, networking, cryptography, formats, I/O, audio/GUI, and machine learning.
+The ULang++ Standard Library provides built-in modules designed for high-performance system automation, networking, cryptography, formats, I/O, audio/GUI, and machine learning.
 
 > 📘 **Looking for comprehensive guides and usage examples?**  
 > See the [**English Handbook**](handbook_EN.md) or [**Русская методичка**](handbook_RU.md) for conceptual explanations, architectural patterns, and real-world examples.
+
+> 🔧 **Hardware/bare-metal modules** (`idt`, `pic`, `pit`, `vga`, `serial`, `pci`, `keyboard`, `fat32`, `iso9660`, `elf_loader`) are not catalogued here yet. Their actual capabilities and limits are documented in [Bare-metal / OS development](os_dev_EN.md).
 
 ## Table of Contents
 1. [Module Import & Sandboxing](#module-import--sandboxing)
@@ -595,7 +598,7 @@ Comprehensive text encoding/decoding module supporting all major character sets 
 
 ### `marshal`
 
-Binary object serialization for fast, compact data interchange and caching of arbitrary ulang++ values (null, bool, int, float, string, blob, list, map, error).
+Binary object serialization for fast, compact data interchange and caching of arbitrary ULang++ values (null, bool, int, float, string, blob, list, map, error).
 
 | Member | Signature |
 | --- | --- |
@@ -789,7 +792,7 @@ Unified high-performance machine learning and multidimensional tensor framework.
 | `libtorch.is_cuda` | `(Tensor)->bool` | Returns true if tensor resides on GPU |
 | `libtorch.save` | `(Tensor,string)->bool` | Serializes tensor to binary file |
 | `libtorch.load` | `(string)->Tensor` | Deserializes tensor from file |
-| `libtorch.to_list` | `(Tensor)->list[any]` | Converts tensor to nested ulang++ list |
+| `libtorch.to_list` | `(Tensor)->list[any]` | Converts tensor to nested ULang++ list |
 | `libtorch.item` | `(Tensor)->float` | Extracts scalar value from 0-dim tensor |
 | `libtorch.shape` | `(Tensor)->list[int]` | Returns tensor shape dimensions |
 | `libtorch.dim` | `(Tensor)->int` | Returns number of tensor dimensions (rank) |
@@ -797,7 +800,7 @@ Unified high-performance machine learning and multidimensional tensor framework.
 | `libtorch.clone` | `(Tensor)->Tensor` | Deep copy of tensor data |
 
 #### Tensor Method Syntax
-Tensors in ulang++ support chained OOP method call syntax:
+Tensors in ULang++ support chained OOP method call syntax:
 ```ulang++
 use std.libtorch
 
@@ -949,7 +952,7 @@ Dynamic native shared library loading, C/C++ runtime compilation, and pointer me
 - Windows dynamically loads `.dll` libraries (Win32 API, Raylib, C/C++ DLLs).
 - Unix/Linux dynamically loads `.so` / `.dylib` shared libraries and plugins.
 - `ffi.compile` and `ffi.compile_file` compile C/C++ code into native shared libraries on the fly.
-- `ffi.build_native_dll` compiles ulang++ source code into pure native PE DLLs.
+- `ffi.build_native_dll` compiles ULang++ source code into pure native PE DLLs.
 - Pointer operations (`c_str`, `utf16_str`, `alloc_ptr`, `copy_to_ptr`, `read_from_ptr`, `free`) allow zero-overhead buffer interchange with native libraries.
 
 | Member | Signature |
@@ -1379,7 +1382,7 @@ use std.urllib2
 
 parts := urllib2.parse("https://example.com/search?q=ulang++")
 query: string = string(parts["query"])
-encoded: string = urllib2.urlencode({"q": "ulang++ language", "page": "1"})
+encoded: string = urllib2.urlencode({"q": "ULang++ language", "page": "1"})
 response := urllib2.get("https://example.com/search?" + encoded)
 println(response["status"])
 println(response["body"])
@@ -1644,7 +1647,7 @@ Fast seedable pseudo-random number generator for games, graphics, procedural gen
 
 ### Error Handling & Inspection
 
-Errors in ulang++ are first-class inspectable objects (`error` type) providing typed categories, standard error codes, and UTC timestamps:
+Errors in ULang++ are first-class inspectable objects (`error` type) providing typed categories, standard error codes, and UTC timestamps:
 
 | Category | Code | Description |
 | --- | --- | --- |
@@ -1677,7 +1680,7 @@ The following immutable built-in variables are always available globally:
 | `__dirname__` | `string` | Alias for `__dir__`. |
 | `__name__` | `string` | `"__main__"` when executing the top-level script, or the module path when imported. |
 | `__line__` | `int` | Current 1-based source code line number where the identifier appears. |
-| `__version__` | `string` | ulang++ runtime and toolchain version (e.g. `"1.7.9"`). |
+| `__version__` | `string` | ULang++ runtime and toolchain version (e.g. `"1.7.9"`). |
 | `__column__` | `int` | Current 1-based source column where the identifier appears. |
 | `__os__` | `string` | Operating system (`runtime.GOOS`). |
 | `__arch__` | `string` | Target architecture (`runtime.GOARCH`). |
@@ -1902,8 +1905,8 @@ itself, so it is not a way around the policy, but it is still low level code.
 The members of `mtproto` that open a connection need the network capability;
 the rest of the module works without any grant.
 
-Denied operations return ulang++ error code `403`, unwrap to
-`os.ErrPermission` in Go, and are handled by `io.is_permission_error` in ulang++.
+Denied operations return ULang++ error code `403`, unwrap to
+`os.ErrPermission` in Go, and are handled by `io.is_permission_error` in ULang++.
 
 
 
@@ -1914,19 +1917,19 @@ Denied operations return ulang++ error code `403`, unwrap to
 
 Build the CLI binary with:
 ```bash
-go build -o ulang++ ./cmd/ulang++
+go build -o ulang++ ./compiler/src/cli
 ```
 
 ## Commands Overview
 
 ```text
-ulang++ Programming Language CLI v1.7.9
+ULang++ Programming Language CLI v1.7.9
 
 Usage:
   ulang++ <command> [arguments]
 
 Commands:
-  run <file.upp> [args...]     Run a ulang++ program (Bytecode VM with JIT acceleration)
+  run <file.upp> [args...]     Run a ULang++ program (Bytecode VM with JIT acceleration)
   build <file.upp> [-o out]    Compile program into a standalone native executable
         --protect, -p         protect binary: AES-256-GCM encryption + symbol obfuscation
         --noconsole, --gui    build a GUI application without opening a console window
@@ -1934,8 +1937,8 @@ Commands:
         --runtime <file>      use a specific runtime binary for the target
         --source              embed source instead of bytecode
         --embed <path>        embed a project file or directory (repeatable)
-  init [name]                 Initialize a new ulang++ project
-  dll <src.c|cpp|al> [-o out] Compile native C/C++ or ulang++ source into a shared library (.dll / .so)
+  init [name]                 Initialize a new ULang++ project
+  dll <src.c|cpp|al> [-o out] Compile native C/C++ or ULang++ source into a shared library (.dll / .so)
   test <file.upp>              Run test blocks and report PASS/FAIL
   check <file.upp>             Syntax + strict type check (CI friendly)
   fmt [-w] <file.upp>          Format the program (-w rewrites the file in place)
@@ -1992,7 +1995,7 @@ Discovers and executes top-level code and all `test "name" { ... }` blocks. Repo
 ulang++ build <file.upp> [-o output] [--protect] [--gui] [--target os/arch] [--source] [--embed <path>]
 ```
 
-Compiles a ulang++ program into a standalone, single-file native executable without external compiler dependencies:
+Compiles a ULang++ program into a standalone, single-file native executable without external compiler dependencies:
 - **Windows**: Built-in native PE/COFF builder.
 - `--protect`, `-p`: Encrypts payload with AES-256-GCM and obfuscates symbols.
 - `--noconsole`, `--gui`: Sets the PE subsystem to GUI mode (avoids showing a console window on launch).
@@ -2007,7 +2010,7 @@ Compiles a ulang++ program into a standalone, single-file native executable with
 ulang++ dll <source> [-o output.dll]
 ```
 
-Compiles native C/C++ code or ulang++ exported symbols into a native dynamic library (`.dll` on Windows, `.so` on Linux) with zero third-party toolchains.
+Compiles native C/C++ code or ULang++ exported symbols into a native dynamic library (`.dll` on Windows, `.so` on Linux) with zero third-party toolchains.
 
 ---
 
@@ -2017,7 +2020,7 @@ Compiles native C/C++ code or ulang++ exported symbols into a native dynamic lib
 ulang++ fmt [-w|--write] <file.upp>
 ```
 
-Formats ulang++ code using canonical rules (4-space indentation, consistent statement layout, comment preservation). With `-w`, rewrites the file in place. Round-trips through the parser AST before writing to guarantee safety.
+Formats ULang++ code using canonical rules (4-space indentation, consistent statement layout, comment preservation). With `-w`, rewrites the file in place. Round-trips through the parser AST before writing to guarantee safety.
 
 ---
 
@@ -2043,7 +2046,7 @@ Starts an LSP (Language Server Protocol) server over standard input/output. Comp
 
 ## 9. Capability Sandbox Flags
 
-By default, ulang++ programs execute in a restricted sandbox. The following flags explicitly grant permissions:
+By default, ULang++ programs execute in a restricted sandbox. The following flags explicitly grant permissions:
 
 | Flag | Description |
 | --- | --- |
@@ -2062,7 +2065,7 @@ By default, ulang++ programs execute in a restricted sandbox. The following flag
 | `--allow-all` | Unconditionally grant all capabilities (read, write, net, run, env, ffi). |
 | `--` | Terminates CLI flag processing; following tokens are passed to script arguments. |
 
-Attempted access without the required capability raises a ulang++ runtime error (`code 403`) and logs an audit record via the security subsystem.
+Attempted access without the required capability raises a ULang++ runtime error (`code 403`) and logs an audit record via the security subsystem.
 
 
 
@@ -2071,12 +2074,12 @@ Attempted access without the required capability raises a ulang++ runtime error 
 
 # Architecture
 
-ulang++ features a multi-tiered execution architecture fed by a single front end:
+ULang++ features a multi-tiered execution architecture fed by a single front end:
 
 1. **Bytecode VM (`pkg/vm`)**: The primary high-performance stack-based virtual machine with lexical upvalues, inline caching, and superinstructions.
 2. **Interpreter (`pkg/interpreter`)**: The tree-walking reference semantic engine and fallback evaluator.
 3. **JIT Compiler (`pkg/jit`)**: Tiered compilation specializing hot function templates into native code.
-4. **Native Standalone Compiler (`cmd/ulang++/native_build.go`)**: Pure Go standalone Windows PE executable and DLL generator.
+4. **Native Standalone Compiler (`compiler/src/cli/native_build.go`)**: Pure Go standalone Windows PE executable and DLL generator.
 
 ## Pipeline
 
@@ -2120,7 +2123,7 @@ All engines share runtime builtins and types:
 
 ## Concurrency & Async/Await
 
-ulang++ provides two levels of concurrency:
+ULang++ provides two levels of concurrency:
 
 1. **Production Concurrency (`@ba` and `@threads`)**:
    - `@ba { ... }` executes isolated background asynchronous tasks with optional timeout and memory limit guards.
@@ -2141,7 +2144,7 @@ ulang++ provides two levels of concurrency:
 The JIT compiler (`pkg/jit`) compiles closures and function templates once into native machine code. It shares compiled artifacts across instances of the same function template while keeping captured closure values instance-specific. Artifact counts are strictly bounded by `jit.Config.MaxArtifacts`.
 
 ### 3. Native AOT & Standalone Bundles
-`cmd/ulang++/native_build.go` and `pkg/compiler` produce standalone binaries:
+`compiler/src/cli/native_build.go` and `pkg/compiler` produce standalone binaries:
 - Generates valid Windows Portable Executable (PE) 32/64-bit binaries and dynamic-link libraries (.dll) directly from Go without external C compilers.
 - Embedded runtime payloads are compressed with gzip and verified with SHA-256.
 
@@ -2159,25 +2162,25 @@ The JIT compiler (`pkg/jit`) compiles closures and function templates once into 
 
 ### Threat Model & Limitations
 - The capability sandbox strictly gates calls into standard library facilities (filesystem, network, subprocesses, environment variables, FFI).
-- While ulang++'s managed runtime is memory-safe (preventing buffer overflows and dangling pointers within ulang++ code), granting `--allow-ffi` allows loading arbitrary C libraries and manipulating raw native pointers, which operates outside Go's memory-safety guarantees.
+- While ULang++'s managed runtime is memory-safe (preventing buffer overflows and dangling pointers within ULang++ code), granting `--allow-ffi` allows loading arbitrary C libraries and manipulating raw native pointers, which operates outside Go's memory-safety guarantees.
 - Subprocess execution (`--allow-run`) delegates control to host shell binaries.
 
 ## Engine Parity & Testing
 
 Engine parity is the top development priority:
-- `cmd/ulang++/engine_test.go`: Runs an extensive corpus against both the Bytecode VM and Interpreter, asserting identical stdout, evaluation results, and exit codes.
-- `cmd/ulang++/examples_test.go`: Statically checks all shipped examples and verifies determinism across engines.
+- `compiler/src/cli/engine_test.go`: Runs an extensive corpus against both the Bytecode VM and Interpreter, asserting identical stdout, evaluation results, and exit codes.
+- `compiler/src/cli/examples_test.go`: Statically checks all shipped examples and verifies determinism across engines.
 
 
 
 ## --- Documentation Section: handbook_EN.md ---
 
 
-# Comprehensive ulang++ Programming Language Handbook
+# Comprehensive ULang++ Programming Language Handbook
 
 [English](handbook_EN.md) | [Русский](handbook_RU.md)
 
-> **Language Version:** ulang++ v1.7.9  
+> **Language Version:** ULang++ v1.7.9  
 > **Document Status:** Canonical Handbook  
 > **Target Audience:** Systems automation developers, cross-platform tool creators, and backend service developers.
 
@@ -2220,7 +2223,7 @@ Engine parity is the top development priority:
 
 ## 1. Introduction and Platform Architecture
 
-**ulang++** is a modern statically-typed general-purpose programming language engineered for standalone systems automation, high-performance tooling, and cross-platform native applications.
+**ULang++** is a modern statically-typed general-purpose programming language engineered for standalone systems automation, high-performance tooling, and cross-platform native applications.
 
 ### Core Architectural Pillars
 - **Zero-Toolchain Distribution:** Builds self-contained native Windows PE/EXE executables (`ulang++ build`) and shared DLL libraries (`ulang++ dll`) without requiring MSVC, MinGW, or Clang.
@@ -2235,7 +2238,7 @@ Engine parity is the top development priority:
 
 ## 2. Syntax, Lexical Structure, and Program Layout
 
-ulang++ source files use the `.upp` extension.
+ULang++ source files use the `.upp` extension.
 
 ### 2.1 Statement Termination and Blocks
 - Simple statements terminate with a semicolon (`;`).
@@ -2281,7 +2284,7 @@ use "./helpers.upp"
 
 ## 3. Type System and Safety
 
-ulang++ enforces **strict static typing** with bidirectional inference. Implicit widening, narrowing, or silent coercions are strictly prohibited.
+ULang++ enforces **strict static typing** with bidirectional inference. Implicit widening, narrowing, or silent coercions are strictly prohibited.
 
 ### 3.1 Primitive Types
 - `int`: 64-bit signed integer.
@@ -2295,7 +2298,7 @@ ulang++ enforces **strict static typing** with bidirectional inference. Implicit
 // Explicit type annotations
 counter: int = 0
 pi: float = 3.14159265
-title: string = "ulang++ Language"
+title: string = "ULang++uage"
 is_ready: bool = true
 
 // Type inference via `:=` (type is fixed permanently at compile time)
@@ -2336,7 +2339,7 @@ if user_name != null {
 ```
 
 ### 3.5 Dynamic Escape Hatch: `json`
-`json` is the sole dynamic type in ulang++, designed for unstructured external data (e.g. REST APIs). Values must be explicitly converted before use in typed contexts.
+`json` is the sole dynamic type in ULang++, designed for unstructured external data (e.g. REST APIs). Values must be explicitly converted before use in typed contexts.
 
 ---
 
@@ -2393,7 +2396,7 @@ res := 5 |> double |> add(3) |> to_str
 ```
 
 ### 4.6 Stream Pipelines
-ulang++ provides native I/O stream operators compiled directly into virtual machine opcodes (`OpStream`):
+ULang++ provides native I/O stream operators compiled directly into virtual machine opcodes (`OpStream`):
 
 | Operator | Token | Behavior |
 | :--- | :--- | :--- |
@@ -2585,7 +2588,7 @@ driver.write_chunk("payload")
 
 ## 7. Error Handling and Resilience
 
-Instead of unhandled exception unwinding, ulang++ uses explicit error values and stream operators.
+Instead of unhandled exception unwinding, ULang++ uses explicit error values and stream operators.
 
 ### 7.1 Error Capture with `?>>>`
 ```ulang++
@@ -2658,8 +2661,8 @@ assert max(10, 25) == 25
 assert min(10, 25) == 10
 
 assert str_trim("  hello  ") == "hello"
-assert str_upper("ulang++") == "ulang++"
-assert str_lower("ulang++") == "ulang++"
+assert str_upper("ulang++") == "ULANG++"
+assert str_lower("ULANG++") == "ulang++"
 assert str_contains("ulang++ lang", "lang") == true
 assert str_starts_with("app.upp", "app") == true
 assert str_ends_with("app.upp", ".upp") == true
@@ -2668,7 +2671,7 @@ assert str_replace("foo bar foo", "foo", "qux") == "qux bar qux"
 ```
 
 ### 8.6 Zero-Import JSON and `std.json`
-ulang++ provides both zero-import global JSON helpers and a full-featured standard module `std.json`:
+ULang++ provides both zero-import global JSON helpers and a full-featured standard module `std.json`:
 
 ```ulang++
 // Zero-import globals:
@@ -2709,7 +2712,7 @@ env.set_env("PORT", "8080")
 | `__dir__` / `__dirname__` | `string` | Directory of current source file. |
 | `__line__` | `int` | Current source line number. |
 | `__name__` | `string` | Module name or `"__main__"`. |
-| `__version__` | `string` | ulang++ runtime version string. |
+| `__version__` | `string` | ULang++ runtime version string. |
 
 ### 8.9 Standard Library Namespaces (Former Global Aliases Deprecation)
 To maintain strict namespace hygiene, deterministic static analysis, and capability-based security boundaries, convenience aliases are not present in global scope. Calling former global aliases triggers compile-time deprecation diagnostics pointing to their respective modules:
@@ -2723,7 +2726,7 @@ To maintain strict namespace hygiene, deterministic static analysis, and capabil
 
 ## 9. Capability-Based Sandbox & Security
 
-ulang++ enforces explicit capability permissions when running scripts (deny-by-default):
+ULang++ enforces explicit capability permissions when running scripts (deny-by-default):
 
 | Flag | Meaning | Example |
 | --- | --- | --- |
@@ -2824,7 +2827,7 @@ Writing test blocks:
 ```ulang++
 test "Core business logic" {
     assert 2 + 2 === 4
-    assert "ulang++" + "_lang" == "pawl_lang"
+    assert "ulang++" + "_lang" == "ulang++_lang"
 }
 ```
 
@@ -2842,9 +2845,9 @@ ulang++ dll lib.upp -o mylib.dll
 
 <a id="115-package-management-apm"></a>
 ### 11.5 Package Management (APM)
-ulang++ includes the official package manager **APM** (`apm`) to manage dependencies, lockfiles, and registry publishing:
+ULang++ includes the official package manager **APM** (`apm`) to manage dependencies, lockfiles, and registry publishing:
 ```bash
-apm init                       # Initialize ulang++.toml manifest
+apm init                       # Initialize ulang.toml manifest
 apm install pkg_name@^1.2.0    # Install package with SemVer resolution
 apm publish                    # Publish archive to registry
 ```
@@ -2852,7 +2855,7 @@ See the full guide in [apm_EN.md](apm_EN.md).
 
 <a id="116-ide--editor-integration-lsp"></a>
 ### 11.6 IDE & Editor Integration (LSP)
-ulang++ features a built-in Language Server Protocol daemon and editor extensions:
+ULang++ features a built-in Language Server Protocol daemon and editor extensions:
 ```bash
 ulang++ lsp                       # Run LSP server on stdio
 ```
@@ -2865,16 +2868,16 @@ First-party editor packages are provided in `editors/vscode` (VS Code & Cursor) 
 
 # Cross-compilation
 
-ulang++ builds standalone executables without requiring a target toolchain at
-build time. The build machine only needs the prebuilt ulang++ runtime stubs.
+ULang++ builds standalone executables without requiring a target toolchain at
+build time. The build machine only needs the prebuilt ULang++ runtime stubs.
 
 ## How the output is assembled
 
 ```text
-[target runtime stub] + [ulang++ payload] + [uint64 payload length] + [PAWL_EXEC_V2 magic]
+[target runtime stub] + [ULang++ payload] + [uint64 payload length] + [ULANG++_EXEC_V2 magic]
 ```
 
-The runtime stub is `cmd/ulang++` compiled for the target OS/architecture. It
+The runtime stub is `compiler/src/cli` compiled for the target OS/architecture. It
 contains the VM, interpreter, and standard library. The payload is:
 
 - VM bytecode by default (source text is not shipped); or
@@ -2892,7 +2895,7 @@ rejected with a diagnostic instead of executing partially.
 From the repository root, with the Go toolchain installed:
 
 ```text
-go run ./cmd/ulang++ build-runtimes --out runtimes
+go run ./compiler/src/cli build-runtimes --out runtimes
 ```
 
 This builds:
@@ -2929,7 +2932,7 @@ If `runtimes/` is present, discovery finds it automatically. Explicit lookup
 order for non-host targets:
 
 1. `--runtime <file>`
-2. `$PAWL_RUNTIMES`
+2. `$ULANG++_RUNTIMES`
 3. `<directory of ulang++>/runtimes`
 4. `<directory of ulang++>`
 5. `~/.ulang++/runtimes`
@@ -2943,7 +2946,7 @@ match the CLI's payload format and security policy.
 
 ## Verification
 
-The integration test `cmd/ulang++/build_test.go`:
+The integration test `compiler/src/cli/build_test.go`:
 
 - builds a deterministic program for all six targets through `cmdBuild`;
 - checks the target executable header (ELF, PE, or Mach-O);
@@ -2984,7 +2987,7 @@ argument begins with a dash.
 
 - Status: Accepted
 - Date: 2026-11-25
-- Deciders: ulang++ native migration
+- Deciders: ULang++ native migration
 
 ## Context
 
@@ -3041,7 +3044,7 @@ inline tagging but are not used in v1.
 
 ### ABI
 
-- Every ulang++ value is passed as two 8-byte words.
+- Every ULang++ value is passed as two 8-byte words.
 - x86-64 SysV: first six integer-class argument slots in `rdi, rsi, rdx, rcx,
   r8, r9`; a 16-byte value consumes two consecutive slots (a value never
   straddles the register/stack boundary). Return in `rax:rdx`; a second return
@@ -3108,7 +3111,7 @@ serialized deterministically.
 ## Context
 
 The output binary must not link libc/CRT and must not depend on a Go runtime.
-ulang++ programs allocate strings, lists, maps, objects, closures and errors.
+ULang++ programs allocate strings, lists, maps, objects, closures and errors.
 The compiler itself can use the host C++ runtime, but generated code cannot.
 
 ## Decision
@@ -3175,7 +3178,7 @@ No `malloc`, `free`, `new`, `delete`, `mmap` wrapper from libc, no CRT startup.
 ## Alternatives considered
 
 1. **Reference counting** — rejected: cycles through closures/classes are
-   common in ulang++ programs; weak/cycle collection adds complexity.
+   common in ULang++ programs; weak/cycle collection adds complexity.
 2. **Copying/compacting GC** — rejected: moves objects, invalidates FFI
    pointers and native handles.
 3. **Arena-only / never free** — rejected for long-running servers and GUI.
@@ -3192,9 +3195,9 @@ No `malloc`, `free`, `new`, `delete`, `mmap` wrapper from libc, no CRT startup.
 
 ## Context
 
-ulang++ has first-class errors (`err(...)`, `error` type, `?>>>` propagation) and
+ULang++ has first-class errors (`err(...)`, `error` type, `?>>>` propagation) and
 the runtime can fail (I/O, allocation, sandbox denial). Generated machine code
-cannot unwind C++ exceptions, and the compiler must preserve ulang++-visible
+cannot unwind C++ exceptions, and the compiler must preserve ULang++-visible
 error semantics.
 
 ## Decision
@@ -3212,20 +3215,20 @@ Separate three layers:
    ```
 
    On x64 the status is `rax`; on ARM64 `x0`. The out-pointer is a normal
-   argument. A null status result is never a valid ulang++ value.
-3. **ulang++-visible errors** — ordinary `Value` of kind `Error`, carrying
+   argument. A null status result is never a valid ULang++ value.
+3. **ULang++-visible errors** — ordinary `Value` of kind `Error`, carrying
    `{ u32 code; String message; Value cause; u64 trace_id; }`. Functions that
    can fail still return a normal `Value`; `?>>>` checks the `Error` kind and
    returns early, matching the Go semantics.
 
 Runtime helpers that can fail have a sibling `_or_error` form returning a
-ulang++ `Error` value, used by stdlib bindings; low-level helpers use status codes
+ULang++ `Error` value, used by stdlib bindings; low-level helpers use status codes
 to keep the hot path branch-free.
 
 ### Panics
 
-- Internal invariants and out-of-memory use `pawl_panic(code, message)`.
-- `pawl_panic` writes a diagnostic to stderr, flushes, and terminates the
+- Internal invariants and out-of-memory use `ulang++_panic(code, message)`.
+- `ulang++_panic` writes a diagnostic to stderr, flushes, and terminates the
   process using `ExitProcess` (Windows) or `exit_group` (Linux).
 - `panic` never returns; its IR node is `NoReturn`.
 - No C++ destructors or unwinding run in the generated program.
@@ -3241,7 +3244,7 @@ not a panic, so programs can recover exactly as in the Go implementation.
 - IR has `CallStatus` and `CheckError` pseudo-nodes.
 - Stack traces are explicit: each frame pushes a `(func_id, pc)` record into a
   runtime trace buffer; `Error.trace_id` indexes it.
-- Tests assert status codes and ulang++ error messages/positions.
+- Tests assert status codes and ULang++ error messages/positions.
 
 ## Alternatives considered
 
@@ -3250,7 +3253,7 @@ not a panic, so programs can recover exactly as in the Go implementation.
 2. **`std::expected` at the runtime ABI** — rejected: it is a C++ type with
    unspecified layout; not an ABI.
 3. **Single return value with sentinel tags** — rejected: complicates every
-   call site and loses the distinction between ulang++ `Error` values and runtime
+   call site and loses the distinction between ULang++ `Error` values and runtime
    faults.
 
 
@@ -3265,7 +3268,7 @@ not a panic, so programs can recover exactly as in the Go implementation.
 ## Context
 
 `ulang++ build` may not invoke `gcc`, `clang`, `ld`, `as`, `nasm`, `llvm-*`, or
-`go`. The runtime and stdlib must therefore be compiled **before** the ulang++
+`go`. The runtime and stdlib must therefore be compiled **before** the ULang++
 project is built, embedded into the `ulang++` executable, and merged with user
 code by the compiler's own linker.
 
@@ -3275,7 +3278,7 @@ easier to verify and keeps the same code path for both targets.
 
 ## Decision
 
-Define **POB (ulang++ Object Binary)**, a little-endian relocatable image:
+Define **POB (ULang++ Object Binary)**, a little-endian relocatable image:
 
 ```text
 magic  "POBS" (4 bytes)
@@ -3303,18 +3306,18 @@ written to disk.
 
 ### Build pipeline
 
-1. When building the **compiler** (host step, outside ulang++ project builds):
+1. When building the **compiler** (host step, outside ULang++ project builds):
    - compile runtime/stdlib C/C++ sources with the host C++ toolchain;
    - convert their objects into `.pob` with `tools/pobgen` (part of the
      compiler build, run once);
    - embed the `.pob` images as `constexpr unsigned char[]` arrays in a
      generated C++ translation unit (`runtime_images.cpp`), selected by
      arch/OS.
-   - Alternatively, once the ulang++ backend is self-hosting enough, runtime
-     sources in ulang++ can be emitted by the same backend. The embedding step is
+   - Alternatively, once the ULang++ backend is self-hosting enough, runtime
+     sources in ULang++ can be emitted by the same backend. The embedding step is
      unchanged.
 
-2. When building a **ulang++ project**:
+2. When building a **ULang++ project**:
    - compile every module to `.pob` (text/rodata/data + symbols);
    - link user `.pob` files plus the embedded runtime/stdlib `.pob` for the
      selected target with the compiler's own resolver;
@@ -3324,8 +3327,8 @@ written to disk.
 
 ### Symbol policy
 
-- Runtime symbols are prefixed `pawl_`; stdlib symbols `pawl_std_`.
-- Name mangling is deterministic and documented (`pawl_m_<module>_<name>` for
+- Runtime symbols are prefixed `ulang++_`; stdlib symbols `ulang++_std_`.
+- Name mangling is deterministic and documented (`ulang++_m_<module>_<name>` for
   module globals; `<module>.<Type>.<method>` names are hashed only when
   necessary, never relying on C++ ABI).
 - User code cannot accidentally override runtime symbols; the linker resolves
@@ -3423,4 +3426,3 @@ off by default and not required for parity.
 2. **JIT in memory** — rejected for v1: more attack surface, harder debugging,
    and unnecessary for correctness; remains an optional future mode.
 3. **Pipe source to a hidden VM** — forbidden.
-

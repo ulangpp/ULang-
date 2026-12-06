@@ -5,9 +5,9 @@
 
 ## Context
 
-Pawl has first-class errors (`err(...)`, `error` type, `?>>>` propagation) and
+ULang++ has first-class errors (`err(...)`, `error` type, `?>>>` propagation) and
 the runtime can fail (I/O, allocation, sandbox denial). Generated machine code
-cannot unwind C++ exceptions, and the compiler must preserve Pawl-visible
+cannot unwind C++ exceptions, and the compiler must preserve ULang++-visible
 error semantics.
 
 ## Decision
@@ -25,20 +25,20 @@ Separate three layers:
    ```
 
    On x64 the status is `rax`; on ARM64 `x0`. The out-pointer is a normal
-   argument. A null status result is never a valid Pawl value.
-3. **Pawl-visible errors** — ordinary `Value` of kind `Error`, carrying
+   argument. A null status result is never a valid ULang++ value.
+3. **ULang++-visible errors** — ordinary `Value` of kind `Error`, carrying
    `{ u32 code; String message; Value cause; u64 trace_id; }`. Functions that
    can fail still return a normal `Value`; `?>>>` checks the `Error` kind and
    returns early, matching the Go semantics.
 
 Runtime helpers that can fail have a sibling `_or_error` form returning a
-Pawl `Error` value, used by stdlib bindings; low-level helpers use status codes
+ULang++ `Error` value, used by stdlib bindings; low-level helpers use status codes
 to keep the hot path branch-free.
 
 ### Panics
 
-- Internal invariants and out-of-memory use `pawl_panic(code, message)`.
-- `pawl_panic` writes a diagnostic to stderr, flushes, and terminates the
+- Internal invariants and out-of-memory use `ulang++_panic(code, message)`.
+- `ulang++_panic` writes a diagnostic to stderr, flushes, and terminates the
   process using `ExitProcess` (Windows) or `exit_group` (Linux).
 - `panic` never returns; its IR node is `NoReturn`.
 - No C++ destructors or unwinding run in the generated program.
@@ -54,7 +54,7 @@ not a panic, so programs can recover exactly as in the Go implementation.
 - IR has `CallStatus` and `CheckError` pseudo-nodes.
 - Stack traces are explicit: each frame pushes a `(func_id, pc)` record into a
   runtime trace buffer; `Error.trace_id` indexes it.
-- Tests assert status codes and Pawl error messages/positions.
+- Tests assert status codes and ULang++ error messages/positions.
 
 ## Alternatives considered
 
@@ -63,5 +63,5 @@ not a panic, so programs can recover exactly as in the Go implementation.
 2. **`std::expected` at the runtime ABI** — rejected: it is a C++ type with
    unspecified layout; not an ABI.
 3. **Single return value with sentinel tags** — rejected: complicates every
-   call site and loses the distinction between Pawl `Error` values and runtime
+   call site and loses the distinction between ULang++ `Error` values and runtime
    faults.

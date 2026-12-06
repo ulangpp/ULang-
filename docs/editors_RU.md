@@ -2,7 +2,7 @@
 
 [English](editors_EN.md) | [Русский](editors_RU.md)
 
-Pawl предоставляет интеграцию с современными средами разработки через официальный демон **Language Server Protocol (LSP)** и расширения для **Visual Studio Code**, **Cursor** и **Zed**.
+ULang++ предоставляет интеграцию с современными средами разработки через официальный демон **Language Server Protocol (LSP)** и расширения для **Visual Studio Code**, **Cursor** и **Zed**.
 
 ---
 
@@ -12,22 +12,22 @@ Pawl предоставляет интеграцию с современными
 
 ### Возможности:
 - **Подсветка синтаксиса:** Полный набор ключевых слов, классов, интерфейсов, структур, операторов конвейеров (`|>`), потокового перенаправления (`>>`, `>!`, `>>>`, `?>>>`), асинхронности и тест-блоков.
-- **Интеграция с Language Server (`pawl lsp`):** Автодополнение кода, проверка типов в реальном времени, всплывающие подсказки (hover) с описанием сигнатур функций и методов.
-- **Встроенная fallback-диагностика:** При временной недоступности LSP расширение автоматически запускает `pawl check` на текущем буфере редактора.
-- **Автоматическое форматирование:** Интеграция с `pawl fmt` по комбинации клавиш (`Shift+Alt+F`) или автоматически при сохранении файла (`editor.formatOnSave`).
+- **Интеграция с Language Server (`ulang++ lsp`):** Автодополнение кода, проверка типов в реальном времени, всплывающие подсказки (hover) с описанием сигнатур функций и методов.
+- **Встроенная fallback-диагностика:** При временной недоступности LSP расширение автоматически запускает `ulang++ check` на текущем буфере редактора.
+- **Автоматическое форматирование:** Интеграция с `ulang++ fmt` по комбинации клавиш (`Shift+Alt+F`) или автоматически при сохранении файла (`editor.formatOnSave`).
 - **Сниппеты кода:** Готовые шаблоны для функций, классов, методов, сопоставления с образцом (`match`), обработки ошибок (`?>>>`), метрик Prometheus и SQL-запросов к SQLite.
 
 ### Установка
 
 #### Windows (PowerShell):
 ```powershell
-Remove-Item -Recurse -Force "$env:USERPROFILE\.vscode\extensions\pawl-lang" -ErrorAction SilentlyContinue
-Copy-Item -Recurse -Force "editors\vscode" "$env:USERPROFILE\.vscode\extensions\pawl-lang"
+Remove-Item -Recurse -Force "$env:USERPROFILE\.vscode\extensions\ulang++-lang" -ErrorAction SilentlyContinue
+Copy-Item -Recurse -Force "editors\vscode" "$env:USERPROFILE\.vscode\extensions\ulang++-lang"
 ```
 
 #### Linux / macOS:
 ```bash
-cp -r editors/vscode ~/.vscode/extensions/pawl-lang
+cp -r editors/vscode ~/.vscode/extensions/ulang++-lang
 ```
 
 После копирования перезагрузите окно VS Code (`Ctrl+Shift+P` → `Developer: Reload Window`).
@@ -36,12 +36,12 @@ cp -r editors/vscode ~/.vscode/extensions/pawl-lang
 
 | Параметр | По умолчанию | Описание |
 | --- | --- | --- |
-| `pawl.executablePath` | `"pawl"` | Путь к бинарнику Pawl CLI. |
-| `pawl.useLanguageServer` | `true` | Использовать живой демон LSP для диагностики и автодополнения. |
-| `pawl.diagnostics.onOpen` | `true` | Запускать проверку типов при открытии файла. |
-| `pawl.diagnostics.onSave` | `true` | Проверять файл при сохранении. |
-| `pawl.diagnostics.onType` | `true` | Проверять код прямо во время набора текста (с задержкой). |
-| `pawl.diagnostics.delay` | `600` | Задержка в миллисекундах перед запуском проверки при наборе. |
+| `ulang++.executablePath` | `"ulang++"` | Путь к бинарнику ULang++ CLI. |
+| `ulang++.useLanguageServer` | `true` | Использовать живой демон LSP для диагностики и автодополнения. |
+| `ulang++.diagnostics.onOpen` | `true` | Запускать проверку типов при открытии файла. |
+| `ulang++.diagnostics.onSave` | `true` | Проверять файл при сохранении. |
+| `ulang++.diagnostics.onType` | `true` | Проверять код прямо во время набора текста (с задержкой). |
+| `ulang++.diagnostics.delay` | `600` | Задержка в миллисекундах перед запуском проверки при наборе. |
 
 ---
 
@@ -49,22 +49,22 @@ cp -r editors/vscode ~/.vscode/extensions/pawl-lang
 
 Находится в каталоге [`editors/zed/`](../editors/zed/).
 
-Обеспечивает подсветку синтаксиса Pawl, фирменные иконки файлов `.al`, стили каталогов и тему интерфейса для быстрого редактора Zed.
+Обеспечивает подсветку синтаксиса ULang++, фирменные иконки файлов `.al`, стили каталогов и тему интерфейса для быстрого редактора Zed.
 
 ### Установка
 Скопируйте каталог `editors/zed` в папку установленных расширений Zed:
-- Linux: `~/.local/share/zed/extensions/installed/pawl`
-- macOS: `~/Library/Application Support/Zed/extensions/installed/pawl`
-- Windows: `%LOCALAPPDATA%\Zed\extensions\installed\pawl`
+- Linux: `~/.local/share/zed/extensions/installed/ulang++`
+- macOS: `~/Library/Application Support/Zed/extensions/installed/ulang++`
+- Windows: `%LOCALAPPDATA%\Zed\extensions\installed\ulang++`
 
 ---
 
-## 3. Сервер языковых протоколов (`pawl lsp`)
+## 3. Сервер языковых протоколов (`ulang++ lsp`)
 
-CLI Pawl включает встроенный сервер протокола LSP:
+CLI ULang++ включает встроенный сервер протокола LSP:
 
 ```bash
-pawl lsp
+ulang++ lsp
 ```
 
 Сервер взаимодействует через стандартный ввод/вывод (stdio) с любым LSP-совместимым редактором (Neovim, Helix, Emacs, Sublime Text, Kate и др.).

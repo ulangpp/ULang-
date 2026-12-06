@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -123,7 +123,7 @@ public:
     std::string toString() const override;
 };
 
-// Program is the root node of every Pawl abstract syntax tree.
+// Program is the root node of every ULang++ abstract syntax tree.
 class Program : public Statement {
 public:
     token::Token token;
@@ -196,7 +196,11 @@ public:
     // func ~Foo(self: Foo) - destructor invoked when a local Foo leaves scope.
     bool isDestructor = false;
     bool isOperator = false;
+    bool isExternDll = false;
+    std::string externDllName;
+    std::string externExportName;
     std::string name;
+    std::string moduleName;
     // Type parameters for generic functions: func max[T](a: T, b: T) -> T
     std::vector<std::string> typeParams;
     std::vector<std::shared_ptr<FuncParam>> params;

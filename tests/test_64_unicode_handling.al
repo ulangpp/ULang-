@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 64: Unicode handling - UTF-8, emoji, and combining characters.
 
 // 1. UTF-8 string handling

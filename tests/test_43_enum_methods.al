@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 43: Enum methods - methods defined on enum types.
 
 // 1. Enum with method simulation

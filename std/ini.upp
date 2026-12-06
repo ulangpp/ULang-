@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/ini.al - Simple INI / CFG configuration parser
+// std/ini.upp - INI / CFG configuration parser & serializer
 
 use std.string
 
@@ -15,65 +15,114 @@ struct Config {
     sections: list[Section]
 }
 
-pub func parse(content: string) -> Config {
-    lines := string.split(content, "\n")
-    secs := []
+pub func parse_config(content: string) -> Config {
+    normalized := string.replace(content, "\r\n", "\n")
+    lines := string.split(normalized, "\n")
+    secs: list[Section] = []
     conf := Config(secs)
-    k_init := []
-    v_init := []
+    k_init: list[string] = []
+    v_init: list[string] = []
     cur_sec := Section("DEFAULT", k_init, v_init)
-    
-    i := 0
-    loop {
-        if i >= len(lines) {
-            break
-        }
+
+    for i in 0..len(lines) {
         line := string.trim(lines[i])
-        if len(line) > 0 and line[0] != 59 and line[0] != 35 {
-            if line[0] == 91 and line[len(line) - 1] == 93 {
-                if len(cur_sec.keys) > 0 {
+        n := string.length(line)
+        if n > 0 and line[0] != 59 and line[0] != 35 {
+            if line[0] == 91 and line[n - 1] == 93 {
+                if len(cur_sec.keys) > 0 or cur_sec.name != "DEFAULT" {
                     push(conf.sections, cur_sec)
                 }
-                sec_name := substr(line, 1, len(line) - 2)
-                k_list := []
-                v_list := []
+                sec_name := string.substring(line, 1, n - 2)
+                k_list: list[string] = []
+                v_list: list[string] = []
                 cur_sec = Section(sec_name, k_list, v_list)
             } else {
-                eq_idx := string.find(line, "=")
+                eq_idx := string.index_of(line, "=")
                 if eq_idx > 0 {
-                    k := string.trim(substr(line, 0, eq_idx))
-                    v := string.trim(substr(line, eq_idx + 1, len(line) - eq_idx - 1))
+                    k := string.trim(string.substring(line, 0, eq_idx))
+                    v := string.trim(string.substring(line, eq_idx + 1, n - eq_idx - 1))
                     push(cur_sec.keys, k)
                     push(cur_sec.values, v)
                 }
             }
         }
-        i = i + 1
     }
-    push(conf.sections, cur_sec)
+    if len(cur_sec.keys) > 0 or cur_sec.name != "DEFAULT" {
+        push(conf.sections, cur_sec)
+    }
     return conf
 }
 
 pub func get(conf: Config, section: string, key: string) -> string {
-    s_idx := 0
-    loop {
-        if s_idx >= len(conf.sections) {
-            break
-        }
+    for s_idx in 0..len(conf.sections) {
         sec := conf.sections[s_idx]
         if sec.name == section {
-            k_idx := 0
-            loop {
-                if k_idx >= len(sec.keys) {
-                    break
-                }
+            for k_idx in 0..len(sec.keys) {
                 if sec.keys[k_idx] == key {
                     return sec.values[k_idx]
                 }
-                k_idx = k_idx + 1
             }
         }
-        s_idx = s_idx + 1
     }
     return ""
+}
+
+pub func has_key(conf: Config, section: string, key: string) -> bool {
+    for s_idx in 0..len(conf.sections) {
+        sec := conf.sections[s_idx]
+        if sec.name == section {
+            for k_idx in 0..len(sec.keys) {
+                if sec.keys[k_idx] == key {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+pub func set(conf: Config, section: string, key: string, value: string) {
+    for s_idx in 0..len(conf.sections) {
+        sec := conf.sections[s_idx]
+        if sec.name == section {
+            for k_idx in 0..len(sec.keys) {
+                if sec.keys[k_idx] == key {
+                    sec.values[k_idx] = value
+                    return
+                }
+            }
+            push(sec.keys, key)
+            push(sec.values, value)
+            return
+        }
+    }
+    ks: list[string] = [key]
+    vs: list[string] = [value]
+    push(conf.sections, Section(section, ks, vs))
+}
+
+pub func dump(conf: Config) -> string {
+    lines: list[string] = []
+    for s_idx in 0..len(conf.sections) {
+        sec := conf.sections[s_idx]
+        push(lines, "[" + sec.name + "]")
+        for k_idx in 0..len(sec.keys) {
+            push(lines, sec.keys[k_idx] + " = " + sec.values[k_idx])
+        }
+    }
+    return string.join(lines, "\n")
+}
+
+pub func parse(content: string) -> map[string, map[string, string]] {
+    conf := parse_config(content)
+    out: map[string, map[string, string]] = {}
+    for s_idx in 0..len(conf.sections) {
+        sec := conf.sections[s_idx]
+        sec_map: map[string, string] = {}
+        for k_idx in 0..len(sec.keys) {
+            sec_map[sec.keys[k_idx]] = sec.values[k_idx]
+        }
+        out[sec.name] = sec_map
+    }
+    return out
 }

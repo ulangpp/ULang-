@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 46: Custom errors - creating and handling custom error types.
 
 // 1. Basic error creation

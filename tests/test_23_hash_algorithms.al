@@ -1,10 +1,10 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 23: Hash algorithms - MD5, SHA1, SHA256, SHA512, and hash comparisons.
 
 use std.crypto
 
 // 1. SHA-256 hashing
-msg1 := "Hello Pawl"
+msg1 := "Hello ULang++"
 sha256_1 := crypto.sha256(msg1)
 sha256_2 := crypto.sha256(msg1)
 

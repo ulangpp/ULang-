@@ -1,6 +1,6 @@
 EXITCODE: 0
 --- STDOUT ---
-=== Pawl Lang: SQLite Database Demo ===
+=== ULang++: SQLite Database Demo ===
 Соединение с базой открыто. Ping: true
 
 Список оборудования из базы SQLite:

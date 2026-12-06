@@ -1,11 +1,11 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/queue.al - FIFO, LIFO & Priority Queues
+// std/queue.upp - FIFO Queue
 
 struct Queue {
     items: list[any]
-    size: int
+    head: int
 }
 
 pub func new_queue() -> Queue {
@@ -13,15 +13,37 @@ pub func new_queue() -> Queue {
     return Queue(items, 0)
 }
 
-pub func push(q: Queue, item: any) {
-    q.items = q.items + [item]
-    q.size = q.size + 1
+pub func push_item(q: Queue, item: any) {
+    push(q.items, item)
+}
+
+pub func pop_item(q: Queue) -> any {
+    if q.head >= len(q.items) {
+        return 0
+    }
+    val := q.items[q.head]
+    q.head = q.head + 1
+    // Compact buffer periodically when head advances past half
+    if q.head > 16 and q.head * 2 >= len(q.items) {
+        compacted: list[any] = []
+        for i in q.head..len(q.items) {
+            push(compacted, q.items[i])
+        }
+        q.items = compacted
+        q.head = 0
+    }
+    return val
+}
+
+pub func peek(q: Queue) -> any {
+    if q.head >= len(q.items) { return 0 }
+    return q.items[q.head]
 }
 
 pub func is_empty(q: Queue) -> bool {
-    return q.size == 0
+    return q.head >= len(q.items)
 }
 
 pub func length(q: Queue) -> int {
-    return q.size
+    return len(q.items) - q.head
 }

@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 01: String manipulation, text sanitization, formatting, and template interpolation.
 
 use std.string
@@ -9,10 +9,10 @@ cleaned := string.lower(string.trim(raw_input))
 assert cleaned == "user_42@example.com"
 
 // 2. String prefixes and suffixes
-url := "https://api.pawl.dev/v1/users"
+url := "https://api.ulangpp.dev/v1/users"
 assert string.starts_with(url, "https://")
 assert string.ends_with(url, "/users")
-assert string.contains(url, "api.pawl.dev")
+assert string.contains(url, "api.ulangpp.dev")
 
 // 3. String Splitting and Joining
 csv_row := "Apple,Banana,Orange,Mango"
@@ -31,8 +31,8 @@ output = string.replace(output, "{balance}", "1500")
 assert output == "Hello, Alexander! Your balance is 1500 USD."
 
 // 5. IndexOf and Slicing
-path := "/var/log/pawl/service.log"
-idx := string.index_of(path, "pawl")
+path := "/var/log/ulang++/service.log"
+idx := string.index_of(path, "ulang++")
 assert idx > 0
 
 println("✓ test_01_strings_text passed")

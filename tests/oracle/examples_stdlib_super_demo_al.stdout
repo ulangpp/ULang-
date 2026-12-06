@@ -9,14 +9,14 @@ error: module 'std' has no member 'io'
 37 | // Создадим тестовую папку и файл для архивации
 38 | std.io.make_dir("demo_archive_tmp")
    |    ^ module 'std' has no member 'io'
-39 | std.io.write_file("demo_archive_tmp/notes.txt", "Pawl standard library is super fast!")
+39 | std.io.write_file("demo_archive_tmp/notes.txt", "ULang++ standard library is super fast!")
    |
 
 error: module 'std' has no member 'io'
   --> examples/stdlib_super_demo.al:39:4
    |
 38 | std.io.make_dir("demo_archive_tmp")
-39 | std.io.write_file("demo_archive_tmp/notes.txt", "Pawl standard library is super fast!")
+39 | std.io.write_file("demo_archive_tmp/notes.txt", "ULang++ standard library is super fast!")
    |    ^ module 'std' has no member 'io'
 40 | 
    |

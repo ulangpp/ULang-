@@ -2,19 +2,19 @@
 
 Build the CLI binary with:
 ```bash
-go build -o pawl ./cmd/pawl
+go build -o ulang++ ./compiler/src/cli
 ```
 
 ## Commands Overview
 
 ```text
-Pawl Programming Language CLI v1.7.9
+ULang++ Programming Language CLI v1.7.9
 
 Usage:
-  pawl <command> [arguments]
+  ulang++ <command> [arguments]
 
 Commands:
-  run <file.al> [args...]     Run a Pawl program (Bytecode VM with JIT acceleration)
+  run <file.al> [args...]     Run a ULang++ program (Bytecode VM with JIT acceleration)
   build <file.al> [-o out]    Compile program into a standalone native executable
         --protect, -p         protect binary: AES-256-GCM encryption + symbol obfuscation
         --noconsole, --gui    build a GUI application without opening a console window
@@ -22,8 +22,8 @@ Commands:
         --runtime <file>      use a specific runtime binary for the target
         --source              embed source instead of bytecode
         --embed <path>        embed a project file or directory (repeatable)
-  init [name]                 Initialize a new Pawl project
-  dll <src.c|cpp|al> [-o out] Compile native C/C++ or Pawl source into a shared library (.dll / .so)
+  init [name]                 Initialize a new ULang++ project
+  dll <src.c|cpp|al> [-o out] Compile native C/C++ or ULang++ source into a shared library (.dll / .so)
   test <file.al>              Run test blocks and report PASS/FAIL
   check <file.al>             Syntax + strict type check (CI friendly)
   fmt [-w] <file.al>          Format the program (-w rewrites the file in place)
@@ -37,10 +37,10 @@ Commands:
 
 ---
 
-## 1. `pawl run`
+## 1. `ulang++ run`
 
 ```bash
-pawl run [--vm|--interp|--jit] [capability flags] <file.al> [script args...]
+ulang++ run [--vm|--interp|--jit] [capability flags] <file.al> [script args...]
 ```
 
 - **Default engine**: Bytecode VM. High-speed register-based VM. If the code uses interpreter-only dynamic features (e.g. dynamic AST streaming), it cleanly falls back with a diagnostic note.
@@ -54,33 +54,33 @@ pawl run [--vm|--interp|--jit] [capability flags] <file.al> [script args...]
 
 ---
 
-## 2. `pawl check`
+## 2. `ulang++ check`
 
 ```bash
-pawl check <file.al>
+ulang++ check <file.al>
 ```
 
 Parses and type-checks a file without executing it. Returns exit code `0` on clean check; prints compiler error diagnostics with line/column pointers and returns exit code `1` on failure. Ideal for CI pipelines and pre-commit hooks.
 
 ---
 
-## 3. `pawl test`
+## 3. `ulang++ test`
 
 ```bash
-pawl test [capability flags] <file.al>
+ulang++ test [capability flags] <file.al>
 ```
 
 Discovers and executes top-level code and all `test "name" { ... }` blocks. Reports test count, passes, and failures. Exits with non-zero status if any assertion (`assert`) or test block fails.
 
 ---
 
-## 4. `pawl build`
+## 4. `ulang++ build`
 
 ```bash
-pawl build <file.al> [-o output] [--protect] [--gui] [--target os/arch] [--source] [--embed <path>]
+ulang++ build <file.al> [-o output] [--protect] [--gui] [--target os/arch] [--source] [--embed <path>]
 ```
 
-Compiles a Pawl program into a standalone, single-file native executable without external compiler dependencies:
+Compiles a ULang++ program into a standalone, single-file native executable without external compiler dependencies:
 - **Windows**: Built-in native PE/COFF builder.
 - `--protect`, `-p`: Encrypts payload with AES-256-GCM and obfuscates symbols.
 - `--noconsole`, `--gui`: Sets the PE subsystem to GUI mode (avoids showing a console window on launch).
@@ -89,40 +89,40 @@ Compiles a Pawl program into a standalone, single-file native executable without
 
 ---
 
-## 5. `pawl dll`
+## 5. `ulang++ dll`
 
 ```bash
-pawl dll <source> [-o output.dll]
+ulang++ dll <source> [-o output.dll]
 ```
 
-Compiles native C/C++ code or Pawl exported symbols into a native dynamic library (`.dll` on Windows, `.so` on Linux) with zero third-party toolchains.
+Compiles native C/C++ code or ULang++ exported symbols into a native dynamic library (`.dll` on Windows, `.so` on Linux) with zero third-party toolchains.
 
 ---
 
-## 6. `pawl fmt`
+## 6. `ulang++ fmt`
 
 ```bash
-pawl fmt [-w|--write] <file.al>
+ulang++ fmt [-w|--write] <file.al>
 ```
 
-Formats Pawl code using canonical rules (4-space indentation, consistent statement layout, comment preservation). With `-w`, rewrites the file in place. Round-trips through the parser AST before writing to guarantee safety.
+Formats ULang++ code using canonical rules (4-space indentation, consistent statement layout, comment preservation). With `-w`, rewrites the file in place. Round-trips through the parser AST before writing to guarantee safety.
 
 ---
 
-## 7. `pawl repl`
+## 7. `ulang++ repl`
 
 ```bash
-pawl repl [capability flags]
+ulang++ repl [capability flags]
 ```
 
 Interactive REPL shell with incremental static type checking, multi-line blocks, persistent environment, and immediate expression evaluation. Type `exit` or `quit` to leave.
 
 ---
 
-## 8. `pawl lsp`
+## 8. `ulang++ lsp`
 
 ```bash
-pawl lsp
+ulang++ lsp
 ```
 
 Starts an LSP (Language Server Protocol) server over standard input/output. Compatible with VS Code, Neovim, Helix, and Sublime Text. Provides completions, diagnostics, and hover information directly from `pkg/typecheck` and AST tables.
@@ -131,7 +131,7 @@ Starts an LSP (Language Server Protocol) server over standard input/output. Comp
 
 ## 9. Capability Sandbox Flags
 
-By default, Pawl programs execute in a restricted sandbox. The following flags explicitly grant permissions:
+By default, ULang++ programs execute in a restricted sandbox. The following flags explicitly grant permissions:
 
 | Flag | Description |
 | --- | --- |
@@ -150,4 +150,4 @@ By default, Pawl programs execute in a restricted sandbox. The following flags e
 | `--allow-all` | Unconditionally grant all capabilities (read, write, net, run, env, ffi). |
 | `--` | Terminates CLI flag processing; following tokens are passed to script arguments. |
 
-Attempted access without the required capability raises a Pawl runtime error (`code 403`) and logs an audit record via the security subsystem.
+Attempted access without the required capability raises a ULang++ runtime error (`code 403`) and logs an audit record via the security subsystem.

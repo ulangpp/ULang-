@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 69: Data structures - stack, queue, linked list simulation.
 
 // 1. Stack implementation

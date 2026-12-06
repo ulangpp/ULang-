@@ -1,24 +1,40 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/random.al - High-level Random number generation, distributions & choices
+// std/random.upp - Pseudo-Random Number Generation, Distributions & Shuffling
 
-use std.stdlib
+g_rng_state := 0
+g_rng_seeded := false
 
-pub func seed(s: int) {
-    stdlib.srand(s)
+func next_u32() -> int {
+    if not g_rng_seeded {
+        t := __native_time_ms()
+        g_rng_state = (t * 6364136223846793005 + 1442695040888963407) % 4294967296
+        if g_rng_state <= 0 { g_rng_state = 123456789 }
+        g_rng_seeded = true
+    }
+    // 64-bit LCG (Knuth MMIX / PCG-style high bits)
+    g_rng_state = (g_rng_state * 6364136223846793005 + 1442695040888963407) % 4294967296
+    if g_rng_state < 0 { g_rng_state = -g_rng_state }
+    return g_rng_state
 }
 
-pub func randint(min: int, max: int) -> int {
-    if min >= max {
-        return min
+pub func seed(s: int) {
+    g_rng_state = s % 4294967296
+    if g_rng_state < 0 { g_rng_state = -g_rng_state }
+    g_rng_seeded = true
+}
+
+pub func randint(min_val: int, max_val: int) -> int {
+    if min_val >= max_val {
+        return min_val
     }
-    span := max - min + 1
-    return min + (stdlib.rand() % span)
+    span := max_val - min_val + 1
+    return min_val + (next_u32() % span)
 }
 
 pub func random() -> float {
-    r := stdlib.rand() % 1000000
+    r := next_u32() % 1000000
     return float(r) / 1000000.0
 }
 
@@ -27,14 +43,27 @@ pub func uniform(a: float, b: float) -> float {
 }
 
 pub func choice(items: list[any]) -> any {
-    if items == [] {
+    n := len(items)
+    if n == 0 {
         return 0
     }
-    idx := randint(0, 10000)
-    return items[0]
+    idx := randint(0, n - 1)
+    return items[idx]
 }
 
 pub func shuffle(items: list[int]) -> list[int] {
-    res := items
+    res: list[int] = []
+    for x in items {
+        push(res, x)
+    }
+    n := len(res)
+    i := n - 1
+    while i > 0 {
+        j := randint(0, i)
+        tmp := res[i]
+        res[i] = res[j]
+        res[j] = tmp
+        i = i - 1
+    }
     return res
 }

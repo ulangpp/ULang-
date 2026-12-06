@@ -1,20 +1,44 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/unicodedata.al - Unicode database, character properties & category lookups
+// std/unicodedata.upp - Unicode character properties, categories & digit lookups
 
-pub func name(codePoint: int) -> string {
-    if codePoint == 65 { return "LATIN CAPITAL LETTER A" }
-    return "UNKNOWN CHARACTER"
-}
-
-pub func category(codePoint: int) -> string {
-    if codePoint >= 65 and codePoint <= 90 { return "Lu" }
-    if codePoint >= 97 and codePoint <= 122 { return "Ll" }
-    if codePoint >= 48 and codePoint <= 57 { return "Nd" }
+pub func category(cp: int) -> string {
+    if (cp >= 65 and cp <= 90) or (cp >= 192 and cp <= 214) or (cp >= 216 and cp <= 222) {
+        return "Lu"
+    }
+    if (cp >= 97 and cp <= 122) or (cp >= 223 and cp <= 246) or (cp >= 248 and cp <= 255) {
+        return "Ll"
+    }
+    if cp >= 48 and cp <= 57 { return "Nd" }
+    if cp == 32 or cp == 160 { return "Zs" }
+    if (cp >= 0 and cp <= 31) or (cp >= 127 and cp <= 159) { return "Cc" }
+    if cp == 36 or cp == 43 or (cp >= 60 and cp <= 62) or cp == 94 or cp == 96 or cp == 124 or cp == 126 {
+        return "Sm"
+    }
+    if (cp >= 33 and cp <= 47) or (cp >= 58 and cp <= 64) or (cp >= 91 and cp <= 95) or (cp >= 123 and cp <= 125) {
+        return "Po"
+    }
+    if cp >= 128 { return "Lo" }
     return "Cn"
 }
 
-pub func is_printable(codePoint: int) -> bool {
-    return codePoint >= 32 and codePoint != 127
+pub func digit(cp: int, default_val: int) -> int {
+    if cp >= 48 and cp <= 57 { return cp - 48 }
+    return default_val
+}
+
+pub func is_printable(cp: int) -> bool {
+    if cp < 32 { return false }
+    if cp >= 127 and cp <= 159 { return false }
+    return true
+}
+
+pub func name(cp: int) -> string {
+    if cp >= 65 and cp <= 90 { return "LATIN CAPITAL LETTER" }
+    if cp >= 97 and cp <= 122 { return "LATIN SMALL LETTER" }
+    if cp >= 48 and cp <= 57 { return "DIGIT" }
+    if cp == 32 { return "SPACE" }
+    if cp == 10 { return "LINE FEED" }
+    return "UNICODE CODEPOINT " + string(cp)
 }

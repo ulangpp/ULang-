@@ -1,0 +1,190 @@
+{
+  "Main Entry Point": {
+    "prefix": "main",
+    "body": [
+      "func main() {",
+      "\t${1:println(\"Hello from ULang++!\")}",
+      "}"
+    ],
+    "description": "ULang++ application main() entry point"
+  },
+  "Kernel Main (Bare-Metal)": {
+    "prefix": "kmain",
+    "body": [
+      "use std.cpu",
+      "use std.mem",
+      "",
+      "func kernel_main() {",
+      "\tcpu.cli()",
+      "\tprintln(\"${1:Kernel booted!}\")",
+      "\t$0",
+      "\tloop {",
+      "\t\tcpu.hlt()",
+      "\t}",
+      "}"
+    ],
+    "description": "Bare-metal Multiboot kernel_main() entry point"
+  },
+  "UEFI Entry Point": {
+    "prefix": "efi",
+    "body": [
+      "use std.mem",
+      "",
+      "func efi_main(image: int, systable: int) -> int {",
+      "\t$0",
+      "\treturn 0",
+      "}"
+    ],
+    "description": "UEFI application efi_main() entry point"
+  },
+  "Function": {
+    "prefix": "func",
+    "body": [
+      "func ${1:name}(${2:params})${3: -> ${4:int}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a function"
+  },
+  "Public Function": {
+    "prefix": "pfunc",
+    "body": [
+      "pub func ${1:name}(${2:params})${3: -> ${4:int}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare an exported module function"
+  },
+  "Generic Function": {
+    "prefix": "gfunc",
+    "body": [
+      "func ${1:name}[${2:T}](${3:x: T}) -> ${4:T} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a generic monomorphized function"
+  },
+  "Destructor": {
+    "prefix": "dtor",
+    "body": [
+      "func ~${1:TypeName}(self: ${1:TypeName}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a block-scoped RAII destructor"
+  },
+  "Operator Overload": {
+    "prefix": "op",
+    "body": [
+      "func ${1:+}(a: ${2:Vec}, b: ${2:Vec}) -> ${2:Vec} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare an operator overload"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:int}",
+      "}"
+    ],
+    "description": "Declare a struct"
+  },
+  "Class": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name}${2: extends ${3:Base}} {",
+      "\t${4:field}: ${5:int}",
+      "",
+      "\tfunc ${6:method}(self: ${1:Name}) {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Declare a class"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Kind} {",
+      "\t${2:First}",
+      "\t${3:Second}",
+      "}"
+    ],
+    "description": "Declare an enum"
+  },
+  "Match Expression": {
+    "prefix": "match",
+    "body": [
+      "match ${1:value} {",
+      "\t${2:pattern} => {",
+      "\t\t$3",
+      "\t}",
+      "\t_ => {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Pattern matching block"
+  },
+  "Try Catch Finally": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (${2:e}: ${3:int}) {",
+      "\t$4",
+      "} finally {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Exception handling with typed catch and finally"
+  },
+  "Defer Cleanup": {
+    "prefix": "defer",
+    "body": [
+      "defer ${1:mem.free(ptr)}"
+    ],
+    "description": "Schedule cleanup expression on function return"
+  },
+  "Constexpr Constant": {
+    "prefix": "constexpr",
+    "body": [
+      "constexpr ${1:NAME} := ${2:0}"
+    ],
+    "description": "Compile-time constant"
+  },
+  "For Range Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:n} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Half-open range loop"
+  },
+  "Infinite Loop": {
+    "prefix": "loop",
+    "body": [
+      "loop {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Infinite loop"
+  },
+  "Use Module": {
+    "prefix": "use",
+    "body": [
+      "use std.${1|cpu,mem,idt,pic,pit,vga,serial,pci,keyboard,string,io,fs,json,crypto,math,os,env,time|}"
+    ],
+    "description": "Import standard library module"
+  },
+  "Print Line": {
+    "prefix": "pln",
+    "body": [
+      "println(${1:\"${2:message}\"})"
+    ],
+    "description": "Print line to stdout / VGA+COM1"
+  }
+}

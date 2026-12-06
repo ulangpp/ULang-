@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 25: Secure operations - constant-time compare, secure erase, memory safety.
 
 use std.crypto

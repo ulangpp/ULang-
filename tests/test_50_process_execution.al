@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 50: Process execution - exec, stdout/stderr capture simulation.
 
 // Note: These tests simulate process execution

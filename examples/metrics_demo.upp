@@ -1,13 +1,13 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ==============================================================================
-// Pawl Lang: Демонстрация Prometheus/OpenMetrics метрик для мониторинга
+// ULang++: Демонстрация Prometheus/OpenMetrics метрик для мониторинга
 // ==============================================================================
 
 use std.metrics
 
-println("=== Pawl Lang: Prometheus Metrics Demo ===")
+println("=== ULang++: Prometheus Metrics Demo ===")
 
 // 1. Создаем Counter (счетчик событий)
 requests := metrics.counter("api_requests_total", "Общее количество входящих API запросов")

@@ -1,16 +1,25 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/system.al - High-level Shell utilities, copying & directory trees (shutil analog)
+// std/system.upp - High-level Shell utilities, copying & directory trees
 
 use std.io
+use std.env
+use std.string
 
 pub func copy_file(src: string, dst: string) -> bool {
-    return io.copy_file(src, dst)
+    if not io.file_exists(src) {
+        return false
+    }
+    data := io.read_file(src)
+    return io.write_file(dst, data)
 }
 
 pub func move_file(src: string, dst: string) -> bool {
-    return io.move_file(src, dst)
+    if not copy_file(src, dst) {
+        return false
+    }
+    return io.delete_file(src)
 }
 
 pub func remove_file(path: string) -> bool {
@@ -26,5 +35,19 @@ pub func remove_tree(dir: string) -> bool {
 }
 
 pub func which(cmd: string) -> string {
-    return "/usr/bin/" + cmd
+    pathEnv := env.get_env("PATH")
+    if pathEnv == "" {
+        return ""
+    }
+    dirs := string.split(pathEnv, ";")
+    for i in 0..len(dirs) {
+        d := string.trim(dirs[i])
+        if d != "" {
+            cand := d + "\\" + cmd
+            if io.file_exists(cand) { return cand }
+            candExe := cand + ".exe"
+            if io.file_exists(candExe) { return candExe }
+        }
+    }
+    return ""
 }

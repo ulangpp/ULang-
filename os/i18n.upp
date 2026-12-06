@@ -1,0 +1,254 @@
+// Localization (en_US, ru_RU, uk_UA), Keyboard Layouts (US/RU/UA) & Calendar Timezones
+use std.string
+use bits
+use hw
+
+g_i18n_locale := 0      // 0=en_US, 1=ru_RU, 2=uk_UA
+g_i18n_tz_min := 120    // Default UTC+02:00 (EET/Kyiv)
+
+func i18n_init() {
+    g_i18n_locale = 0
+    g_i18n_tz_min = 120
+}
+
+func i18n_get_locale() -> int { return g_i18n_locale }
+func i18n_set_locale(loc: int) {
+    if loc < 0 or loc > 2 { loc = 0 }
+    g_i18n_locale = loc
+}
+func i18n_cycle_locale() -> int {
+    g_i18n_locale = (g_i18n_locale + 1) % 3
+    return g_i18n_locale
+}
+
+func i18n_locale_code() -> string {
+    if g_i18n_locale == 1 { return "ru_RU" }
+    if g_i18n_locale == 2 { return "uk_UA" }
+    return "en_US"
+}
+
+func i18n_locale_short() -> string {
+    if g_i18n_locale == 1 { return "RU" }
+    if g_i18n_locale == 2 { return "UK" }
+    return "EN"
+}
+
+func i18n_set_locale_str(spec: string) -> int {
+    s := string.lower(string.trim(spec))
+    if s == "en" or s == "en_us" or s == "english" { g_i18n_locale = 0
+    return 0 }
+    if s == "ru" or s == "ru_ru" or s == "russian" { g_i18n_locale = 1
+    return 0 }
+    if s == "uk" or s == "ua" or s == "uk_ua" or s == "ukrainian" { g_i18n_locale = 2
+    return 0 }
+    return -1
+}
+
+func i18n_set_keymap_str(spec: string) -> int {
+    s := string.lower(string.trim(spec))
+    if s == "us" or s == "en" or s == "qwerty" { hw_set_keymap(0)
+    return 0 }
+    if s == "ru" or s == "jcuken" { hw_set_keymap(1)
+    return 0 }
+    if s == "ua" or s == "uk" { hw_set_keymap(2)
+    return 0 }
+    return -1
+}
+
+// --- Timezone Engine ---
+func i18n_tz_offset_min() -> int { return g_i18n_tz_min }
+
+func i18n_tz_name() -> string {
+    if g_i18n_tz_min == 0    { return "UTC+0" }
+    if g_i18n_tz_min == 60   { return "CET+1" }
+    if g_i18n_tz_min == 120  { return "EET+2" }
+    if g_i18n_tz_min == 180  { return "MSK+3" }
+    if g_i18n_tz_min == 240  { return "GST+4" }
+    if g_i18n_tz_min == 330  { return "IST+5:30" }
+    if g_i18n_tz_min == 540  { return "JST+9" }
+    if g_i18n_tz_min == -300 { return "EST-5" }
+    if g_i18n_tz_min == -480 { return "PST-8" }
+    sign := "+"
+    m := g_i18n_tz_min
+    if m < 0 { sign = "-"
+    m = -m }
+    h := m / 60
+    rm := m % 60
+    if rm == 0 { return "UTC" + sign + string(h) }
+    return "UTC" + sign + string(h) + ":" + hw_two_digits(rm)
+}
+
+func i18n_set_tz_str(spec: string) -> int {
+    s := string.upper(string.trim(spec))
+    if s == "UTC" or s == "GMT" or s == "UTC+0" or s == "0" { g_i18n_tz_min = 0
+    return 0 }
+    if s == "CET" or s == "BERLIN" or s == "EUROPE/BERLIN" { g_i18n_tz_min = 60
+    return 0 }
+    if s == "EET" or s == "KYIV" or s == "KIEV" or s == "EUROPE/KYIV" { g_i18n_tz_min = 120
+    return 0 }
+    if s == "MSK" or s == "MOSCOW" or s == "EUROPE/MOSCOW" { g_i18n_tz_min = 180
+    return 0 }
+    if s == "GST" or s == "DUBAI" { g_i18n_tz_min = 240
+    return 0 }
+    if s == "IST" or s == "INDIA" { g_i18n_tz_min = 330
+    return 0 }
+    if s == "JST" or s == "TOKYO" or s == "ASIA/TOKYO" { g_i18n_tz_min = 540
+    return 0 }
+    if s == "EST" or s == "NY" or s == "AMERICA/NEW_YORK" { g_i18n_tz_min = -300
+    return 0 }
+    if s == "PST" or s == "LA" or s == "AMERICA/LOS_ANGELES" { g_i18n_tz_min = -480
+    return 0 }
+
+    // Parse UTC+H / UTC-H / +H / -H
+    num_s := s
+    if string.starts_with(num_s, "UTC") {
+        num_s = string.substring(num_s, 3, string.length(num_s) - 3)
+    }
+    if string.length(num_s) > 0 {
+        h := int(num_s)
+        if h >= -12 and h <= 14 {
+            g_i18n_tz_min = h * 60
+            return 0
+        }
+    }
+    return -1
+}
+
+func i18n_days_in_month(yr: int, mon: int) -> int {
+    if mon == 2 {
+        if (yr % 4 == 0 and yr % 100 != 0) or (yr % 400 == 0) { return 29 }
+        return 28
+    }
+    if mon == 4 or mon == 6 or mon == 9 or mon == 11 { return 30 }
+    return 31
+}
+
+func i18n_local_datetime_full(hm_only: int) -> string {
+    hw_rtc_wait_ready()
+    sec := hw_rtc_read(0)
+    min := hw_rtc_read(2)
+    hr  := hw_rtc_read(4)
+    day := hw_rtc_read(7)
+    mon := hw_rtc_read(8)
+    yr  := hw_rtc_read(9)
+    regb := hw_rtc_read(11)
+    if bits_test(regb, 2) == 0 {
+        sec = hw_bcd(sec)
+        min = hw_bcd(min)
+        hr  = hw_bcd(bits_and(hr, 127))
+        day = hw_bcd(day)
+        mon = hw_bcd(mon)
+        yr  = hw_bcd(yr)
+    }
+    full_yr := 2000 + yr
+
+    // Apply timezone minute offset with calendar carry
+    tot_min := hr * 60 + min + g_i18n_tz_min
+    while tot_min < 0 {
+        tot_min = tot_min + 1440
+        day = day - 1
+        if day < 1 {
+            mon = mon - 1
+            if mon < 1 { mon = 12
+            full_yr = full_yr - 1 }
+            day = i18n_days_in_month(full_yr, mon)
+        }
+    }
+    while tot_min >= 1440 {
+        tot_min = tot_min - 1440
+        day = day + 1
+        dim := i18n_days_in_month(full_yr, mon)
+        if day > dim {
+            day = 1
+            mon = mon + 1
+            if mon > 12 { mon = 1
+            full_yr = full_yr + 1 }
+        }
+    }
+    l_hr := tot_min / 60
+    l_min := tot_min % 60
+    if hm_only != 0 {
+        return hw_two_digits(l_hr) + ":" + hw_two_digits(l_min)
+    }
+    return string(full_yr) + "-" + hw_two_digits(mon) + "-" + hw_two_digits(day) +
+           " " + hw_two_digits(l_hr) + ":" + hw_two_digits(l_min) + ":" + hw_two_digits(sec) + " " + i18n_tz_name()
+}
+
+func i18n_local_datetime() -> string { return i18n_local_datetime_full(0) }
+func i18n_local_time_hm() -> string { return i18n_local_datetime_full(1) }
+
+// --- Multilingual UI Dictionary (EN / RU / UK) ---
+func i18n_tr(key: string) -> string {
+    l := g_i18n_locale
+    if key == "start" {
+        if l == 1 { return "Пуск" }
+        if l == 2 { return "Пуск" }
+        return "Start"
+    }
+    if key == "browser" {
+        if l == 1 { return "Браузер (Web)" }
+        if l == 2 { return "Браузер (Web)" }
+        return "Web Browser"
+    }
+    if key == "terminal" {
+        if l == 1 { return "Терминал" }
+        if l == 2 { return "Термінал" }
+        return "Terminal"
+    }
+    if key == "files" {
+        if l == 1 { return "Файлы" }
+        if l == 2 { return "Файли" }
+        return "File Manager"
+    }
+    if key == "sysmon" {
+        if l == 1 { return "Система и OOM" }
+        if l == 2 { return "Система та OOM" }
+        return "System Monitor"
+    }
+    if key == "settings" {
+        if l == 1 { return "Настройки" }
+        if l == 2 { return "Налаштування" }
+        return "Settings"
+    }
+    if key == "exit_cli" {
+        if l == 1 { return "Выход в консоль" }
+        if l == 2 { return "Вихід у консоль" }
+        return "Exit to Shell"
+    }
+    if key == "shutdown" {
+        if l == 1 { return "Выключение" }
+        if l == 2 { return "Вимкнення" }
+        return "Shut Down"
+    }
+    if key == "lang_name" {
+        if l == 1 { return "Русский (ru_RU)" }
+        if l == 2 { return "Українська (uk_UA)" }
+        return "English (en_US)"
+    }
+    if key == "welcome" {
+        if l == 1 { return "Добро пожаловать в ULangOS" }
+        if l == 2 { return "Ласкаво просимо до ULangOS" }
+        return "Welcome to ULangOS"
+    }
+    if key == "locale_lbl" {
+        if l == 1 { return "Язык интерфейса" }
+        if l == 2 { return "Мова інтерфейсу" }
+        return "UI Language"
+    }
+    if key == "keymap_lbl" {
+        if l == 1 { return "Раскладка клавиатуры" }
+        if l == 2 { return "Розкладка клавіатури" }
+        return "Keyboard Layout"
+    }
+    if key == "tz_lbl" {
+        if l == 1 { return "Часовой пояс" }
+        if l == 2 { return "Часовий пояс" }
+        return "Timezone"
+    }
+    if key == "res_lbl" {
+        if l == 1 { return "Разрешение экрана" }
+        if l == 2 { return "Роздільна здатність" }
+        return "Resolution"
+    }
+    return key
+}

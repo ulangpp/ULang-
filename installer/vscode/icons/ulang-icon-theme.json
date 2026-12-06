@@ -1,0 +1,14 @@
+{
+  "iconDefinitions": {
+    "ulang-file": {
+      "iconPath": "./ulang-file.png"
+    }
+  },
+  "fileExtensions": {
+    "upp": "ulang-file",
+    "al": "ulang-file"
+  },
+  "languageIds": {
+    "ulang": "ulang-file"
+  }
+}

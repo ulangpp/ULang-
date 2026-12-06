@@ -1,0 +1,277 @@
+// ATA/IDE PIO Disk Driver (Primary & Secondary Channels, LBA28)
+use std.mem
+use std.cpu
+use std.string
+use bits
+
+// Drive info table: 4 drives * 64 bytes each
+//   +0  (u64): present (0 = none, 1 = ATA HDD, 2 = ATAPI CDROM)
+//   +8  (u64): total_sectors (512B sectors)
+//   +16 (48B): model string (null-terminated)
+g_ata_table := 0
+g_ata_id_buf := 0
+
+func ata_io_base(drv: int) -> int {
+    if drv < 2 { return 496 }
+    return 368
+}
+
+func ata_ctrl_base(drv: int) -> int {
+    if drv < 2 { return 1014 }
+    return 886
+}
+
+func ata_is_slave(drv: int) -> int {
+    return drv % 2
+}
+
+func ata_400ns(ctrl: int) {
+    cpu.in8(ctrl)
+    cpu.in8(ctrl)
+    cpu.in8(ctrl)
+    cpu.in8(ctrl)
+}
+
+func ata_wait_not_busy(base: int) -> int {
+    g := 0
+    while g < 200000 {
+        st := cpu.in8(base + 7)
+        if bits_test(st, 7) == 0 {
+            return st
+        }
+        g = g + 1
+    }
+    return 255
+}
+
+func ata_wait_drq(base: int) -> int {
+    g := 0
+    while g < 200000 {
+        st := cpu.in8(base + 7)
+        if bits_test(st, 0) != 0 {
+            return -1 // ERR bit
+        }
+        if bits_test(st, 7) == 0 and bits_test(st, 3) != 0 {
+            return 0
+        }
+        g = g + 1
+    }
+    return -1
+}
+
+func ata_probe_drive(drv: int) {
+    base := ata_io_base(drv)
+    ctrl := ata_ctrl_base(drv)
+    slave := ata_is_slave(drv)
+    entry := g_ata_table + drv * 64
+
+    mem.write_u64(entry, 0, 0)
+    mem.write_u64(entry, 0, 8)
+    bits_write_str(entry, 16, "", 48)
+
+    // Floating bus check
+    if cpu.in8(base + 7) == 255 {
+        return
+    }
+
+    // Select drive
+    sel := 160
+    if slave != 0 { sel = 176 }
+    cpu.out8(base + 6, sel)
+    ata_400ns(ctrl)
+
+    cpu.out8(base + 2, 0)
+    cpu.out8(base + 3, 0)
+    cpu.out8(base + 4, 0)
+    cpu.out8(base + 5, 0)
+    cpu.out8(base + 7, 236) // IDENTIFY
+    ata_400ns(ctrl)
+
+    st := cpu.in8(base + 7)
+    if st == 0 {
+        return
+    }
+
+    // Wait for BSY clear
+    g := 0
+    while g < 100000 {
+        st = cpu.in8(base + 7)
+        if bits_test(st, 7) == 0 {
+            break
+        }
+        g = g + 1
+    }
+
+    mid := cpu.in8(base + 4)
+    hi  := cpu.in8(base + 5)
+    if mid == 20 and hi == 235 {
+        mem.write_u64(entry, 2, 0) // ATAPI CD-ROM
+        bits_write_str(entry, 16, "ATAPI CD-ROM Drive", 48)
+        return
+    }
+    if mid != 0 or hi != 0 {
+        return
+    }
+
+    if ata_wait_drq(base) != 0 {
+        return
+    }
+
+    // Read 256 words (512 bytes)
+    i := 0
+    while i < 256 {
+        w := cpu.in16(base)
+        mem.write_u16(g_ata_id_buf, w, i * 2)
+        i = i + 1
+    }
+
+    // Extract LBA28 sectors from words 60..61
+    lo := mem.read_u16(g_ata_id_buf, 60 * 2)
+    hi_s := mem.read_u16(g_ata_id_buf, 61 * 2)
+    sectors := lo + (hi_s << 16)
+
+    // Extract model string from words 27..46 (byte-swapped)
+    model := ""
+    widx := 27
+    while widx <= 46 {
+        w := mem.read_u16(g_ata_id_buf, widx * 2)
+        c1 := (w >> 8) % 256
+        c2 := w % 256
+        if c1 >= 32 and c1 < 127 { model = model + string.from_code_point(c1) }
+        if c2 >= 32 and c2 < 127 { model = model + string.from_code_point(c2) }
+        widx = widx + 1
+    }
+    model = string.trim(model)
+    if string.length(model) == 0 {
+        model = "ATA Hard Disk"
+    }
+
+    mem.write_u64(entry, 1, 0)
+    mem.write_u64(entry, sectors, 8)
+    bits_write_str(entry, 16, model, 48)
+}
+
+func ata_init() {
+    g_ata_table = mem.alloc(4 * 64)
+    g_ata_id_buf = mem.alloc(512)
+    bits_mem_zero(g_ata_table, 4 * 64)
+    bits_mem_zero(g_ata_id_buf, 512)
+
+    d := 0
+    while d < 4 {
+        ata_probe_drive(d)
+        d = d + 1
+    }
+}
+
+func ata_drive_type(drv: int) -> int {
+    if drv < 0 or drv >= 4 or g_ata_table == 0 { return 0 }
+    return mem.read_u64(g_ata_table + drv * 64, 0)
+}
+
+func ata_drive_sectors(drv: int) -> int {
+    if drv < 0 or drv >= 4 or g_ata_table == 0 { return 0 }
+    return mem.read_u64(g_ata_table + drv * 64, 8)
+}
+
+func ata_drive_model(drv: int) -> string {
+    if drv < 0 or drv >= 4 or g_ata_table == 0 { return "" }
+    return bits_read_cstr(g_ata_table + drv * 64, 16, 48)
+}
+
+func ata_first_hdd() -> int {
+    d := 0
+    while d < 4 {
+        if ata_drive_type(d) == 1 and ata_drive_sectors(d) > 0 {
+            return d
+        }
+        d = d + 1
+    }
+    return -1
+}
+
+func ata_read_one(drv: int, lba: int, buf: int) -> int {
+    if ata_drive_type(drv) != 1 { return -1 }
+    base := ata_io_base(drv)
+    ctrl := ata_ctrl_base(drv)
+    slave := ata_is_slave(drv)
+
+    if ata_wait_not_busy(base) == 255 { return -1 }
+
+    head_bits := 224
+    if slave != 0 { head_bits = 240 }
+    cpu.out8(base + 6, head_bits + ((lba >> 24) % 16))
+    ata_400ns(ctrl)
+    cpu.out8(base + 1, 0)
+    cpu.out8(base + 2, 1)
+    cpu.out8(base + 3, lba % 256)
+    cpu.out8(base + 4, (lba >> 8) % 256)
+    cpu.out8(base + 5, (lba >> 16) % 256)
+    cpu.out8(base + 7, 32) // READ SECTORS
+
+    if ata_wait_drq(base) != 0 {
+        return -1
+    }
+    i := 0
+    while i < 256 {
+        w := cpu.in16(base)
+        mem.write_u16(buf, w, i * 2)
+        i = i + 1
+    }
+    return 0
+}
+
+func ata_write_one(drv: int, lba: int, buf: int) -> int {
+    if ata_drive_type(drv) != 1 { return -1 }
+    base := ata_io_base(drv)
+    ctrl := ata_ctrl_base(drv)
+    slave := ata_is_slave(drv)
+
+    if ata_wait_not_busy(base) == 255 { return -1 }
+
+    head_bits := 224
+    if slave != 0 { head_bits = 240 }
+    cpu.out8(base + 6, head_bits + ((lba >> 24) % 16))
+    ata_400ns(ctrl)
+    cpu.out8(base + 1, 0)
+    cpu.out8(base + 2, 1)
+    cpu.out8(base + 3, lba % 256)
+    cpu.out8(base + 4, (lba >> 8) % 256)
+    cpu.out8(base + 5, (lba >> 16) % 256)
+    cpu.out8(base + 7, 48) // WRITE SECTORS
+
+    if ata_wait_drq(base) != 0 {
+        return -1
+    }
+    i := 0
+    while i < 256 {
+        w := mem.read_u16(buf, i * 2)
+        cpu.out16(base, w)
+        i = i + 1
+    }
+    cpu.out8(base + 7, 231) // CACHE FLUSH
+    ata_wait_not_busy(base)
+    return 0
+}
+
+func ata_read_sectors(drv: int, lba: int, count: int, buf: int) -> int {
+    i := 0
+    while i < count {
+        if ata_read_one(drv, lba + i, buf + i * 512) != 0 {
+            return -1
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+func ata_write_sectors(drv: int, lba: int, count: int, buf: int) -> int {
+    i := 0
+    while i < count {
+        if ata_write_one(drv, lba + i, buf + i * 512) != 0 {
+            return -1
+        }
+        i = i + 1
+    }
+    return 0
+}

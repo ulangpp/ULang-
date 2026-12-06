@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "parser/parser.h"
@@ -437,7 +437,7 @@ void Parser::skipExpressionContinuation() {
 
 void Parser::consumeStatementEnd() {
     if (peekTokenIs(token::SEMICOLON)) {
-        reportAt(peekToken_, "remove the ';', statements end at the newline", "semicolons are not allowed in Pawl");
+        reportAt(peekToken_, "remove the ';', statements end at the newline", "semicolons are not allowed in ULang++");
         nextToken(); // cur = ';'
         nextToken(); // cur = token after ';'
         return;
@@ -2215,17 +2215,24 @@ std::shared_ptr<ast::TypeAnnotation> Parser::parseTypeAnnotationWithUnion(bool a
         if (peekTokenIs(token::LBRACKET)) {
             nextToken(); // '['
             typeStr += "[";
+            int depth = 1;
             nextToken();
-            while (!curTokenIs(token::RBRACKET) && !curTokenIs(token::EOF_TOKEN)) {
-                typeStr += curToken_.literal;
-                if (peekTokenIs(token::COMMA)) {
-                    nextToken();
-                    typeStr += ", ";
+            while (depth > 0 && !curTokenIs(token::EOF_TOKEN)) {
+                if (curTokenIs(token::LBRACKET)) {
+                    ++depth;
+                    typeStr += "[";
+                } else if (curTokenIs(token::RBRACKET)) {
+                    --depth;
+                    typeStr += "]";
+                    if (depth == 0) break;
+                } else {
+                    typeStr += curToken_.literal;
+                    if (peekTokenIs(token::COMMA)) {
+                        nextToken();
+                        typeStr += ", ";
+                    }
                 }
                 nextToken();
-            }
-            if (curTokenIs(token::RBRACKET)) {
-                typeStr += "]";
             }
         }
 

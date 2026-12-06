@@ -1,0 +1,1677 @@
+// Intel e1000 (82540EM) NIC Driver + Ethernet/ARP/IPv4/ICMP/UDP/DHCP/DNS/TCP Stack
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use console
+use fs
+
+g_net_present := 0
+g_net_mmio := 0
+g_net_pci_bus := 0
+g_net_pci_slot := 0
+g_net_pci_fn := 0
+g_net_mac_buf := 0
+
+g_net_rx_ring := 0
+g_net_rx_bufs := 0
+g_net_rx_cur := 0
+
+g_net_tx_ring := 0
+g_net_tx_bufs := 0
+g_net_tx_cur := 0
+
+g_net_frame_rx := 0
+g_net_frame_tx := 0
+g_net_pkt_tmp := 0
+
+// IPv4 config (host-order 32-bit ints)
+g_net_ip := 0
+g_net_mask := 0
+g_net_gw := 0
+g_net_dns := 0
+g_net_dhcp_ok := 0
+
+// ARP cache: 16 entries * 16 bytes: [ip:u32][used:u8][pad:1][mac:6B][pad:4]
+g_net_arp := 0
+g_net_ip_id := 1
+g_net_tcp_seq := 0
+g_net_tcp_ack := 0
+g_net_tx_cnt := 0
+g_net_rx_cnt := 0
+g_net_listen_port := 0
+g_net_last_dport := 0
+
+func net_get_ip() -> int { return g_net_ip }
+func net_get_mask() -> int { return g_net_mask }
+func net_get_gw() -> int { return g_net_gw }
+func net_get_dns() -> int { return g_net_dns }
+
+// EEPROM read for e1000
+func net_e1000_read_eeprom(addr: int) -> int {
+    mem.write_u32(g_net_mmio, 1 + (addr << 8), 20)
+    g := 0
+    while g < 20000 {
+        val := mem.read_u32(g_net_mmio, 20)
+        if bits_test(val, 4) != 0 {
+            return (val >> 16) % 65536
+        }
+        g = g + 1
+    }
+    return 0
+}
+
+func net_e1000_init() -> int {
+    found := hw_pci_find(32902, 4110)
+    if found == 0 { found = hw_pci_find(32902, 4111) }
+    if found == 0 { found = hw_pci_find(32902, 4307) }
+    if found == 0 {
+        return -1
+    }
+
+    g_net_pci_bus = (found >> 16) % 256
+    g_net_pci_slot = (found >> 8) % 256
+    g_net_pci_fn = found % 256
+
+    hw_pci_enable_bus_master(g_net_pci_bus, g_net_pci_slot, g_net_pci_fn)
+    bar0 := hw_pci_read32(g_net_pci_bus, g_net_pci_slot, g_net_pci_fn, 16)
+    if bits_test(bar0, 0) != 0 {
+        return -1 // I/O BAR unsupported
+    }
+    g_net_mmio = bits_and(bar0, 4294967280)
+    if g_net_mmio == 0 {
+        return -1
+    }
+
+    // Disable interrupts & reset device
+    mem.write_u32(g_net_mmio, 4294967295, 216)
+    ctrl := mem.read_u32(g_net_mmio, 0)
+    mem.write_u32(g_net_mmio, bits_set(ctrl, 26), 0)
+    hw_sleep_ms(15)
+    mem.write_u32(g_net_mmio, 4294967295, 216)
+
+    // Set Link Up + Auto-Speed Detection
+    ctrl2 := mem.read_u32(g_net_mmio, 0)
+    ctrl2 = bits_set(ctrl2, 5)  // ASDE
+    ctrl2 = bits_set(ctrl2, 6)  // SLU
+    ctrl2 = bits_clear(ctrl2, 3) // LRST
+    ctrl2 = bits_clear(ctrl2, 31) // PHY_RST
+    mem.write_u32(g_net_mmio, ctrl2, 0)
+    hw_sleep_ms(5)
+
+    // Read MAC from RAL0/RAH0 or EEPROM
+    ral := mem.read_u32(g_net_mmio, 21504)
+    rah := mem.read_u32(g_net_mmio, 21508)
+    if ral != 0 or (rah % 65536) != 0 {
+        mem.write_u8(g_net_mac_buf, ral % 256, 0)
+        mem.write_u8(g_net_mac_buf, (ral >> 8) % 256, 1)
+        mem.write_u8(g_net_mac_buf, (ral >> 16) % 256, 2)
+        mem.write_u8(g_net_mac_buf, (ral >> 24) % 256, 3)
+        mem.write_u8(g_net_mac_buf, rah % 256, 4)
+        mem.write_u8(g_net_mac_buf, (rah >> 8) % 256, 5)
+    } else {
+        w0 := net_e1000_read_eeprom(0)
+        w1 := net_e1000_read_eeprom(1)
+        w2 := net_e1000_read_eeprom(2)
+        mem.write_u8(g_net_mac_buf, w0 % 256, 0)
+        mem.write_u8(g_net_mac_buf, (w0 >> 8) % 256, 1)
+        mem.write_u8(g_net_mac_buf, w1 % 256, 2)
+        mem.write_u8(g_net_mac_buf, (w1 >> 8) % 256, 3)
+        mem.write_u8(g_net_mac_buf, w2 % 256, 4)
+        mem.write_u8(g_net_mac_buf, (w2 >> 8) % 256, 5)
+        // Program RAL0/RAH0
+        ral_v := mem.read_u32(g_net_mac_buf, 0)
+        rah_v := mem.read_u16(g_net_mac_buf, 4) + 2147483648
+        mem.write_u32(g_net_mmio, ral_v, 21504)
+        mem.write_u32(g_net_mmio, rah_v, 21508)
+    }
+
+    // Clear Multicast Table Array
+    i := 0
+    while i < 128 {
+        mem.write_u32(g_net_mmio, 0, 20992 + i * 4)
+        i = i + 1
+    }
+
+    // Setup RX ring (32 descriptors * 16 bytes)
+    g_net_rx_ring = mem.alloc(32 * 16)
+    g_net_rx_bufs = mem.alloc(32 * 2048)
+    bits_mem_zero(g_net_rx_ring, 32 * 16)
+    bits_mem_zero(g_net_rx_bufs, 32 * 2048)
+    i = 0
+    while i < 32 {
+        d := g_net_rx_ring + i * 16
+        mem.write_u64(d, g_net_rx_bufs + i * 2048, 0)
+        mem.write_u64(d, 0, 8)
+        i = i + 1
+    }
+    g_net_rx_cur = 0
+    mem.write_u32(g_net_mmio, g_net_rx_ring % 4294967296, 10240) // RDBAL
+    mem.write_u32(g_net_mmio, 0, 10244)                           // RDBAH
+    mem.write_u32(g_net_mmio, 32 * 16, 10248)                     // RDLEN
+    mem.write_u32(g_net_mmio, 0, 10256)                           // RDH
+    mem.write_u32(g_net_mmio, 31, 10264)                          // RDT
+    // RCTL: EN(1) | SBP(2) | UPE(3) | MPE(4) | BAM(15) | SECRC(26)
+    mem.write_u32(g_net_mmio, 67141662, 256)
+
+    // Setup TX ring (16 descriptors * 16 bytes)
+    g_net_tx_ring = mem.alloc(16 * 16)
+    g_net_tx_bufs = mem.alloc(16 * 2048)
+    bits_mem_zero(g_net_tx_ring, 16 * 16)
+    bits_mem_zero(g_net_tx_bufs, 16 * 2048)
+    i = 0
+    while i < 16 {
+        d := g_net_tx_ring + i * 16
+        mem.write_u64(d, g_net_tx_bufs + i * 2048, 0)
+        mem.write_u8(d, 1, 12) // DD=1 initially free
+        i = i + 1
+    }
+    g_net_tx_cur = 0
+    mem.write_u32(g_net_mmio, g_net_tx_ring % 4294967296, 14336) // TDBAL
+    mem.write_u32(g_net_mmio, 0, 14340)                           // TDBAH
+    mem.write_u32(g_net_mmio, 16 * 16, 14344)                     // TDLEN
+    mem.write_u32(g_net_mmio, 0, 14352)                           // TDH
+    mem.write_u32(g_net_mmio, 0, 14360)                           // TDT
+    // TCTL: EN | PSP | CT(0x10<<4) | COLD(0x40<<12)
+    mem.write_u32(g_net_mmio, 262410, 1024)
+    // TIPG
+    mem.write_u32(g_net_mmio, 10 + (8 << 10) + (6 << 20), 1040)
+
+    g_net_present = 1
+    return 0
+}
+
+func net_init() {
+    g_net_present = 0
+    g_net_mmio = 0
+    g_net_mac_buf = mem.alloc(8)
+    bits_mem_zero(g_net_mac_buf, 8)
+    g_net_frame_rx = mem.alloc(2048)
+    g_net_frame_tx = mem.alloc(2048)
+    g_net_pkt_tmp = mem.alloc(2048)
+    g_net_arp = mem.alloc(16 * 16)
+    bits_mem_zero(g_net_arp, 16 * 16)
+
+    // Default static fallback (QEMU SLIRP network)
+    g_net_ip = bits_ip_make(10, 0, 2, 15)
+    g_net_mask = bits_ip_make(255, 255, 255, 0)
+    g_net_gw = bits_ip_make(10, 0, 2, 2)
+    g_net_dns = bits_ip_make(10, 0, 2, 3)
+    g_net_dhcp_ok = 0
+    g_net_ip_id = 1
+    g_net_tx_cnt = 0
+    g_net_rx_cnt = 0
+
+    net_e1000_init()
+}
+
+func net_is_present() -> int {
+    return g_net_present
+}
+
+func net_link_up() -> int {
+    if g_net_present == 0 { return 0 }
+    st := mem.read_u32(g_net_mmio, 8)
+    return bits_test(st, 1)
+}
+
+func net_mac_string() -> string {
+    if g_net_present == 0 { return "00:00:00:00:00:00" }
+    return bits_mac_str(g_net_mac_buf, 0)
+}
+
+func net_send_raw(buf: int, length: int) -> int {
+    if g_net_present == 0 or length <= 0 or length > 1518 {
+        return -1
+    }
+    tx_idx := g_net_tx_cur
+    tx_buf := g_net_tx_bufs + tx_idx * 2048
+    bits_mem_copy(tx_buf, buf, length)
+    if length < 60 {
+        bits_mem_zero(tx_buf + length, 60 - length)
+        length = 60
+    }
+
+    d := g_net_tx_ring + tx_idx * 16
+    mem.write_u64(d, tx_buf, 0)
+    mem.write_u16(d, length, 8)
+    mem.write_u8(d, 0, 10)    // cso
+    mem.write_u8(d, 11, 11) // cmd: EOP(1) | IFCS(2) | RS(8)
+    mem.write_u8(d, 0, 12)    // status = 0
+    mem.write_u8(d, 0, 13)    // css
+    mem.write_u16(d, 0, 14)   // special
+    cpu.mfence()
+
+    g_net_tx_cur = (tx_idx + 1) % 16
+    mem.write_u32(g_net_mmio, g_net_tx_cur, 14360) // TDT
+
+    g := 0
+    while g < 100000 {
+        st := mem.read_u8(d, 12)
+        if bits_test(st, 0) != 0 {
+            g_net_tx_cnt = g_net_tx_cnt + 1
+            return 0
+        }
+        g = g + 1
+    }
+    return -1
+}
+
+func net_poll_raw(out_buf: int) -> int {
+    if g_net_present == 0 { return 0 }
+    d := g_net_rx_ring + g_net_rx_cur * 16
+    cpu.mfence()
+    st := mem.read_u8(d, 12)
+    if bits_test(st, 0) == 0 {
+        return 0
+    }
+    length := mem.read_u16(d, 8)
+    if length > 2048 { length = 2048 }
+    rx_buf := g_net_rx_bufs + g_net_rx_cur * 2048
+    bits_mem_copy(out_buf, rx_buf, length)
+
+    // Reset descriptor and advance RDT
+    mem.write_u8(d, 0, 12)
+    mem.write_u16(d, 0, 8)
+    cpu.mfence()
+    mem.write_u32(g_net_mmio, g_net_rx_cur, 10264) // RDT
+    g_net_rx_cur = (g_net_rx_cur + 1) % 32
+    g_net_rx_cnt = g_net_rx_cnt + 1
+    return length
+}
+
+func net_checksum(ptr: int, length: int) -> int {
+    sum := 0
+    i := 0
+    while i + 1 < length {
+        w := bits_read_u16_be(ptr, i)
+        sum = sum + w
+        i = i + 2
+    }
+    if i < length {
+        sum = sum + (mem.read_u8(ptr, i) << 8)
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum % 65536) + (sum >> 16)
+    }
+    return 65535 - sum
+}
+
+func net_write_eth(buf: int, dst_mac: int, ethertype: int) {
+    if dst_mac == 0 {
+        // Broadcast FF:FF:FF:FF:FF:FF
+        i := 0
+        while i < 6 {
+            mem.write_u8(buf, 255, i)
+            i = i + 1
+        }
+    } else {
+        bits_mem_copy(buf, dst_mac, 6)
+    }
+    bits_mem_copy(buf + 6, g_net_mac_buf, 6)
+    bits_write_u16_be(buf, 12, ethertype)
+}
+
+// ARP Cache
+func net_arp_put(ip: int, mac_ptr: int) {
+    if ip == 0 { return }
+    // Update existing
+    i := 0
+    while i < 16 {
+        e := g_net_arp + i * 16
+        if mem.read_u8(e, 4) != 0 and mem.read_u32(e, 0) == ip {
+            bits_mem_copy(e + 6, mac_ptr, 6)
+            return
+        }
+        i = i + 1
+    }
+    // Find free slot
+    i = 0
+    while i < 16 {
+        e := g_net_arp + i * 16
+        if mem.read_u8(e, 4) == 0 {
+            mem.write_u32(e, ip, 0)
+            mem.write_u8(e, 1, 4)
+            bits_mem_copy(e + 6, mac_ptr, 6)
+            return
+        }
+        i = i + 1
+    }
+    // Overwrite slot 0
+    mem.write_u32(g_net_arp, ip, 0)
+    mem.write_u8(g_net_arp, 1, 4)
+    bits_mem_copy(g_net_arp + 6, mac_ptr, 6)
+}
+
+func net_arp_lookup(ip: int, out_mac: int) -> int {
+    i := 0
+    while i < 16 {
+        e := g_net_arp + i * 16
+        if mem.read_u8(e, 4) != 0 and mem.read_u32(e, 0) == ip {
+            bits_mem_copy(out_mac, e + 6, 6)
+            return 0
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func net_send_arp_reply(target_ip: int, target_mac: int) {
+    txf := g_net_frame_tx
+    net_write_eth(txf, target_mac, 2054)
+    arp := txf + 14
+    bits_write_u16_be(arp, 0, 1)      // HTYPE Ethernet
+    bits_write_u16_be(arp, 2, 2048) // PTYPE IPv4
+    mem.write_u8(arp, 6, 4)           // HLEN
+    mem.write_u8(arp, 4, 5)           // PLEN
+    bits_write_u16_be(arp, 6, 2)      // OPER Reply
+    bits_mem_copy(arp + 8, g_net_mac_buf, 6)
+    bits_write_u32_be(arp, 14, g_net_ip)
+    bits_mem_copy(arp + 18, target_mac, 6)
+    bits_write_u32_be(arp, 24, target_ip)
+    net_send_raw(txf, 42)
+}
+
+func net_send_arp_request(target_ip: int) {
+    txf := g_net_frame_tx
+    net_write_eth(txf, 0, 2054)
+    arp := txf + 14
+    bits_write_u16_be(arp, 0, 1)
+    bits_write_u16_be(arp, 2, 2048)
+    mem.write_u8(arp, 6, 4)
+    mem.write_u8(arp, 4, 5)
+    bits_write_u16_be(arp, 6, 1) // Request
+    bits_mem_copy(arp + 8, g_net_mac_buf, 6)
+    bits_write_u32_be(arp, 14, g_net_ip)
+    bits_mem_zero(arp + 18, 6)
+    bits_write_u32_be(arp, 24, target_ip)
+    net_send_raw(txf, 42)
+}
+
+func net_send_ip(dst_mac: int, proto: int, src_ip: int, dst_ip: int, payload_ptr: int, payload_len: int) -> int {
+    txf := g_net_frame_tx
+    net_write_eth(txf, dst_mac, 2048)
+    ip := txf + 14
+    bits_mem_zero(ip, 20)
+    mem.write_u8(ip, 69, 0)
+    mem.write_u8(ip, 0, 1)
+    bits_write_u16_be(ip, 2, 20 + payload_len)
+    bits_write_u16_be(ip, 4, g_net_ip_id % 65536)
+    g_net_ip_id = g_net_ip_id + 1
+    bits_write_u16_be(ip, 6, 16384) // DF
+    mem.write_u8(ip, 64, 8)          // TTL
+    mem.write_u8(ip, proto, 9)
+    bits_write_u32_be(ip, 12, src_ip)
+    bits_write_u32_be(ip, 16, dst_ip)
+    csum := net_checksum(ip, 20)
+    bits_write_u16_be(ip, 10, csum)
+    if payload_len > 0 {
+        bits_mem_copy(ip + 20, payload_ptr, payload_len)
+    }
+    return net_send_raw(txf, 14 + 20 + payload_len)
+}
+
+// Process a single received frame for background ARP & ICMP Echo Request handling
+func net_handle_background(rx: int, rx_len: int) {
+    if rx_len < 14 { return }
+    eth_type := bits_read_u16_be(rx, 12)
+    if eth_type == 2054 and rx_len >= 42 {
+        arp := rx + 14
+        oper := bits_read_u16_be(arp, 6)
+        spa := bits_read_u32_be(arp, 14)
+        tpa := bits_read_u32_be(arp, 24)
+        net_arp_put(spa, arp + 8)
+        if oper == 1 and g_net_ip != 0 and tpa == g_net_ip {
+            net_send_arp_reply(spa, arp + 8)
+        }
+        return
+    }
+    if eth_type == 2048 and rx_len >= 34 {
+        ip := rx + 14
+        ihl := (mem.read_u8(ip, 0) % 16) * 4
+        if ihl < 20 { return }
+        proto := mem.read_u8(ip, 9)
+        src_ip := bits_read_u32_be(ip, 12)
+        dst_ip := bits_read_u32_be(ip, 16)
+        net_arp_put(src_ip, rx + 6)
+        if proto == 1 and g_net_ip != 0 and dst_ip == g_net_ip {
+            tot_len := bits_read_u16_be(ip, 2)
+            icmp := ip + ihl
+            icmp_len := tot_len - ihl
+            if icmp_len >= 8 and mem.read_u8(icmp, 0) == 8 {
+                // ICMP Echo Request -> Reply
+                bits_mem_copy(g_net_pkt_tmp, icmp, icmp_len)
+                mem.write_u8(g_net_pkt_tmp, 0, 0) // Echo Reply
+                bits_write_u16_be(g_net_pkt_tmp, 2, 0)
+                csum := net_checksum(g_net_pkt_tmp, icmp_len)
+                bits_write_u16_be(g_net_pkt_tmp, 2, csum)
+                net_send_ip(rx + 6, 1, g_net_ip, src_ip, g_net_pkt_tmp, icmp_len)
+            }
+        }
+    }
+}
+
+func net_next_hop(dst_ip: int) -> int {
+    if bits_and(dst_ip, g_net_mask) == bits_and(g_net_ip, g_net_mask) {
+        return dst_ip
+    }
+    return g_net_gw
+}
+
+func net_arp_resolve(dst_ip: int, out_mac: int) -> int {
+    if g_net_present == 0 { return -1 }
+    if dst_ip == 4294967295 {
+        i := 0
+        while i < 6 {
+            mem.write_u8(out_mac, 255, i)
+            i = i + 1
+        }
+        return 0
+    }
+    hop := net_next_hop(dst_ip)
+    if net_arp_lookup(hop, out_mac) == 0 {
+        return 0
+    }
+    attempt := 0
+    while attempt < 3 {
+        net_send_arp_request(hop)
+        t0 := hw_uptime_ms()
+        while hw_uptime_ms() - t0 < 500 {
+            n := net_poll_raw(g_net_frame_rx)
+            if n > 0 {
+                net_handle_background(g_net_frame_rx, n)
+                if net_arp_lookup(hop, out_mac) == 0 {
+                    return 0
+                }
+            } else {
+                cpu.pause()
+            }
+        }
+        attempt = attempt + 1
+    }
+    return -1
+}
+
+// Ping IPv4 address (count <= 0 means continuous until Esc/Ctrl+C)
+func net_ping(dst_ip: int, count: int) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 network adapter detected.")
+        return
+    }
+    mac := mem.alloc(8)
+    con_println("PING " + bits_ip_str(dst_ip) + " 32 bytes of data:")
+    if net_arp_resolve(dst_ip, mac) != 0 {
+        mem.free(mac)
+        con_println_err("ARP failed: host/gateway unreachable.")
+        return
+    }
+
+    sent := 0
+    recv := 0
+    min_rtt := 999999
+    max_rtt := 0
+    sum_rtt := 0
+    seq := 1
+    aborted := 0
+    while (count <= 0 or seq <= count) and aborted == 0 {
+        icmp := g_net_pkt_tmp
+        bits_mem_zero(icmp, 40)
+        mem.write_u8(icmp, 8, 0)        // Echo Request
+        mem.write_u8(icmp, 0, 1)        // Code 0
+        bits_write_u16_be(icmp, 4, 4919)
+        bits_write_u16_be(icmp, 6, seq % 65536)
+        // 32-byte payload
+        i := 0
+        while i < 32 {
+            mem.write_u8(icmp, 65 + (i % 26), 8 + i)
+            i = i + 1
+        }
+        cs := net_checksum(icmp, 40)
+        bits_write_u16_be(icmp, 2, cs)
+
+        t_send := hw_uptime_ms()
+        net_send_ip(mac, 1, g_net_ip, dst_ip, icmp, 40)
+        sent = sent + 1
+
+        got := 0
+        while hw_uptime_ms() - t_send < 1500 {
+            k := hw_poll_key()
+            if k == 27 or k == 303 {
+                aborted = 1
+                break
+            }
+            n := net_poll_raw(g_net_frame_rx)
+            if n > 0 {
+                net_handle_background(g_net_frame_rx, n)
+                if n >= 42 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                    ip := g_net_frame_rx + 14
+                    ihl := (mem.read_u8(ip, 0) % 16) * 4
+                    proto := mem.read_u8(ip, 9)
+                    src := bits_read_u32_be(ip, 12)
+                    if proto == 1 and src == dst_ip and n >= 14 + ihl + 8 {
+                        ic := ip + ihl
+                        if mem.read_u8(ic, 0) == 0 and bits_read_u16_be(ic, 4) == 4919 and bits_read_u16_be(ic, 6) == (seq % 65536) {
+                            rtt := hw_uptime_ms() - t_send
+                            ttl := mem.read_u8(ip, 8)
+                            con_println_ok("  Reply from " + bits_ip_str(dst_ip) + ": bytes=32 icmp_seq=" + string(seq) + " time=" + string(rtt) + "ms TTL=" + string(ttl))
+                            recv = recv + 1
+                            sum_rtt = sum_rtt + rtt
+                            if rtt < min_rtt { min_rtt = rtt }
+                            if rtt > max_rtt { max_rtt = rtt }
+                            got = 1
+                            break
+                        }
+                    }
+                }
+            } else {
+                cpu.pause()
+            }
+        }
+        if got == 0 and aborted == 0 {
+            con_println_err("  Request timed out (icmp_seq=" + string(seq) + ").")
+        }
+        if (count <= 0 or seq < count) and aborted == 0 {
+            hw_sleep_ms(300)
+        }
+        seq = seq + 1
+    }
+    mem.free(mac)
+    con_println("Packets: Sent=" + string(sent) + ", Received=" + string(recv) + ", Lost=" + string(sent - recv))
+    if recv > 0 {
+        avg := sum_rtt / recv
+        con_println("RTT min/avg/max = " + string(min_rtt) + "/" + string(avg) + "/" + string(max_rtt) + " ms")
+    }
+}
+
+func net_arping(dst_ip: int) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 network adapter detected.")
+        return
+    }
+    mac := mem.alloc(8)
+    t0 := hw_uptime_ms()
+    net_send_arp_request(dst_ip)
+    got := 0
+    while hw_uptime_ms() - t0 < 1500 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if net_arp_lookup(dst_ip, mac) == 0 {
+                rtt := hw_uptime_ms() - t0
+                con_println_ok("Unicast reply from " + bits_ip_str(dst_ip) + " [" + bits_mac_str(mac, 0) + "] " + string(rtt) + "ms")
+                got = 1
+                break
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+    mem.free(mac)
+    if got == 0 {
+        con_println_err("ARPING: no reply from " + bits_ip_str(dst_ip))
+    }
+}
+
+func net_send_udp(dst_mac: int, src_ip: int, dst_ip: int, ports: int, data_ptr: int, data_len: int) -> int {
+    udp := g_net_pkt_tmp
+    sport := (ports >> 16) % 65536
+    dport := ports % 65536
+    bits_write_u16_be(udp, 0, sport)
+    bits_write_u16_be(udp, 2, dport)
+    bits_write_u16_be(udp, 4, 8 + data_len)
+    bits_write_u16_be(udp, 6, 0) // Checksum 0 (valid in IPv4 UDP)
+    if data_len > 0 {
+        bits_mem_copy(udp + 8, data_ptr, data_len)
+    }
+    return net_send_ip(dst_mac, 17, src_ip, dst_ip, udp, 8 + data_len)
+}
+
+func net_build_dhcp_pkt(pkt: int, msg_type: int, xid: int, req_ip: int, srv_ip: int) -> int {
+    bits_mem_zero(pkt, 320)
+    mem.write_u8(pkt, 1, 0)  // BOOTREQUEST
+    mem.write_u8(pkt, 1, 1)  // Ethernet
+    mem.write_u8(pkt, 6, 2)  // HLEN
+    mem.write_u8(pkt, 0, 3)  // HOPS
+    bits_write_u32_be(pkt, 4, xid)
+    bits_write_u16_be(pkt, 10, 32768) // Broadcast flag
+    bits_mem_copy(pkt + 28, g_net_mac_buf, 6)
+    // Magic cookie 99.130.83.99
+    mem.write_u8(pkt, 99, 236)
+    mem.write_u8(pkt, 130, 237)
+    mem.write_u8(pkt, 83, 238)
+    mem.write_u8(pkt, 99, 239)
+
+    opt := 240
+    // Option 53: DHCP Message Type
+    mem.write_u8(pkt, 53, opt)
+    mem.write_u8(pkt, 1, opt + 1)
+    mem.write_u8(pkt, msg_type, opt + 2)
+    opt = opt + 3
+
+    if msg_type == 3 and req_ip != 0 {
+        // Option 50: Requested IP
+        mem.write_u8(pkt, 50, opt)
+        mem.write_u8(pkt, 4, opt + 1)
+        bits_write_u32_be(pkt, opt + 2, req_ip)
+        opt = opt + 6
+        if srv_ip != 0 {
+            // Option 54: Server ID
+            mem.write_u8(pkt, 54, opt)
+            mem.write_u8(pkt, 4, opt + 1)
+            bits_write_u32_be(pkt, opt + 2, srv_ip)
+            opt = opt + 6
+        }
+    }
+
+    // Option 55: Parameter Request List (1=Mask, 3=Router, 6=DNS)
+    mem.write_u8(pkt, 55, opt)
+    mem.write_u8(pkt, 3, opt + 1)
+    mem.write_u8(pkt, 1, opt + 2)
+    mem.write_u8(pkt, 3, opt + 3)
+    mem.write_u8(pkt, 6, opt + 4)
+    opt = opt + 5
+
+    mem.write_u8(pkt, 255, opt) // End
+    return 300
+}
+
+func net_dhcp(quiet: int) -> int {
+    if g_net_present == 0 {
+        if quiet == 0 { con_println_err("No e1000 NIC detected.") }
+        return -1
+    }
+    bcast_mac := mem.alloc(8)
+    i := 0
+    while i < 6 { mem.write_u8(bcast_mac, 255, i)
+    i = i + 1 }
+    dhcp_buf := mem.alloc(360)
+
+    xid := 1431044097 + (hw_uptime_ms() % 65535)
+    if quiet == 0 { con_println("DHCP: sending DISCOVER...") }
+    pkt_len := net_build_dhcp_pkt(dhcp_buf, 1, xid, 0, 0)
+    net_send_udp(bcast_mac, 0, 4294967295, (68 << 16) + 67, dhcp_buf, pkt_len)
+
+    offered_ip := 0
+    server_ip := 0
+    got_offer := 0
+    t0 := hw_uptime_ms()
+    while hw_uptime_ms() - t0 < 2500 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 282 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                if mem.read_u8(ip, 9) == 17 and n >= 14 + ihl + 8 + 240 {
+                    udp := ip + ihl
+                    if bits_read_u16_be(udp, 0) == 67 and bits_read_u16_be(udp, 2) == 68 {
+                        dp := udp + 8
+                        if mem.read_u8(dp, 0) == 2 and bits_read_u32_be(dp, 4) == xid {
+                            offered_ip = bits_read_u32_be(dp, 16)
+                            server_ip = bits_read_u32_be(dp, 20)
+                            // Parse options for Server ID (54) & MsgType (53)
+                            msg_t := 0
+                            pos := 240
+                            max_pos := n - (14 + ihl + 8)
+                            while pos < max_pos {
+                                code := mem.read_u8(dp, pos)
+                                if code == 255 { break }
+                                if code == 0 {
+                                    pos = pos + 1
+                                } else {
+                                    if pos + 1 >= max_pos { break }
+                                    olen := mem.read_u8(dp, pos + 1)
+                                    if code == 53 and olen >= 1 { msg_t = mem.read_u8(dp, pos + 2) }
+                                    if code == 54 and olen >= 4 { server_ip = bits_read_u32_be(dp, pos + 2) }
+                                    pos = pos + 2 + olen
+                                }
+                            }
+                            if msg_t == 2 and offered_ip != 0 {
+                                got_offer = 1
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+
+    if got_offer == 0 {
+        mem.free(bcast_mac)
+        mem.free(dhcp_buf)
+        if quiet == 0 { con_println_err("DHCP: no OFFER received.") }
+        return -1
+    }
+
+    if quiet == 0 {
+        con_println("DHCP: OFFER " + bits_ip_str(offered_ip) + " from " + bits_ip_str(server_ip))
+    }
+
+    pkt_len = net_build_dhcp_pkt(dhcp_buf, 3, xid, offered_ip, server_ip)
+    net_send_udp(bcast_mac, 0, 4294967295, (68 << 16) + 67, dhcp_buf, pkt_len)
+
+    got_ack := 0
+    new_mask := bits_ip_make(255, 255, 255, 0)
+    new_gw := server_ip
+    new_dns := server_ip
+
+    t1 := hw_uptime_ms()
+    while hw_uptime_ms() - t1 < 2500 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 282 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                if mem.read_u8(ip, 9) == 17 and n >= 14 + ihl + 8 + 240 {
+                    udp := ip + ihl
+                    if bits_read_u16_be(udp, 0) == 67 and bits_read_u16_be(udp, 2) == 68 {
+                        dp := udp + 8
+                        if mem.read_u8(dp, 0) == 2 and bits_read_u32_be(dp, 4) == xid {
+                            msg_t := 0
+                            pos := 240
+                            max_pos := n - (14 + ihl + 8)
+                            while pos < max_pos {
+                                code := mem.read_u8(dp, pos)
+                                if code == 255 { break }
+                                if code == 0 {
+                                    pos = pos + 1
+                                } else {
+                                    if pos + 1 >= max_pos { break }
+                                    olen := mem.read_u8(dp, pos + 1)
+                                    if code == 53 and olen >= 1 { msg_t = mem.read_u8(dp, pos + 2) }
+                                    if code == 1 and olen >= 4 { new_mask = bits_read_u32_be(dp, pos + 2) }
+                                    if code == 3 and olen >= 4 { new_gw = bits_read_u32_be(dp, pos + 2) }
+                                    if code == 6 and olen >= 4 { new_dns = bits_read_u32_be(dp, pos + 2) }
+                                    pos = pos + 2 + olen
+                                }
+                            }
+                            if msg_t == 5 {
+                                offered_ip = bits_read_u32_be(dp, 16)
+                                got_ack = 1
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+
+    mem.free(bcast_mac)
+    mem.free(dhcp_buf)
+    if got_ack == 0 {
+        if quiet == 0 { con_println_err("DHCP: no ACK received.") }
+        return -1
+    }
+
+    g_net_ip = offered_ip
+    g_net_mask = new_mask
+    g_net_gw = new_gw
+    g_net_dns = new_dns
+    g_net_dhcp_ok = 1
+    if quiet == 0 {
+        con_println_ok("DHCP: bound IP=" + bits_ip_str(g_net_ip) + " Mask=" + bits_ip_str(g_net_mask) + " GW=" + bits_ip_str(g_net_gw) + " DNS=" + bits_ip_str(g_net_dns))
+    }
+    return 0
+}
+
+// DNS A-record lookup
+func net_dns_resolve(host: string) -> int {
+    // Allow direct IPv4 string
+    direct := bits_parse_ip(host)
+    if direct >= 0 {
+        return direct
+    }
+    if g_net_present == 0 or g_net_dns == 0 { return -1 }
+
+    mac := mem.alloc(8)
+    if net_arp_resolve(g_net_dns, mac) != 0 {
+        mem.free(mac)
+        return -1
+    }
+
+    qbuf := mem.alloc(512)
+    bits_mem_zero(qbuf, 512)
+    qid := 16896 + (hw_uptime_ms() % 255)
+    bits_write_u16_be(qbuf, 0, qid)
+    bits_write_u16_be(qbuf, 2, 256) // Standard query, RD=1
+    bits_write_u16_be(qbuf, 4, 1)      // QDCOUNT = 1
+
+    pos := 12
+    labels := string.split(string.trim(host), ".")
+    li := 0
+    ln := len(labels)
+    while li < ln {
+        lbl := labels[li]
+        llen := string.length(lbl)
+        if llen > 0 and llen < 63 {
+            mem.write_u8(qbuf, llen, pos)
+            pos = pos + 1
+            ci := 0
+            while ci < llen {
+                mem.write_u8(qbuf, string.code_point_at(lbl, ci), pos)
+                pos = pos + 1
+                ci = ci + 1
+            }
+        }
+        li = li + 1
+    }
+    mem.write_u8(qbuf, 0, pos)
+    pos = pos + 1
+    bits_write_u16_be(qbuf, pos, 1) // QTYPE = A
+    bits_write_u16_be(qbuf, pos + 2, 1) // QCLASS = IN
+    pos = pos + 4
+
+    sport := 53000 + (hw_uptime_ms() % 1000)
+    net_send_udp(mac, g_net_ip, g_net_dns, (sport << 16) + 53, qbuf, pos)
+    mem.free(mac)
+    mem.free(qbuf)
+
+    t0 := hw_uptime_ms()
+    while hw_uptime_ms() - t0 < 2500 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 14 + 20 + 8 + 12 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                if mem.read_u8(ip, 9) == 17 and n >= 14 + ihl + 8 + 12 {
+                    udp := ip + ihl
+                    if bits_read_u16_be(udp, 0) == 53 and bits_read_u16_be(udp, 2) == sport {
+                        dns := udp + 8
+                        dlen := n - (14 + ihl + 8)
+                        if bits_read_u16_be(dns, 0) == qid {
+                            qd := bits_read_u16_be(dns, 4)
+                            an := bits_read_u16_be(dns, 6)
+                            off := 12
+                            // Skip questions
+                            qi := 0
+                            while qi < qd and off < dlen {
+                                while off < dlen {
+                                    b := mem.read_u8(dns, off)
+                                    if b == 0 { off = off + 1
+                                    break }
+                                    if b >= 192 { off = off + 2
+                                    break }
+                                    off = off + 1 + b
+                                }
+                                off = off + 4
+                                qi = qi + 1
+                            }
+                            // Parse answers
+                            ai := 0
+                            while ai < an and off + 12 <= dlen {
+                                b := mem.read_u8(dns, off)
+                                if b >= 192 {
+                                    off = off + 2
+                                } else {
+                                    while off < dlen {
+                                        lb := mem.read_u8(dns, off)
+                                        if lb == 0 { off = off + 1
+                                        break }
+                                        off = off + 1 + lb
+                                    }
+                                }
+                                if off + 10 > dlen { break }
+                                rtype := bits_read_u16_be(dns, off)
+                                rdlen := bits_read_u16_be(dns, off + 8)
+                                off = off + 10
+                                if rtype == 1 and rdlen == 4 and off + 4 <= dlen {
+                                    return bits_read_u32_be(dns, off)
+                                }
+                                off = off + rdlen
+                                ai = ai + 1
+                            }
+                            return -1
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+    return -1
+}
+
+// TCP Checksum (IPv4 pseudo-header + TCP segment)
+func net_tcp_checksum(src_ip: int, dst_ip: int, tcp_ptr: int, tcp_len: int) -> int {
+    sum := 0
+    sum = sum + ((src_ip >> 16) % 65536) + (src_ip % 65536)
+    sum = sum + ((dst_ip >> 16) % 65536) + (dst_ip % 65536)
+    sum = sum + 6 // proto TCP
+    sum = sum + tcp_len
+    i := 0
+    while i + 1 < tcp_len {
+        sum = sum + bits_read_u16_be(tcp_ptr, i)
+        i = i + 2
+    }
+    if i < tcp_len {
+        sum = sum + (mem.read_u8(tcp_ptr, i) << 8)
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum % 65536) + (sum >> 16)
+    }
+    return 65535 - sum
+}
+
+func net_send_tcp(dst_mac: int, dst_ip: int, ports: int, flags: int, data_ptr: int, data_len: int) -> int {
+    tcp := g_net_pkt_tmp
+    sport := (ports >> 16) % 65536
+    dport := ports % 65536
+    bits_mem_zero(tcp, 20)
+    bits_write_u16_be(tcp, 0, sport)
+    bits_write_u16_be(tcp, 2, dport)
+    bits_write_u32_be(tcp, 4, g_net_tcp_seq)
+    bits_write_u32_be(tcp, 8, g_net_tcp_ack)
+    mem.write_u8(tcp, 80, 12) // Data offset = 5 (20 bytes)
+    mem.write_u8(tcp, flags, 13)
+    bits_write_u16_be(tcp, 14, 8192) // Window
+    bits_write_u16_be(tcp, 16, 0)
+    bits_write_u16_be(tcp, 18, 0)
+    if data_len > 0 and data_ptr != 0 {
+        bits_mem_copy(tcp + 20, data_ptr, data_len)
+    }
+    cs := net_tcp_checksum(g_net_ip, dst_ip, tcp, 20 + data_len)
+    bits_write_u16_be(tcp, 16, cs)
+    return net_send_ip(dst_mac, 6, g_net_ip, dst_ip, tcp, 20 + data_len)
+}
+
+func net_http_get(host: string, port: int, path: string) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    dst_ip := net_dns_resolve(host)
+    if dst_ip < 0 {
+        con_println_err("DNS resolution failed for: " + host)
+        return
+    }
+    mac := mem.alloc(8)
+    if net_arp_resolve(dst_ip, mac) != 0 {
+        mem.free(mac)
+        con_println_err("ARP failed for " + bits_ip_str(dst_ip))
+        return
+    }
+
+    con_println("Connecting to " + host + " (" + bits_ip_str(dst_ip) + ":" + string(port) + ")...")
+    sport := 49200 + (hw_uptime_ms() % 10000)
+    seq := 270544896 + (hw_uptime_ms() % 65535)
+    ack := 0
+
+    // 1. Send SYN
+    g_net_tcp_seq = seq
+    g_net_tcp_ack = 0
+    net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 2, 0, 0)
+    connected := 0
+    t0 := hw_uptime_ms()
+    while hw_uptime_ms() - t0 < 3000 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 54 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                if mem.read_u8(ip, 9) == 6 and bits_read_u32_be(ip, 12) == dst_ip {
+                    tcp := ip + ihl
+                    if bits_read_u16_be(tcp, 0) == port and bits_read_u16_be(tcp, 2) == sport {
+                        fl := mem.read_u8(tcp, 13)
+                        if bits_and(fl, 18) == 18 {
+                            ack = bits_read_u32_be(tcp, 4) + 1
+                            seq = seq + 1
+                            g_net_tcp_seq = seq
+                            g_net_tcp_ack = ack
+                            net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 16, 0, 0)
+                            connected = 1
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+
+    if connected == 0 {
+        mem.free(mac)
+        con_println_err("TCP handshake timed out.")
+        return
+    }
+
+    // 2. Send HTTP/1.0 GET
+    req := "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: ULangOS/2.0\r\nConnection: close\r\n\r\n"
+    rlen := string.length(req)
+    g_net_tcp_seq = seq
+    g_net_tcp_ack = ack
+    net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 24, mem.str_data(req), rlen)
+    seq = seq + rlen
+
+    // 3. Receive response
+    total_rx := 0
+    t1 := hw_uptime_ms()
+    while hw_uptime_ms() - t1 < 3500 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 54 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                tot_len := bits_read_u16_be(ip, 2)
+                if mem.read_u8(ip, 9) == 6 and bits_read_u32_be(ip, 12) == dst_ip {
+                    tcp := ip + ihl
+                    if bits_read_u16_be(tcp, 0) == port and bits_read_u16_be(tcp, 2) == sport {
+                        doff := (mem.read_u8(tcp, 12) >> 4) * 4
+                        fl := mem.read_u8(tcp, 13)
+                        seg_seq := bits_read_u32_be(tcp, 4)
+                        pay_len := tot_len - ihl - doff
+                        if pay_len > 0 and seg_seq == ack {
+                            pay := tcp + doff
+                            i := 0
+                            while i < pay_len {
+                                ch := mem.read_u8(pay, i)
+                                if ch == 10 or (ch >= 32 and ch <= 126) {
+                                    con_putc_attr(ch, con_theme_bg())
+                                }
+                                i = i + 1
+                            }
+                            ack = ack + pay_len
+                            total_rx = total_rx + pay_len
+                            g_net_tcp_seq = seq
+                            g_net_tcp_ack = ack
+                            net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 16, 0, 0)
+                            t1 = hw_uptime_ms()
+                        }
+                        if bits_test(fl, 0) != 0 {
+                            // FIN received
+                            ack = ack + 1
+                            g_net_tcp_seq = seq
+                            g_net_tcp_ack = ack
+                            net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 17, 0, 0)
+                            break
+                        }
+                        if bits_test(fl, 2) != 0 {
+                            // RST
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+    con_newline()
+    con_println_ok("HTTP: received " + string(total_rx) + " bytes.")
+    mem.free(mac)
+}
+
+// Reusable TCP Socket (32 bytes):
+//  +0 (u32): dst_ip
+//  +4 (u16): dport
+//  +6 (u16): sport
+//  +8 (u32): seq
+// +12 (u32): ack
+// +16 (u32): state (0=closed, 1=established)
+// +20 (6B) : dst_mac
+func net_tcp_connect(dst_ip: int, port: int) -> int {
+    if g_net_present == 0 { return 0 }
+    mac := mem.alloc(8)
+    if net_arp_resolve(dst_ip, mac) != 0 {
+        mem.free(mac)
+        return 0
+    }
+    sport := 49200 + (hw_uptime_ms() % 10000)
+    seq := 270544896 + (hw_uptime_ms() % 65535)
+    ack := 0
+
+    g_net_tcp_seq = seq
+    g_net_tcp_ack = 0
+    net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 2, 0, 0)
+    connected := 0
+    t0 := hw_uptime_ms()
+    while hw_uptime_ms() - t0 < 3000 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 54 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                if mem.read_u8(ip, 9) == 6 and bits_read_u32_be(ip, 12) == dst_ip {
+                    tcp := ip + ihl
+                    if bits_read_u16_be(tcp, 0) == port and bits_read_u16_be(tcp, 2) == sport {
+                        fl := mem.read_u8(tcp, 13)
+                        if bits_and(fl, 18) == 18 {
+                            ack = bits_read_u32_be(tcp, 4) + 1
+                            seq = seq + 1
+                            g_net_tcp_seq = seq
+                            g_net_tcp_ack = ack
+                            net_send_tcp(mac, dst_ip, ((sport) << 16) + (port), 16, 0, 0)
+                            connected = 1
+                            break
+                        }
+                        if bits_test(fl, 2) != 0 {
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+    if connected == 0 {
+        mem.free(mac)
+        return 0
+    }
+    sock := mem.alloc(32)
+    bits_mem_zero(sock, 32)
+    mem.write_u32(sock, dst_ip, 0)
+    mem.write_u16(sock, port, 4)
+    mem.write_u16(sock, sport, 6)
+    mem.write_u32(sock, seq, 8)
+    mem.write_u32(sock, ack, 12)
+    mem.write_u32(sock, 1, 16)
+    bits_mem_copy(sock + 20, mac, 6)
+    mem.free(mac)
+    return sock
+}
+
+func net_tcp_send(sock: int, data_ptr: int, data_len: int) -> int {
+    if sock == 0 or mem.read_u32(sock, 16) == 0 { return -1 }
+    dst_ip := mem.read_u32(sock, 0)
+    dport := mem.read_u16(sock, 4)
+    sport := mem.read_u16(sock, 6)
+    seq := mem.read_u32(sock, 8)
+    ack := mem.read_u32(sock, 12)
+    g_net_tcp_seq = seq
+    g_net_tcp_ack = ack
+    rc := net_send_tcp(sock + 20, dst_ip, ((sport) << 16) + (dport), 24, data_ptr, data_len)
+    mem.write_u32(sock, seq + data_len, 8)
+    return rc
+}
+
+func net_tcp_poll_once(sock: int, out_buf: int, max_len: int) -> int {
+    if sock == 0 or mem.read_u32(sock, 16) == 0 { return -1 }
+    n := net_poll_raw(g_net_frame_rx)
+    if n <= 0 { return 0 }
+    net_handle_background(g_net_frame_rx, n)
+    if n < 54 or bits_read_u16_be(g_net_frame_rx, 12) != 2048 { return 0 }
+
+    dst_ip := mem.read_u32(sock, 0)
+    dport := mem.read_u16(sock, 4)
+    sport := mem.read_u16(sock, 6)
+    seq := mem.read_u32(sock, 8)
+    ack := mem.read_u32(sock, 12)
+
+    ip := g_net_frame_rx + 14
+    ihl := (mem.read_u8(ip, 0) % 16) * 4
+    tot_len := bits_read_u16_be(ip, 2)
+    if mem.read_u8(ip, 9) != 6 or bits_read_u32_be(ip, 12) != dst_ip { return 0 }
+    tcp := ip + ihl
+    if bits_read_u16_be(tcp, 0) != dport or bits_read_u16_be(tcp, 2) != sport { return 0 }
+
+    doff := (mem.read_u8(tcp, 12) >> 4) * 4
+    fl := mem.read_u8(tcp, 13)
+    seg_seq := bits_read_u32_be(tcp, 4)
+    pay_len := tot_len - ihl - doff
+    copied := 0
+    if pay_len > 0 and seg_seq == ack {
+        copied = pay_len
+        if copied > max_len { copied = max_len }
+        bits_mem_copy(out_buf, tcp + doff, copied)
+        ack = ack + pay_len
+        mem.write_u32(sock, ack, 12)
+        g_net_tcp_seq = seq
+        g_net_tcp_ack = ack
+        net_send_tcp(sock + 20, dst_ip, ((sport) << 16) + (dport), 16, 0, 0)
+    }
+    if bits_test(fl, 0) != 0 {
+        ack = ack + 1
+        mem.write_u32(sock, ack, 12)
+        g_net_tcp_seq = seq
+        g_net_tcp_ack = ack
+        net_send_tcp(sock + 20, dst_ip, ((sport) << 16) + (dport), 17, 0, 0)
+        mem.write_u32(sock, 0, 16)
+        if copied > 0 { return copied }
+        return -1
+    }
+    if bits_test(fl, 2) != 0 {
+        mem.write_u32(sock, 0, 16)
+        if copied > 0 { return copied }
+        return -1
+    }
+    return copied
+}
+
+func net_tcp_close(sock: int) {
+    if sock == 0 { return }
+    if mem.read_u32(sock, 16) != 0 {
+        dst_ip := mem.read_u32(sock, 0)
+        dport := mem.read_u16(sock, 4)
+        sport := mem.read_u16(sock, 6)
+        seq := mem.read_u32(sock, 8)
+        ack := mem.read_u32(sock, 12)
+        g_net_tcp_seq = seq
+        g_net_tcp_ack = ack
+        net_send_tcp(sock + 20, dst_ip, ((sport) << 16) + (dport), 17, 0, 0)
+        mem.write_u32(sock, 0, 16)
+    }
+    mem.free(sock)
+}
+
+func net_tcp_test(host: string, port: int, msg: string) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    dst_ip := net_dns_resolve(host)
+    if dst_ip < 0 {
+        con_println_err("TCP: cannot resolve " + host)
+        return
+    }
+    con_println("TCP: connecting to " + bits_ip_str(dst_ip) + ":" + string(port) + "...")
+    t0 := hw_uptime_ms()
+    sock := net_tcp_connect(dst_ip, port)
+    if sock == 0 {
+        con_println_err("TCP: connection failed / timed out.")
+        return
+    }
+    rtt := hw_uptime_ms() - t0
+    con_println_ok("TCP: connected (handshake " + string(rtt) + " ms).")
+
+    if string.length(msg) > 0 {
+        payload := msg + "\n"
+        net_tcp_send(sock, mem.str_data(payload), string.length(payload))
+        con_println("TCP: sent " + string(string.length(payload)) + " bytes.")
+    }
+
+    rx_buf := mem.alloc(1500)
+    total := 0
+    t1 := hw_uptime_ms()
+    while hw_uptime_ms() - t1 < 2000 {
+        got := net_tcp_poll_once(sock, rx_buf, 1460)
+        if got < 0 { break }
+        if got > 0 {
+            i := 0
+            while i < got {
+                ch := mem.read_u8(rx_buf, i)
+                if ch == 10 or (ch >= 32 and ch <= 126) {
+                    con_putc_attr(ch, con_theme_bg())
+                }
+                i = i + 1
+            }
+            total = total + got
+            t1 = hw_uptime_ms()
+        } else {
+            cpu.pause()
+        }
+    }
+    if total > 0 { con_newline() }
+    con_println_ok("TCP: closed (" + string(total) + " bytes received).")
+    mem.free(rx_buf)
+    net_tcp_close(sock)
+}
+
+func net_tcp_chat(host: string, port: int) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    dst_ip := net_dns_resolve(host)
+    if dst_ip < 0 {
+        con_println_err("TCP: cannot resolve " + host)
+        return
+    }
+    con_println("Connecting to " + bits_ip_str(dst_ip) + ":" + string(port) + "...")
+    sock := net_tcp_connect(dst_ip, port)
+    if sock == 0 {
+        con_println_err("TCP connect failed.")
+        return
+    }
+    con_println_ok("Connected! Type text and press Enter to send, Esc/Ctrl+C to disconnect.")
+
+    rx_buf := mem.alloc(1500)
+    line := ""
+    while mem.read_u32(sock, 16) != 0 {
+        got := net_tcp_poll_once(sock, rx_buf, 1460)
+        if got < 0 {
+            con_println("\n[TCP] Remote closed connection.")
+            break
+        }
+        if got > 0 {
+            i := 0
+            while i < got {
+                ch := mem.read_u8(rx_buf, i)
+                if ch == 10 or (ch >= 32 and ch <= 126) {
+                    con_putc_attr(ch, con_theme_ok())
+                }
+                i = i + 1
+            }
+        }
+        k := hw_poll_key()
+        if k == 27 or k == 303 {
+            break
+        }
+        if k == 13 {
+            con_newline()
+            out := line + "\n"
+            net_tcp_send(sock, mem.str_data(out), string.length(out))
+            line = ""
+        } else {
+            if k == 8 {
+                if string.length(line) > 0 {
+                    line = string.substring(line, 0, string.length(line) - 1)
+                    con_erase_chars(1)
+                }
+            } else {
+                if k >= 32 and k <= 126 {
+                    line = line + string.from_code_point(k)
+                    con_putc_attr(k, con_theme_bg())
+                }
+            }
+        }
+        cpu.pause()
+    }
+    mem.free(rx_buf)
+    net_tcp_close(sock)
+    con_println("Disconnected.")
+}
+
+func net_tcp_listen(port: int) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    con_println_accent("TCP Server listening on " + bits_ip_str(g_net_ip) + ":" + string(port) + " (Esc/Ctrl+C to stop)...")
+    cli_mac := mem.alloc(8)
+    cli_ip := 0
+    cli_port := 0
+    seq := 305419896
+    ack := 0
+    state := 0 // 0=LISTEN, 1=ESTABLISHED
+
+    while 1 == 1 {
+        k := hw_poll_key()
+        if k == 27 or k == 303 { break }
+
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            net_handle_background(g_net_frame_rx, n)
+            if n >= 54 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                ip := g_net_frame_rx + 14
+                ihl := (mem.read_u8(ip, 0) % 16) * 4
+                tot_len := bits_read_u16_be(ip, 2)
+                if mem.read_u8(ip, 9) == 6 and bits_read_u32_be(ip, 16) == g_net_ip {
+                    src_ip := bits_read_u32_be(ip, 12)
+                    tcp := ip + ihl
+                    sport := bits_read_u16_be(tcp, 0)
+                    dport := bits_read_u16_be(tcp, 2)
+                    if dport == port {
+                        fl := mem.read_u8(tcp, 13)
+                        if state == 0 and bits_test(fl, 1) != 0 {
+                            // SYN -> SYN+ACK
+                            cli_ip = src_ip
+                            cli_port = sport
+                            bits_mem_copy(cli_mac, g_net_frame_rx + 6, 6)
+                            ack = bits_read_u32_be(tcp, 4) + 1
+                            seq = 305419896 + (hw_uptime_ms() % 65535)
+                            g_net_tcp_seq = seq
+                            g_net_tcp_ack = ack
+                            net_send_tcp(cli_mac, cli_ip, ((port) << 16) + (cli_port), 18, 0, 0)
+                            seq = seq + 1
+                            state = 1
+                            con_println_ok("  [TCP] Accepted connection from " + bits_ip_str(cli_ip) + ":" + string(cli_port))
+                        } else {
+                            if state == 1 and src_ip == cli_ip and sport == cli_port {
+                                doff := (mem.read_u8(tcp, 12) >> 4) * 4
+                                seg_seq := bits_read_u32_be(tcp, 4)
+                                pay_len := tot_len - ihl - doff
+                                if pay_len > 0 and seg_seq == ack {
+                                    pay := tcp + doff
+                                    ack = ack + pay_len
+                                    // Print and echo back with prefix
+                                    con_puts("  [RX] ")
+                                    i := 0
+                                    while i < pay_len {
+                                        ch := mem.read_u8(pay, i)
+                                        if ch == 10 or (ch >= 32 and ch <= 126) { con_putc_attr(ch, con_theme_bg()) }
+                                        i = i + 1
+                                    }
+                                    con_newline()
+                                    g_net_tcp_seq = seq
+                                    g_net_tcp_ack = ack
+                                    net_send_tcp(cli_mac, cli_ip, ((port) << 16) + (cli_port), 24, pay, pay_len)
+                                    seq = seq + pay_len
+                                }
+                                if bits_test(fl, 0) != 0 {
+                                    ack = ack + 1
+                                    g_net_tcp_seq = seq
+                                    g_net_tcp_ack = ack
+                                    net_send_tcp(cli_mac, cli_ip, ((port) << 16) + (cli_port), 17, 0, 0)
+                                    con_println("  [TCP] Client closed.")
+                                    state = 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            cpu.pause()
+        }
+    }
+    mem.free(cli_mac)
+    g_net_listen_port = 0
+    con_println("TCP server stopped.")
+}
+
+func net_ports_list() {
+    ip_s := bits_ip_str(g_net_ip)
+    con_println_accent("Proto  Local Address         Remote Address        State       Owner")
+    con_println("UDP    0.0.0.0:68            0.0.0.0:*             BOUND       dhcpc (pid 2)")
+    con_println("UDP    " + bits_pad_right(ip_s + ":53", 20) + "  " + bits_pad_right(bits_ip_str(g_net_dns) + ":53", 20) + "  READY       dns (pid 2)")
+    con_println("ICMP   " + bits_pad_right(ip_s, 20) + "  0.0.0.0:*             LISTEN      netd (pid 2)")
+    if g_net_listen_port > 0 {
+        con_println("TCP    " + bits_pad_right(ip_s + ":" + string(g_net_listen_port), 20) + "  0.0.0.0:*             LISTEN      tcplisten")
+    }
+    if g_net_last_dport > 0 {
+        con_println("TCP    " + bits_pad_right(ip_s + ":49200", 20) + "  *:" + bits_pad_right(string(g_net_last_dport), 18) + "  TIME_WAIT   last_conn")
+    }
+}
+
+func net_portscan(host: string, start_p: int, end_p: int) {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    dst_ip := net_dns_resolve(host)
+    if dst_ip < 0 {
+        con_println_err("portscan: cannot resolve " + host)
+        return
+    }
+    mac := mem.alloc(8)
+    if net_arp_resolve(dst_ip, mac) != 0 {
+        mem.free(mac)
+        con_println_err("portscan: ARP failed for " + bits_ip_str(dst_ip))
+        return
+    }
+    if start_p < 1 { start_p = 1 }
+    if end_p < start_p { end_p = start_p }
+    if end_p - start_p > 100 { end_p = start_p + 100 }
+
+    con_println_accent("Scanning " + host + " (" + bits_ip_str(dst_ip) + ") ports " + string(start_p) + ".." + string(end_p) + ":")
+    open_cnt := 0
+    p := start_p
+    while p <= end_p {
+        k := hw_poll_key()
+        if k == 27 or k == 303 { break }
+
+        sport := 51000 + (p % 10000)
+        g_net_tcp_seq = 3000000 + p
+        g_net_tcp_ack = 0
+        net_send_tcp(mac, dst_ip, (sport << 16) + p, 2, 0, 0)
+
+        t0 := hw_uptime_ms()
+        while hw_uptime_ms() - t0 < 150 {
+            n := net_poll_raw(g_net_frame_rx)
+            if n > 0 {
+                net_handle_background(g_net_frame_rx, n)
+                if n >= 54 and bits_read_u16_be(g_net_frame_rx, 12) == 2048 {
+                    ip := g_net_frame_rx + 14
+                    ihl := (mem.read_u8(ip, 0) % 16) * 4
+                    if mem.read_u8(ip, 9) == 6 and bits_read_u32_be(ip, 12) == dst_ip {
+                        tcp := ip + ihl
+                        if bits_read_u16_be(tcp, 0) == p and bits_read_u16_be(tcp, 2) == sport {
+                            fl := mem.read_u8(tcp, 13)
+                            if bits_and(fl, 18) == 18 {
+                                con_println_ok("  PORT " + bits_pad_right(string(p) + "/tcp", 10) + " OPEN")
+                                open_cnt = open_cnt + 1
+                                g_net_tcp_seq = 3000000 + p + 1
+                                g_net_tcp_ack = 0
+                                net_send_tcp(mac, dst_ip, (sport << 16) + p, 4, 0, 0) // RST
+                            }
+                            break
+                        }
+                    }
+                }
+            } else {
+                cpu.pause()
+            }
+        }
+        p = p + 1
+    }
+    mem.free(mac)
+    con_println("Scan complete: " + string(open_cnt) + " open port(s).")
+}
+
+// Shared HTTP/1.0 GET/POST fetch over e1000+TCP (returns raw HTTP response or "ERR:<msg>")
+func net_http_fetch_raw(url: string, method: string, body_data: string, verbose: int) -> string {
+    if g_net_present == 0 { return "ERR:(7) No e1000 NIC detected." }
+
+    u := string.trim(url)
+    if string.starts_with(u, "https://") {
+        return "ERR:(1) TLS/HTTPS is not supported yet; use http://"
+    }
+    if string.starts_with(u, "http://") {
+        u = string.substring(u, 7, string.length(u) - 7)
+    }
+
+    slash := string.index_of(u, "/")
+    host_port := u
+    path := "/"
+    if slash >= 0 {
+        host_port = string.substring(u, 0, slash)
+        path = string.substring(u, slash, string.length(u) - slash)
+        if string.length(path) == 0 { path = "/" }
+    }
+
+    colon := string.index_of(host_port, ":")
+    host := host_port
+    port := 80
+    if colon >= 0 {
+        host = string.substring(host_port, 0, colon)
+        port = int(string.substring(host_port, colon + 1, string.length(host_port) - colon - 1))
+        if port <= 0 { port = 80 }
+    }
+
+    if verbose != 0 { con_println("* Resolving " + host + "...") }
+    dst_ip := net_dns_resolve(host)
+    if dst_ip < 0 {
+        return "ERR:(6) Could not resolve host: " + host
+    }
+    if verbose != 0 { con_println("* Trying " + bits_ip_str(dst_ip) + ":" + string(port) + "...") }
+
+    sock := net_tcp_connect(dst_ip, port)
+    if sock == 0 {
+        return "ERR:(7) Failed to connect to " + host + " port " + string(port)
+    }
+    g_net_last_dport = port
+    if verbose != 0 { con_println_ok("* Connected to " + host + " (" + bits_ip_str(dst_ip) + ") port " + string(port)) }
+
+    meth := string.upper(method)
+    req := meth + " " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: ULangOS-Web/3.1\r\nAccept: text/html,*/*\r\nConnection: close\r\n"
+    if string.length(body_data) > 0 {
+        req = req + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " + string(string.length(body_data)) + "\r\n"
+    }
+    req = req + "\r\n"
+    if string.length(body_data) > 0 {
+        req = req + body_data
+    }
+
+    if verbose != 0 {
+        con_println("> " + meth + " " + path + " HTTP/1.0")
+        con_println("> Host: " + host)
+    }
+    net_tcp_send(sock, mem.str_data(req), string.length(req))
+
+    resp := ""
+    rx_buf := mem.alloc(1500)
+    t1 := hw_uptime_ms()
+    while hw_uptime_ms() - t1 < 3500 {
+        got := net_tcp_poll_once(sock, rx_buf, 1460)
+        if got < 0 { break }
+        if got > 0 {
+            i := 0
+            while i < got {
+                resp = resp + string.from_code_point(mem.read_u8(rx_buf, i))
+                i = i + 1
+            }
+            t1 = hw_uptime_ms()
+        } else {
+            cpu.pause()
+        }
+    }
+    mem.free(rx_buf)
+    net_tcp_close(sock)
+    return resp
+}
+
+// flags: bit0=show_headers, bit1=head_only, bit2=verbose
+func net_curl(url: string, method: string, body_data: string, flags: int, out_file: string) {
+    show_hdr := bits_test(flags, 0)
+    head_only := bits_test(flags, 1)
+    verbose := bits_test(flags, 2)
+    meth := method
+    if head_only != 0 { meth = "HEAD" }
+    resp := net_http_fetch_raw(url, meth, body_data, verbose)
+    if string.starts_with(resp, "ERR:") {
+        con_println_err("curl: " + string.substring(resp, 4, string.length(resp) - 4))
+        return
+    }
+
+    // Split headers vs body at \r\n\r\n
+    sep := string.index_of(resp, "\r\n\r\n")
+    hdrs := ""
+    body := resp
+    if sep >= 0 {
+        hdrs = string.substring(resp, 0, sep)
+        body = string.substring(resp, sep + 4, string.length(resp) - sep - 4)
+    }
+
+    if show_hdr != 0 or head_only != 0 or verbose != 0 {
+        if string.length(hdrs) > 0 {
+            con_println_accent(hdrs)
+            con_newline()
+        }
+    }
+    if head_only == 0 {
+        if string.length(out_file) > 0 {
+            if fs_write_file(out_file, body) == 0 {
+                con_println_ok("Saved " + string(string.length(body)) + " bytes to " + out_file)
+            } else {
+                con_println_err("curl: failed to write " + out_file)
+            }
+        } else {
+            con_puts(body)
+            if string.length(body) > 0 and !string.ends_with(body, "\n") { con_newline() }
+        }
+    }
+}

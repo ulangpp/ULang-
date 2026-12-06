@@ -1,8 +1,8 @@
-# Comprehensive Pawl Programming Language Handbook
+# Comprehensive ULang++ Programming Language Handbook
 
 [English](handbook_EN.md) | [Русский](handbook_RU.md)
 
-> **Language Version:** Pawl v1.7.9  
+> **Language Version:** ULang++ v1.7.9  
 > **Document Status:** Canonical Handbook  
 > **Target Audience:** Systems automation developers, cross-platform tool creators, and backend service developers.
 
@@ -45,10 +45,10 @@
 
 ## 1. Introduction and Platform Architecture
 
-**Pawl** is a modern statically-typed general-purpose programming language engineered for standalone systems automation, high-performance tooling, and cross-platform native applications.
+**ULang++** is a modern statically-typed general-purpose programming language engineered for standalone systems automation, high-performance tooling, and cross-platform native applications.
 
 ### Core Architectural Pillars
-- **Zero-Toolchain Distribution:** Builds self-contained native Windows PE/EXE executables (`pawl build`) and shared DLL libraries (`pawl dll`) without requiring MSVC, MinGW, or Clang.
+- **Zero-Toolchain Distribution:** Builds self-contained native Windows PE/EXE executables (`ulang++ build`) and shared DLL libraries (`ulang++ dll`) without requiring MSVC, MinGW, or Clang.
 - **Four-Tier Execution Hierarchy:**
   1. *Bytecode Virtual Machine (VM)*: High-throughput virtual CPU with register/stack frames.
   2. *Multi-Tier AMD64 JIT*: Native machine code compilation for hot loops and functions.
@@ -60,13 +60,13 @@
 
 ## 2. Syntax, Lexical Structure, and Program Layout
 
-Pawl source files use the `.al` extension.
+ULang++ source files use the `.al` extension.
 
 ### 2.1 Statement Termination and Blocks
 - Simple statements terminate with a semicolon (`;`).
 - Code blocks are enclosed either in **canonical curly braces `{ ... }`** or a colon (`:`) followed by a 4-space indented suite:
 
-```pawl
+```ulang++
 // Canonical curly braces (recommended)
 fn max(a: int, b: int) -> int {
     if a > b {
@@ -85,7 +85,7 @@ fn min(a: int, b: int) -> int {
 ```
 
 ### 2.2 Comments
-```pawl
+```ulang++
 // Single-line comment
 
 /*
@@ -96,7 +96,7 @@ fn min(a: int, b: int) -> int {
 
 ### 2.3 Module Imports
 The `use` keyword imports standard library modules or relative local scripts:
-```pawl
+```ulang++
 use std.math
 use std.io
 use "./helpers.al"
@@ -106,7 +106,7 @@ use "./helpers.al"
 
 ## 3. Type System and Safety
 
-Pawl enforces **strict static typing** with bidirectional inference. Implicit widening, narrowing, or silent coercions are strictly prohibited.
+ULang++ enforces **strict static typing** with bidirectional inference. Implicit widening, narrowing, or silent coercions are strictly prohibited.
 
 ### 3.1 Primitive Types
 - `int`: 64-bit signed integer.
@@ -116,11 +116,11 @@ Pawl enforces **strict static typing** with bidirectional inference. Implicit wi
 - `void`: Unit return type for functions producing no value.
 
 ### 3.2 Declarations and Type Inference
-```pawl
+```ulang++
 // Explicit type annotations
 counter: int = 0
 pi: float = 3.14159265
-title: string = "Pawl Language"
+title: string = "ULang++uage"
 is_ready: bool = true
 
 // Type inference via `:=` (type is fixed permanently at compile time)
@@ -134,7 +134,7 @@ counter = 5                 // OK: mutation / assignment
 
 ### 3.3 Strict Arithmetic
 Numbers do not coerce silently:
-```pawl
+```ulang++
 x: int = 10
 y: float = 2.5
 
@@ -147,7 +147,7 @@ float_res := float(7) / 2.0  // Floating-point division: 3.5
 
 ### 3.4 Null-Safety and Type Narrowing
 Values of type `T` cannot be `null`. Nullable values must be explicitly declared as `T | null`:
-```pawl
+```ulang++
 user_name: string | null = null
 
 // Direct member access on nullable types is rejected by typecheck:
@@ -161,7 +161,7 @@ if user_name != null {
 ```
 
 ### 3.5 Dynamic Escape Hatch: `json`
-`json` is the sole dynamic type in Pawl, designed for unstructured external data (e.g. REST APIs). Values must be explicitly converted before use in typed contexts.
+`json` is the sole dynamic type in ULang++, designed for unstructured external data (e.g. REST APIs). Values must be explicitly converted before use in typed contexts.
 
 ---
 
@@ -183,7 +183,7 @@ if user_name != null {
 - `a..=b`: Inclusive range $[a, b]$. Number $b$ is included (e.g., `0..=3` produces `0, 1, 2, 3`).
 
 ### 4.4 Loops
-```pawl
+```ulang++
 users := ["Alex", "Maria", "Ivan"]
 for u in users {
     if u == "Maria" {
@@ -201,7 +201,7 @@ while n > 0 {
 ### 4.5 Functional Pipelines (Pipeline Operator `|>`)
 The `|>` operator forwards the left expression as the **first argument** to the function on the right, eliminating nested function calls:
 
-```pawl
+```ulang++
 fn double(x: int) -> int { return x * 2
  }
 fn add(x: int, y: int) -> int { return x + y
@@ -218,7 +218,7 @@ res := 5 |> double |> add(3) |> to_str
 ```
 
 ### 4.6 Stream Pipelines
-Pawl provides native I/O stream operators compiled directly into virtual machine opcodes (`OpStream`):
+ULang++ provides native I/O stream operators compiled directly into virtual machine opcodes (`OpStream`):
 
 | Operator | Token | Behavior |
 | :--- | :--- | :--- |
@@ -232,7 +232,7 @@ Pawl provides native I/O stream operators compiled directly into virtual machine
 | `?>>>` | `STREAM_ERR_VAR` | **Capture error** object into variable of type `error \| null` without throwing. |
 
 #### Stream Pipeline Examples:
-```pawl
+```ulang++
 // 1. Stream file write and append:
 "System initializing..." >! "app.log"        // Overwrite (>!)
 "[INFO] Database connected" >> "app.log"     // Append (>>)
@@ -269,7 +269,7 @@ if failure != null {
 ## 5. Functions, Closures, and Concurrency
 
 ### 5.1 Function Declarations
-```pawl
+```ulang++
 pub fn calculate_discount(price: float, rate: float = 0.1) -> float {
     return price * (1.0 - rate)
 }
@@ -280,7 +280,7 @@ void log_event(event: string) {
 ```
 
 ### 5.2 Closures and Higher-Order Functions
-```pawl
+```ulang++
 fn make_prefixer(prefix: string) -> func {
     fn format(msg: string) -> string {
         return prefix + ": " + msg
@@ -294,7 +294,7 @@ println(logger("Startup OK")) // "[SYSTEM]: Startup OK"
 
 ### 5.3 Asynchronous Execution (`async` / `await`)
 Both the Bytecode VM and Interpreter provide full parity for cooperative asynchronous execution:
-```pawl
+```ulang++
 async fn load_remote_config(url: string) -> string {
     return "{\"status\": \"ok\"}"
 }
@@ -304,13 +304,13 @@ cfg := await load_remote_config("https://config.server.local")
 
 ### 5.4 Concurrency: Background Workers (`@ba`) and Thread Pools (`@threads`)
 - `@ba` spawns an isolated background worker:
-  ```pawl
+  ```ulang++
   ba(timeout=10s) {
       println("Background synchronization completed")
   }
   ```
 - `@threads` distributes computation across system threads:
-  ```pawl
+  ```ulang++
   threads 8 {
       println("Parallel task processing")
   }
@@ -321,7 +321,7 @@ cfg := await load_remote_config("https://config.server.local")
 ## 6. Object-Oriented and Contract Programming
 
 ### 6.1 Structs
-```pawl
+```ulang++
 struct Point {
     x: int
     y: int = 0
@@ -332,7 +332,7 @@ pt.x = 25
 ```
 
 ### 6.2 Classes and Single Inheritance
-```pawl
+```ulang++
 class Vehicle {
     pub brand: string
     private mileage: int = 0
@@ -362,7 +362,7 @@ assert tesla.battery_level == 95
 ```
 
 ### 6.3 Enums and Pattern Matching
-```pawl
+```ulang++
 enum ConnectionState {
     Disconnected,
     Connecting,
@@ -387,7 +387,7 @@ match state {
 ```
 
 ### 6.4 Interfaces
-```pawl
+```ulang++
 interface StorageDriver {
     fn write_chunk(data: string) -> bool
     fn read_chunk() -> string
@@ -410,10 +410,10 @@ driver.write_chunk("payload")
 
 ## 7. Error Handling and Resilience
 
-Instead of unhandled exception unwinding, Pawl uses explicit error values and stream operators.
+Instead of unhandled exception unwinding, ULang++ uses explicit error values and stream operators.
 
 ### 7.1 Error Capture with `?>>>`
-```pawl
+```ulang++
 use std.io
 
 failure: error | null = null
@@ -441,14 +441,14 @@ if failure != null {
 Global built-ins are accessible across the program **without importing any module**:
 
 ### 8.1 Terminal I/O
-```pawl
+```ulang++
 print("Processing:", 100)
 println("Done!", 200, true)
 name := input("Enter name: ")
 ```
 
 ### 8.2 Type and Size Inspection
-```pawl
+```ulang++
 assert len("Hello") == 5
 assert len([1, 2, 3]) == 3
 assert type(42) == "int"
@@ -457,7 +457,7 @@ assert type(null) == "null"
 ```
 
 ### 8.3 Type Casts
-```pawl
+```ulang++
 assert int(4.99) == 4
 assert int("123") == 123
 assert float(10) == 10.0
@@ -466,7 +466,7 @@ assert bool(1) == true
 ```
 
 ### 8.4 Collection Operations (Zero-Import)
-```pawl
+```ulang++
 items := [10, 20]
 new_list := append(items, 30) // [10, 20, 30]
 push(items, 30)                // In-place mutation
@@ -477,15 +477,15 @@ r := range(1, 5)               // [1, 2, 3, 4, 5]
 ```
 
 ### 8.5 Math & String Helpers
-```pawl
+```ulang++
 assert abs(-50) == 50
 assert max(10, 25) == 25
 assert min(10, 25) == 10
 
 assert str_trim("  hello  ") == "hello"
-assert str_upper("pawl") == "PAWL"
-assert str_lower("PAWL") == "pawl"
-assert str_contains("pawl lang", "lang") == true
+assert str_upper("ulang++") == "ULANG++"
+assert str_lower("ULANG++") == "ulang++"
+assert str_contains("ulang++ lang", "lang") == true
 assert str_starts_with("app.al", "app") == true
 assert str_ends_with("app.al", ".al") == true
 assert len(str_split("a,b,c", ",")) == 3
@@ -493,9 +493,9 @@ assert str_replace("foo bar foo", "foo", "qux") == "qux bar qux"
 ```
 
 ### 8.6 Zero-Import JSON and `std.json`
-Pawl provides both zero-import global JSON helpers and a full-featured standard module `std.json`:
+ULang++ provides both zero-import global JSON helpers and a full-featured standard module `std.json`:
 
-```pawl
+```ulang++
 // Zero-import globals:
 data := {"status": 200, "ok": true}
 json_str := json_encode(data)
@@ -514,7 +514,7 @@ formatted := json.prettify(doc, "  ")
 ```
 
 ### 8.7 Process and System Helpers
-```pawl
+```ulang++
 sleep(10) // Sleep for 10ms
 ts := time_now() // Current UTC timestamp in RFC3339 format
 
@@ -534,7 +534,7 @@ env.set_env("PORT", "8080")
 | `__dir__` / `__dirname__` | `string` | Directory of current source file. |
 | `__line__` | `int` | Current source line number. |
 | `__name__` | `string` | Module name or `"__main__"`. |
-| `__version__` | `string` | Pawl runtime version string. |
+| `__version__` | `string` | ULang++ runtime version string. |
 
 ### 8.9 Standard Library Namespaces (Former Global Aliases Deprecation)
 To maintain strict namespace hygiene, deterministic static analysis, and capability-based security boundaries, convenience aliases are not present in global scope. Calling former global aliases triggers compile-time deprecation diagnostics pointing to their respective modules:
@@ -548,22 +548,22 @@ To maintain strict namespace hygiene, deterministic static analysis, and capabil
 
 ## 9. Capability-Based Sandbox & Security
 
-Pawl enforces explicit capability permissions when running scripts (deny-by-default):
+ULang++ enforces explicit capability permissions when running scripts (deny-by-default):
 
 | Flag | Meaning | Example |
 | --- | --- | --- |
-| `--allow-read` | Read any file on filesystem | `pawl run --allow-read app.al` |
-| `--allow-read=<path>` | Read within specific path subtree | `pawl run --allow-read=./data app.al` |
-| `--allow-write` | Write any file on filesystem | `pawl run --allow-write app.al` |
-| `--allow-write=<path>` | Write within specific path subtree | `pawl run --allow-write=./logs app.al` |
-| `--allow-net` | Connect/listen to any network socket | `pawl run --allow-net app.al` |
-| `--allow-net=<host>` | Access specific host/port | `pawl run --allow-net=api.site.com:443 app.al` |
-| `--allow-run` | Execute subprocesses (`exec`) | `pawl run --allow-run app.al` |
-| `--allow-run=<cmd>` | Allow specific binary name | `pawl run --allow-run=git app.al` |
-| `--allow-env` | Read and write environment variables | `pawl run --allow-env app.al` |
-| `--allow-env=<var>` | Access specific environment variable | `pawl run --allow-env=PORT app.al` |
-| `--allow-ffi` | Load native dynamic libraries | `pawl run --allow-ffi app.al` |
-| `--allow-all` | Grant all capabilities | `pawl run --allow-all app.al` |
+| `--allow-read` | Read any file on filesystem | `ulang++ run --allow-read app.al` |
+| `--allow-read=<path>` | Read within specific path subtree | `ulang++ run --allow-read=./data app.al` |
+| `--allow-write` | Write any file on filesystem | `ulang++ run --allow-write app.al` |
+| `--allow-write=<path>` | Write within specific path subtree | `ulang++ run --allow-write=./logs app.al` |
+| `--allow-net` | Connect/listen to any network socket | `ulang++ run --allow-net app.al` |
+| `--allow-net=<host>` | Access specific host/port | `ulang++ run --allow-net=api.site.com:443 app.al` |
+| `--allow-run` | Execute subprocesses (`exec`) | `ulang++ run --allow-run app.al` |
+| `--allow-run=<cmd>` | Allow specific binary name | `ulang++ run --allow-run=git app.al` |
+| `--allow-env` | Read and write environment variables | `ulang++ run --allow-env app.al` |
+| `--allow-env=<var>` | Access specific environment variable | `ulang++ run --allow-env=PORT app.al` |
+| `--allow-ffi` | Load native dynamic libraries | `ulang++ run --allow-ffi app.al` |
+| `--allow-all` | Grant all capabilities | `ulang++ run --allow-all app.al` |
 
 ---
 
@@ -635,41 +635,41 @@ Import modules using `use std.<module_name>;`.
 <a id="111-execution--type-check"></a>
 ### 11.1 Execution & Type Check
 ```bash
-pawl run --allow-all app.al
-pawl check app.al # Strict syntax and type checker (CI)
+ulang++ run --allow-all app.al
+ulang++ check app.al # Strict syntax and type checker (CI)
 ```
 
 <a id="112-unit-tests"></a>
 ### 11.2 Unit Tests
 ```bash
-pawl test tests/test_01_strings_text.al
+ulang++ test tests/test_01_strings_text.al
 ```
 
 Writing test blocks:
-```pawl
+```ulang++
 test "Core business logic" {
     assert 2 + 2 === 4
-    assert "pawl" + "_lang" == "pawl_lang"
+    assert "ulang++" + "_lang" == "ulang++_lang"
 }
 ```
 
 <a id="113-standalone-executables-windows-peexe"></a>
 ### 11.3 Standalone Executables (Windows PE/EXE)
 ```bash
-pawl build main.al -o myapp.exe --protect --gui
+ulang++ build main.al -o myapp.exe --protect --gui
 ```
 
 <a id="114-native-dynamic-libraries-dll"></a>
 ### 11.4 Native Dynamic Libraries (DLL)
 ```bash
-pawl dll lib.al -o mylib.dll
+ulang++ dll lib.al -o mylib.dll
 ```
 
 <a id="115-package-management-apm"></a>
 ### 11.5 Package Management (APM)
-Pawl includes the official package manager **APM** (`apm`) to manage dependencies, lockfiles, and registry publishing:
+ULang++ includes the official package manager **APM** (`apm`) to manage dependencies, lockfiles, and registry publishing:
 ```bash
-apm init                       # Initialize pawl.toml manifest
+apm init                       # Initialize ulang.toml manifest
 apm install pkg_name@^1.2.0    # Install package with SemVer resolution
 apm publish                    # Publish archive to registry
 ```
@@ -677,8 +677,8 @@ See the full guide in [apm_EN.md](apm_EN.md).
 
 <a id="116-ide--editor-integration-lsp"></a>
 ### 11.6 IDE & Editor Integration (LSP)
-Pawl features a built-in Language Server Protocol daemon and editor extensions:
+ULang++ features a built-in Language Server Protocol daemon and editor extensions:
 ```bash
-pawl lsp                       # Run LSP server on stdio
+ulang++ lsp                       # Run LSP server on stdio
 ```
 First-party editor packages are provided in `editors/vscode` (VS Code & Cursor) and `editors/zed` (Zed Editor). See the full setup instructions in [editors_EN.md](editors_EN.md).

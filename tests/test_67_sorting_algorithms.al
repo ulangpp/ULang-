@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 67: Sorting algorithms - bubble, quick, merge sort implementations.
 
 // 1. Bubble sort

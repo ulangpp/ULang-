@@ -1,4 +1,4 @@
-# Generated Pawl runtime stubs for cross-compilation.
+# Generated ULang++ runtime stubs for cross-compilation.
 /runtimes/
 
 # Generated release bundle (binaries and copied docs). Rebuild with
@@ -6,13 +6,18 @@
 /releases/
 
 # Local CLI builds and built applications.
-/pawl
-/pawl.exe
+/ulang++
+/ulang++.exe
+/u++
+/u++.exe
+/upp
+/upp.exe
 *.test
 
 # Compiled binaries and build outputs
 /bin/
 /compiler/build/
+/compiler/build_bin/
 *.exe
 *.exe~
 *.dll
@@ -33,6 +38,11 @@
 /os/std
 /os/esp/
 /os/BOOTX64.EFI
+/os/*.iso
+/os/*.img
+/os/*.elf
+/os/*.bin
+/os/*.pe
 
 # Local runtime data & caches
 /data/

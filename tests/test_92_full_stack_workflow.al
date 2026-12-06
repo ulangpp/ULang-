@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 92: Full stack workflow - complete scenario simulation.
 
 // 1. User registration

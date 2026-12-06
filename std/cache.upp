@@ -1,22 +1,88 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/cache.al - In-memory key-value cache with LRU eviction
-
-struct CacheEntry {
-    key: string
-    val: any
-}
+// std/cache.upp - In-memory key-value LRU Cache
 
 struct Cache {
     max_size: int
-    count: int
+    keys: list[string]
+    values: list[any]
 }
 
 pub func new_cache(max_size: int) -> Cache {
-    return Cache(max_size, 0)
+    ks: list[string] = []
+    vs: list[any] = []
+    return Cache(max_size, ks, vs)
+}
+
+func find_index(c: Cache, key: string) -> int {
+    for i in 0..len(c.keys) {
+        if c.keys[i] == key {
+            return i
+        }
+    }
+    return -1
+}
+
+func remove_at(c: Cache, idx: int) {
+    new_k: list[string] = []
+    new_v: list[any] = []
+    for i in 0..len(c.keys) {
+        if i != idx {
+            push(new_k, c.keys[i])
+            push(new_v, c.values[i])
+        }
+    }
+    c.keys = new_k
+    c.values = new_v
+}
+
+pub func has(c: Cache, key: string) -> bool {
+    return find_index(c, key) >= 0
+}
+
+pub func get(c: Cache, key: string, default_val: any) -> any {
+    idx := find_index(c, key)
+    if idx < 0 {
+        return default_val
+    }
+    val := c.values[idx]
+    // Move to most-recently-used (end of list)
+    remove_at(c, idx)
+    push(c.keys, key)
+    push(c.values, val)
+    return val
+}
+
+pub func put(c: Cache, key: string, val: any) {
+    if c.max_size <= 0 {
+        return
+    }
+    idx := find_index(c, key)
+    if idx >= 0 {
+        remove_at(c, idx)
+    } elif len(c.keys) >= c.max_size {
+        // Evict least-recently-used (index 0)
+        remove_at(c, 0)
+    }
+    push(c.keys, key)
+    push(c.values, val)
+}
+
+pub func delete(c: Cache, key: string) -> bool {
+    idx := find_index(c, key)
+    if idx < 0 { return false }
+    remove_at(c, idx)
+    return true
+}
+
+pub func size(c: Cache) -> int {
+    return len(c.keys)
 }
 
 pub func clear(c: Cache) {
-    c.count = 0
+    ks: list[string] = []
+    vs: list[any] = []
+    c.keys = ks
+    c.values = vs
 }

@@ -1,0 +1,826 @@
+// ULangOS Desktop Environment: Window Manager, Taskbar, Start Menu, Tray, FileMgr, Terminal, Settings & ULangWeb UI
+use std.mem
+use std.string
+use bits
+use hw
+use video
+use i18n
+use fs
+use net
+use web
+use proc
+use wifi
+use console
+
+// Windows IDs: 1=Browser, 2=Terminal, 3=Files, 4=SysMon, 5=Settings
+// Window table: 6 slots x 32B: +0:open(0/1), +4:x, +8:y, +12:w, +16:h
+g_gui_wins := 0
+g_gui_active := 1
+g_gui_start_open := 0
+g_gui_focus_input := 0   // 0=canvas, 1=browser URL bar, 2=terminal prompt
+g_gui_drag_win := 0
+g_gui_drag_ox := 0
+g_gui_drag_oy := 0
+
+g_gui_url_buf := 0
+g_gui_term_cmd := 0
+g_gui_term_out := 0
+g_gui_file_list := 0
+g_gui_file_sel := 0
+g_gui_file_prev := 0
+g_gui_exec_cb := 0
+
+func gui_set_exec_cb(fn_ptr: int) {
+    g_gui_exec_cb = fn_ptr
+}
+
+func gui_init_state() {
+    if g_gui_wins != 0 { return }
+    g_gui_wins = mem.alloc(6 * 32)
+    bits_mem_zero(g_gui_wins, 6 * 32)
+    g_gui_url_buf = mem.alloc(256)
+    g_gui_term_cmd = mem.alloc(256)
+    g_gui_term_out = mem.alloc(2048)
+    g_gui_file_list = mem.alloc(1024)
+    g_gui_file_prev = mem.alloc(1024)
+    bits_mem_zero(g_gui_url_buf, 256)
+    bits_mem_zero(g_gui_term_cmd, 256)
+    bits_mem_zero(g_gui_term_out, 2048)
+    bits_mem_zero(g_gui_file_list, 1024)
+    bits_mem_zero(g_gui_file_prev, 1024)
+
+    bits_write_str(g_gui_url_buf, 0, "about:home", 256)
+    bits_write_str(g_gui_term_out, 0, "ULangOS GUI Terminal ready.\nType a command and press Enter (e.g. sysinfo, ls, ps).", 2048)
+
+    // Default geometry (fits >= 1024x768 and scales nicely on 1280x800 / 1920x1080)
+    // Win 1: Web Browser (open by default)
+    gui_set_win(1, 1, 146, 26, 740)
+    mem.write_u32(g_gui_wins + 32, 560, 16)
+    // Win 2: Terminal (closed until launched, or open cleanly)
+    gui_set_win(2, 0, 190, 74, 680)
+    mem.write_u32(g_gui_wins + 64, 440, 16)
+    // Win 3: File Manager
+    gui_set_win(3, 0, 220, 90, 640)
+    mem.write_u32(g_gui_wins + 96, 420, 16)
+    // Win 4: System Monitor
+    gui_set_win(4, 0, 250, 110, 560)
+    mem.write_u32(g_gui_wins + 128, 390, 16)
+    // Win 5: Settings (Locale / Keymap / Timezone / Resolution)
+    gui_set_win(5, 0, 260, 86, 580)
+    mem.write_u32(g_gui_wins + 160, 420, 16)
+
+    g_gui_active = 1
+    g_gui_start_open = 0
+    g_gui_focus_input = 0
+    g_gui_drag_win = 0
+    g_gui_file_sel = 0
+    web_navigate("about:home", 76)
+    gui_refresh_files()
+}
+
+func gui_set_win(id: int, open: int, x: int, y: int, w: int) {
+    e := g_gui_wins + id * 32
+    mem.write_u32(e, open, 0)
+    mem.write_u32(e, x, 4)
+    mem.write_u32(e, y, 8)
+    mem.write_u32(e, w, 12)
+}
+
+func gui_win_open(id: int) -> int { return mem.read_u32(g_gui_wins + id * 32, 0) }
+func gui_win_x(id: int) -> int { return mem.read_u32(g_gui_wins + id * 32, 4) }
+func gui_win_y(id: int) -> int { return mem.read_u32(g_gui_wins + id * 32, 8) }
+func gui_win_w(id: int) -> int { return mem.read_u32(g_gui_wins + id * 32, 12) }
+func gui_win_h(id: int) -> int { return mem.read_u32(g_gui_wins + id * 32, 16) }
+
+func gui_open_win(id: int) {
+    mem.write_u32(g_gui_wins + id * 32, 1, 0)
+    g_gui_active = id
+    g_gui_start_open = 0
+    if id == 2 { g_gui_focus_input = 2 } else { g_gui_focus_input = 0 }
+}
+
+func gui_close_win(id: int) {
+    mem.write_u32(g_gui_wins + id * 32, 0, 0)
+    if g_gui_active == id {
+        g_gui_active = 0
+        i := 1
+        while i <= 5 {
+            if gui_win_open(i) != 0 {
+                g_gui_active = i
+                break
+            }
+            i = i + 1
+        }
+    }
+    g_gui_focus_input = 0
+}
+
+func gui_win_title(id: int) -> string {
+    if id == 1 { return i18n_tr("browser") + " - " + web_title() }
+    if id == 2 { return i18n_tr("terminal") }
+    if id == 3 { return i18n_tr("files") }
+    if id == 4 { return i18n_tr("sysmon") }
+    if id == 5 { return i18n_tr("settings") }
+    return "Window"
+}
+
+func gui_win_short(id: int) -> string {
+    if id == 1 { return "Web" }
+    if id == 2 { return "Term" }
+    if id == 3 { return "Files" }
+    if id == 4 { return "SysMon" }
+    if id == 5 { return "Config" }
+    return "Win"
+}
+
+func gui_refresh_files() {
+    p_ino := fs_resolve("/home")
+    if p_ino < 0 { p_ino = 0 }
+    buf64 := mem.alloc(64)
+    out := ""
+    ino := 1
+    while ino < 128 {
+        if fs_read_inode(ino, buf64) == 0 {
+            tp := fs_inode_type(buf64)
+            par := fs_inode_parent(buf64)
+            if tp != 0 and par == p_ino {
+                nm := fs_inode_name(buf64)
+                sz := fs_inode_size(buf64)
+                if tp == 2 { out = out + "[DIR] " + nm + "\n" }
+                else { out = out + string(sz) + "B " + nm + "\n" }
+            }
+        }
+        ino = ino + 1
+    }
+    mem.free(buf64)
+    if string.length(out) == 0 { out = "(empty)" }
+    bits_write_str(g_gui_file_list, 0, out, 1024)
+}
+
+func gui_draw_button(x: int, y: int, w: int, h: int, bg: int, label: string) {
+    video_fill_rounded_rect(x, y, w, h, 5, bg)
+    video_draw_rect(x, y, w, h, 5592575)
+    video_draw_text_px(x + 8, y + (h - 16) / 2, label, 16777215, -1, 1)
+}
+
+func gui_draw_browser_win(wx: int, wy: int, ww: int, wh: int) {
+    acc := 2450592
+    if g_gui_active == 1 { acc = 3375824 }
+    video_draw_window(wx, wy, ww, wh, gui_win_title(1), acc)
+
+    // Address toolbar: Back | Home | URL Input | Go
+    ty := wy + 32
+    gui_draw_button(wx + 8, ty, 52, 24, 2450592, "Back")
+    gui_draw_button(wx + 66, ty, 52, 24, 2450592, "Home")
+    ub_bg := 1185826
+    if g_gui_focus_input == 1 { ub_bg = 1978432 }
+    video_fill_rect_raw(wx + 126, ty, ww - 196, 24, ub_bg)
+    video_draw_rect(wx + 126, ty, ww - 196, 24, 5636095)
+    u_txt := bits_read_cstr(g_gui_url_buf, 0, 256)
+    if g_gui_focus_input == 1 { u_txt = u_txt + "_" }
+    video_draw_text_px(wx + 132, ty + 4, u_txt, 16777215, -1, 1)
+    gui_draw_button(wx + ww - 62, ty, 52, 24, 1867360, "Go")
+
+    // HTML viewport
+    web_render_viewport(wx + 8, wy + 62, ww - 16, wh - 90)
+    // Status bar
+    video_fill_rect_raw(wx + 8, wy + wh - 24, ww - 16, 18, 1185826)
+    video_draw_text_px(wx + 14, wy + wh - 23, web_status() + "  (PgUp/PgDn scroll)", 13421772, -1, 1)
+}
+
+func gui_draw_terminal_win(wx: int, wy: int, ww: int, wh: int) {
+    acc := 2450592
+    if g_gui_active == 2 { acc = 1867360 }
+    video_draw_window(wx, wy, ww, wh, gui_win_title(2), acc)
+    video_fill_rect_raw(wx + 8, wy + 32, ww - 16, wh - 72, 1052688)
+
+    txt := bits_read_cstr(g_gui_term_out, 0, 2048)
+    lines := string.split(txt, "\n")
+    n := len(lines)
+    max_rows := (wh - 80) / 18
+    start := 0
+    if n > max_rows { start = n - max_rows }
+    py := wy + 38
+    i := start
+    while i < n {
+        ln := "" + lines[i]
+        if string.length(ln) > 72 { ln = string.substring(ln, 0, 72) }
+        video_draw_text_px(wx + 14, py, ln, 13421772, -1, 1)
+        py = py + 18
+        i = i + 1
+    }
+
+    // Prompt input box
+    pbg := 1185826
+    if g_gui_focus_input == 2 { pbg = 1978432 }
+    video_fill_rect_raw(wx + 8, wy + wh - 34, ww - 16, 26, pbg)
+    video_draw_rect(wx + 8, wy + wh - 34, ww - 16, 26, 5635925)
+    cmd_s := bits_read_cstr(g_gui_term_cmd, 0, 256)
+    video_draw_text_px(wx + 14, wy + wh - 29, "ulang@os:/# " + cmd_s + "_", 5635925, -1, 1)
+}
+
+func gui_draw_files_win(wx: int, wy: int, ww: int, wh: int) {
+    acc := 2450592
+    if g_gui_active == 3 { acc = 12611584 }
+    video_draw_window(wx, wy, ww, wh, gui_win_title(3), acc)
+    video_fill_rect_raw(wx + 8, wy + 34, ww / 2 - 14, wh - 44, 1579808)
+    video_fill_rect_raw(wx + ww / 2 + 4, wy + 34, ww / 2 - 12, wh - 44, 1185826)
+
+    lst := bits_read_cstr(g_gui_file_list, 0, 1024)
+    rows := string.split(lst, "\n")
+    py := wy + 40
+    i := 0
+    while i < len(rows) and i < 14 {
+        r_txt := string.trim("" + rows[i])
+        if string.length(r_txt) > 0 {
+            fg := 13421772
+            if i == g_gui_file_sel {
+                video_fill_rect_raw(wx + 10, py - 2, ww / 2 - 18, 20, 2450592)
+                fg = 16777045
+            }
+            if string.length(r_txt) > 30 { r_txt = string.substring(r_txt, 0, 30) }
+            video_draw_text_px(wx + 14, py, r_txt, fg, -1, 1)
+            py = py + 22
+        }
+        i = i + 1
+    }
+
+    prev := bits_read_cstr(g_gui_file_prev, 0, 1024)
+    if string.length(prev) == 0 { prev = "Click a file row to inspect" }
+    plines := string.split(prev, "\n")
+    py = wy + 40
+    i = 0
+    while i < len(plines) and i < 16 {
+        pl := "" + plines[i]
+        if string.length(pl) > 32 { pl = string.substring(pl, 0, 32) }
+        video_draw_text_px(wx + ww / 2 + 10, py, pl, 5636095, -1, 1)
+        py = py + 20
+        i = i + 1
+    }
+}
+
+func gui_draw_sysmon_win(wx: int, wy: int, ww: int, wh: int) {
+    acc := 2450592
+    if g_gui_active == 4 { acc = 7556320 }
+    video_draw_window(wx, wy, ww, wh, gui_win_title(4), acc)
+    video_fill_rect_raw(wx + 8, wy + 34, ww - 16, wh - 44, 1579808)
+    video_draw_text_px(wx + 18, wy + 44,  "OS     : ULangOS v3.1 x86_64 Long Mode", 16777045, -1, 1)
+    video_draw_text_px(wx + 18, wy + 68,  "CPU    : " + hw_cpu_brand(), 13421772, -1, 1)
+    video_draw_text_px(wx + 18, wy + 92,  "GPU    : " + video_adapter_name(), 5636095, -1, 1)
+    video_draw_text_px(wx + 18, wy + 116, "Monitor: " + video_edid_str(), 13421772, -1, 1)
+    video_draw_text_px(wx + 18, wy + 140, "RAM/OOM: " + string(proc_ram_mb()) + " MiB | Used " + string(proc_total_used_bytes() / 1024) + " KiB | Kills=" + string(proc_oom_kills()), 5635925, -1, 1)
+    video_draw_text_px(wx + 18, wy + 164, "Net    : IP=" + bits_ip_str(net_get_ip()) + " | WiFi=" + wifi_ssid(), 13421772, -1, 1)
+    video_draw_text_px(wx + 18, wy + 188, "Locale : " + i18n_locale_code() + " | Keymap=" + hw_keymap_name(), 16777045, -1, 1)
+    video_draw_text_px(wx + 18, wy + 212, "Time   : " + i18n_local_datetime(), 5636095, -1, 1)
+}
+
+func gui_draw_settings_win(wx: int, wy: int, ww: int, wh: int) {
+    acc := 2450592
+    if g_gui_active == 5 { acc = 3375824 }
+    video_draw_window(wx, wy, ww, wh, gui_win_title(5), acc)
+    video_fill_rect_raw(wx + 8, wy + 34, ww - 16, wh - 44, 1579808)
+
+    // 1. UI Language / Locale
+    video_draw_text_px(wx + 18, wy + 44, i18n_tr("locale_lbl") + ": " + i18n_tr("lang_name"), 16777045, -1, 1)
+    c0 := 2450592
+    c1 := 2450592
+    c2 := 2450592
+    if i18n_get_locale() == 0 { c0 = 1867360 }
+    if i18n_get_locale() == 1 { c1 = 1867360 }
+    if i18n_get_locale() == 2 { c2 = 1867360 }
+    gui_draw_button(wx + 18,  wy + 68, 110, 28, c0, "en_US")
+    gui_draw_button(wx + 138, wy + 68, 110, 28, c1, "ru_RU")
+    gui_draw_button(wx + 258, wy + 68, 110, 28, c2, "uk_UA")
+
+    // 2. Keyboard Layout
+    video_draw_text_px(wx + 18, wy + 112, i18n_tr("keymap_lbl") + ": [" + hw_keymap_name() + "] (Alt+Shift / F7)", 16777045, -1, 1)
+    k0 := 2450592
+    k1 := 2450592
+    k2 := 2450592
+    if hw_get_keymap() == 0 { k0 = 1867360 }
+    if hw_get_keymap() == 1 { k1 = 1867360 }
+    if hw_get_keymap() == 2 { k2 = 1867360 }
+    gui_draw_button(wx + 18,  wy + 136, 110, 28, k0, "US QWERTY")
+    gui_draw_button(wx + 138, wy + 136, 110, 28, k1, "RU ЙЦУКЕН")
+    gui_draw_button(wx + 258, wy + 136, 110, 28, k2, "UA Укр")
+
+    // 3. Timezone
+    video_draw_text_px(wx + 18, wy + 182, i18n_tr("tz_lbl") + ": " + i18n_local_datetime(), 16777045, -1, 1)
+    gui_draw_button(wx + 18,  wy + 206, 88, 28, 2450592, "UTC+0")
+    gui_draw_button(wx + 114, wy + 206, 88, 28, 2450592, "EET+2")
+    gui_draw_button(wx + 210, wy + 206, 88, 28, 2450592, "MSK+3")
+    gui_draw_button(wx + 306, wy + 206, 88, 28, 2450592, "EST-5")
+    gui_draw_button(wx + 402, wy + 206, 88, 28, 2450592, "JST+9")
+
+    // 4. Resolution
+    video_draw_text_px(wx + 18, wy + 252, i18n_tr("res_lbl") + ": " + string(video_width()) + "x" + string(video_height()), 16777045, -1, 1)
+    gui_draw_button(wx + 18,  wy + 276, 110, 28, 2450592, "1024x768")
+    gui_draw_button(wx + 138, wy + 276, 110, 28, 2450592, "1280x800")
+    gui_draw_button(wx + 258, wy + 276, 110, 28, 2450592, "1920x1080")
+}
+
+func gui_draw_one_window(id: int) {
+    if gui_win_open(id) == 0 { return }
+    wx := gui_win_x(id)
+    wy := gui_win_y(id)
+    ww := gui_win_w(id)
+    wh := gui_win_h(id)
+    if id == 1 { gui_draw_browser_win(wx, wy, ww, wh) }
+    if id == 2 { gui_draw_terminal_win(wx, wy, ww, wh) }
+    if id == 3 { gui_draw_files_win(wx, wy, ww, wh) }
+    if id == 4 { gui_draw_sysmon_win(wx, wy, ww, wh) }
+    if id == 5 { gui_draw_settings_win(wx, wy, ww, wh) }
+}
+
+func gui_draw_desktop_icons() {
+    id := 1
+    while id <= 5 {
+        ix := 18
+        iy := 22 + (id - 1) * 96
+        bg := 2239538
+        if id == 1 { bg = 2450592 }
+        if id == 2 { bg = 1867360 }
+        if id == 3 { bg = 12611584 }
+        if id == 4 { bg = 7556320 }
+        if id == 5 { bg = 3375824 }
+        lbl := gui_win_short(id)
+        video_fill_rounded_rect(ix + 10, iy, 64, 46, 8, bg)
+        video_draw_rect(ix + 10, iy, 64, 46, 16448255)
+        video_draw_text_px(ix + 10 + (64 - string.length(lbl) * 9) / 2, iy + 15, lbl, 16777215, -1, 1)
+        video_draw_text_px(ix + 10 + (64 - string.length(lbl) * 9) / 2, iy + 52, lbl, 16777215, -1, 1)
+        id = id + 1
+    }
+}
+
+func gui_draw_taskbar_and_start() {
+    w := video_width()
+    h := video_height()
+    ty := h - 40
+
+    // Taskbar background
+    video_fill_rect_raw(0, ty, w, 40, 1185826)
+    video_draw_line(0, ty, w - 1, ty, 3375824)
+
+    // Start button ("Пуск" / "Start")
+    sbg := 2450592
+    if g_gui_start_open != 0 { sbg = 3375824 }
+    gui_draw_button(6, ty + 5, 96, 30, sbg, i18n_tr("start"))
+
+    // Open Window Task Buttons
+    bx := 112
+    id := 1
+    while id <= 5 {
+        if gui_win_open(id) != 0 and bx + 92 < w - 340 {
+            wbg := 1978432
+            if g_gui_active == id { wbg = 3375824 }
+            gui_draw_button(bx, ty + 5, 86, 30, wbg, gui_win_short(id))
+            bx = bx + 92
+        }
+        id = id + 1
+    }
+
+    // System Tray (Right side): [Locale] [Keymap] [Clock TZ] [Exit]
+    gui_draw_button(w - 332, ty + 5, 42, 30, 1978432, i18n_locale_short())
+    gui_draw_button(w - 284, ty + 5, 42, 30, 1978432, hw_keymap_name())
+    clk := i18n_local_time_hm() + " " + i18n_tz_name()
+    video_fill_rounded_rect(w - 236, ty + 5, 146, 30, 5, 1579808)
+    video_draw_text_px(w - 228, ty + 12, clk, 5636095, -1, 1)
+    gui_draw_button(w - 84, ty + 5, 76, 30, 11542562, "Exit")
+
+    // Start Menu Popup ("Меню Пуск")
+    if g_gui_start_open != 0 {
+        mx := 6
+        mh := 312
+        my := ty - mh - 4
+        mw := 284
+        video_fill_rounded_rect(mx + 4, my + 4, mw, mh, 8, 921880)
+        video_fill_rounded_rect(mx, my, mw, mh, 8, 1978432)
+        video_draw_rect(mx, my, mw, mh, 5636095)
+        video_fill_gradient_v(mx + 1, my + 1, mw - 2, 42, 3375824, 1713468)
+        video_draw_text_px(mx + 14, my + 8, "ULangOS v3.1  [" + hw_keymap_name() + "]", 16777215, -1, 1)
+        video_draw_text_px(mx + 14, my + 24, i18n_tr("lang_name"), 5636095, -1, 1)
+
+        // 7 Menu Items (y = my + 50 + idx * 36)
+        gui_draw_button(mx + 10, my + 50,  mw - 20, 30, 2450592,  "1. " + i18n_tr("browser"))
+        gui_draw_button(mx + 10, my + 86,  mw - 20, 30, 1867360,  "2. " + i18n_tr("terminal"))
+        gui_draw_button(mx + 10, my + 122, mw - 20, 30, 12611584, "3. " + i18n_tr("files"))
+        gui_draw_button(mx + 10, my + 158, mw - 20, 30, 7556320,  "4. " + i18n_tr("sysmon"))
+        gui_draw_button(mx + 10, my + 194, mw - 20, 30, 3375824,  "5. " + i18n_tr("settings"))
+        gui_draw_button(mx + 10, my + 230, mw - 20, 30, 5592405,  "6. " + i18n_tr("exit_cli"))
+        gui_draw_button(mx + 10, my + 266, mw - 20, 30, 11542562, "7. " + i18n_tr("shutdown"))
+    }
+}
+
+func gui_render_full(mx: int, my: int) {
+    old_af := video_set_auto_flush(0)
+    video_ensure_gui_caches()
+    if g_vid_wp_buf != 0 {
+        video_copy_fast(g_vid_backbuf, g_vid_wp_buf, video_width() * video_height() * 4)
+    } else {
+        video_fill_rect_raw(0, 0, video_width(), video_height(), 1056896)
+    }
+    gui_draw_desktop_icons()
+
+    // Draw inactive open windows first, active window on top
+    id := 1
+    while id <= 5 {
+        if id != g_gui_active { gui_draw_one_window(id) }
+        id = id + 1
+    }
+    if g_gui_active >= 1 and g_gui_active <= 5 {
+        gui_draw_one_window(g_gui_active)
+    }
+
+    gui_draw_taskbar_and_start()
+    if g_vid_gui_buf != 0 {
+        video_copy_fast(g_vid_gui_buf, g_vid_backbuf, video_width() * video_height() * 4)
+    }
+    video_draw_mouse_cursor(mx, my)
+    video_set_auto_flush(old_af)
+    video_present()
+}
+
+func gui_run_term_cmd(cmd: string) {
+    c := string.trim(cmd)
+    if string.length(c) == 0 { return }
+    if g_gui_exec_cb == 0 {
+        bits_write_str(g_gui_term_out, 0, "Command: " + c + "\n(No shell callback attached)", 2048)
+        return
+    }
+    p := mem.alloc(256)
+    bits_write_str(p, 0, c, 256)
+    con_capture_start(1)
+    cb := g_gui_exec_cb
+    cb(p)
+    out := con_capture_stop()
+    mem.free(p)
+    if string.length(out) == 0 { out = "(OK)" }
+    bits_write_str(g_gui_term_out, 0, out, 2048)
+}
+
+func gui_handle_key_to_buf(buf: int, k: int) -> int {
+    if k == 321 { // Ctrl+U: clear entire line
+        bits_write_str(buf, 0, "", 256)
+        return 1
+    }
+    s := bits_read_cstr(buf, 0, 256)
+    if k == 8 {
+        n := string.length(s)
+        if n > 0 { bits_write_str(buf, 0, string.substring(s, 0, n - 1), 256) }
+        return 1
+    }
+    if (k >= 32 and k <= 126) or (k >= 128 and k <= 201) {
+        if string.length(s) < 200 {
+            bits_write_str(buf, 0, s + string.from_code_point(k), 256)
+        }
+        return 1
+    }
+    return 0
+}
+
+// Returns: 0=nothing, 1=dirty_scene, 2=exit_gui, 3=shutdown
+func gui_handle_click(mx: int, my: int) -> int {
+    w := video_width()
+    h := video_height()
+    ty := h - 40
+
+    // 1. Start Menu items if open
+    if g_gui_start_open != 0 {
+        smx := 6
+        smw := 284
+        smh := 312
+        smy := ty - smh - 4
+        if mx >= smx and mx <= smx + smw and my >= smy and my <= smy + smh {
+            idx := (my - (smy + 50)) / 36
+            if idx == 0 { gui_open_win(1)
+            return 1 }
+            if idx == 1 { gui_open_win(2)
+            return 1 }
+            if idx == 2 { gui_refresh_files()
+            gui_open_win(3)
+            return 1 }
+            if idx == 3 { gui_open_win(4)
+            return 1 }
+            if idx == 4 { gui_open_win(5)
+            return 1 }
+            if idx == 5 { return 2 }
+            if idx == 6 { return 3 }
+            return 1
+        }
+        g_gui_start_open = 0
+    }
+
+    // 2. Taskbar clicks
+    if my >= ty {
+        if mx >= 6 and mx <= 102 {
+            if g_gui_start_open != 0 { g_gui_start_open = 0 } else { g_gui_start_open = 1 }
+            return 1
+        }
+        // Tray buttons
+        if mx >= w - 332 and mx <= w - 290 { i18n_cycle_locale()
+        return 1 }
+        if mx >= w - 284 and mx <= w - 242 { hw_cycle_keymap()
+        return 1 }
+        if mx >= w - 236 and mx <= w - 90 { gui_open_win(5)
+        return 1 }
+        if mx >= w - 84 and mx <= w - 8 { return 2 }
+        // Taskbar window pills
+        bx := 112
+        id := 1
+        while id <= 5 {
+            if gui_win_open(id) != 0 and bx + 92 < w - 340 {
+                if mx >= bx and mx <= bx + 86 {
+                    g_gui_active = id
+                    return 1
+                }
+                bx = bx + 92
+            }
+            id = id + 1
+        }
+        return 1
+    }
+
+    // 3. Active window hit test, then other windows
+    id := g_gui_active
+    check_order := 0
+    while check_order < 6 {
+        wid := id
+        if check_order > 0 { wid = check_order }
+        if wid >= 1 and wid <= 5 and gui_win_open(wid) != 0 {
+            wx := gui_win_x(wid)
+            wy := gui_win_y(wid)
+            ww := gui_win_w(wid)
+            wh := gui_win_h(wid)
+            if mx >= wx and mx <= wx + ww and my >= wy and my <= wy + wh {
+                g_gui_active = wid
+                // Close button (top-right red circle)
+                if my <= wy + 28 and mx >= wx + ww - 26 {
+                    gui_close_win(wid)
+                    return 1
+                }
+                // Titlebar drag
+                if my <= wy + 28 {
+                    g_gui_drag_win = wid
+                    g_gui_drag_ox = mx - wx
+                    g_gui_drag_oy = my - wy
+                    return 1
+                }
+                // Window-specific controls
+                if wid == 1 {
+                    bty := wy + 32
+                    if my >= bty and my <= bty + 24 {
+                        if mx >= wx + 8 and mx <= wx + 60 { web_back(76)
+                        bits_write_str(g_gui_url_buf, 0, web_url(), 256)
+                        return 1 }
+                        if mx >= wx + 66 and mx <= wx + 118 { bits_write_str(g_gui_url_buf, 0, "about:home", 256)
+                        web_navigate("about:home", 76)
+                        return 1 }
+                        if mx >= wx + ww - 62 { web_navigate(bits_read_cstr(g_gui_url_buf, 0, 256), 76)
+                        return 1 }
+                        if mx >= wx + 126 { g_gui_focus_input = 1
+                        return 1 }
+                    }
+                    href := web_hit_test_link(mx, my)
+                    if string.length(href) > 0 {
+                        bits_write_str(g_gui_url_buf, 0, href, 256)
+                        web_navigate(href, 76)
+                        return 1
+                    }
+                    g_gui_focus_input = 0
+                    return 1
+                }
+                if wid == 2 {
+                    g_gui_focus_input = 2
+                    return 1
+                }
+                if wid == 3 {
+                    // Select file row
+                    row := (my - (wy + 38)) / 22
+                    if mx < wx + ww / 2 and row >= 0 and row < 14 {
+                        g_gui_file_sel = row
+                        lst := bits_read_cstr(g_gui_file_list, 0, 1024)
+                        rows := string.split(lst, "\n")
+                        if row < len(rows) {
+                            // Extract filename token (last token in row)
+                            toks := string.split(string.trim("" + rows[row]), " ")
+                            if len(toks) > 0 {
+                                fname := string.trim("" + toks[len(toks) - 1])
+                                path := "/home/" + fname
+                                if fs_get_size(path) >= 0 {
+                                    bits_write_str(g_gui_file_prev, 0, fs_read_file(path), 1024)
+                                }
+                            }
+                        }
+                    }
+                    return 1
+                }
+                if wid == 5 {
+                    // Settings buttons
+                    if my >= wy + 68 and my <= wy + 96 {
+                        if mx >= wx + 18 and mx <= wx + 128 { i18n_set_locale(0) }
+                        if mx >= wx + 138 and mx <= wx + 248 { i18n_set_locale(1) }
+                        if mx >= wx + 258 and mx <= wx + 368 { i18n_set_locale(2) }
+                        return 1
+                    }
+                    if my >= wy + 136 and my <= wy + 164 {
+                        if mx >= wx + 18 and mx <= wx + 128 { hw_set_keymap(0) }
+                        if mx >= wx + 138 and mx <= wx + 248 { hw_set_keymap(1) }
+                        if mx >= wx + 258 and mx <= wx + 368 { hw_set_keymap(2) }
+                        return 1
+                    }
+                    if my >= wy + 206 and my <= wy + 234 {
+                        if mx >= wx + 18 and mx <= wx + 106 { i18n_set_tz_str("UTC+0") }
+                        if mx >= wx + 114 and mx <= wx + 202 { i18n_set_tz_str("EET") }
+                        if mx >= wx + 210 and mx <= wx + 298 { i18n_set_tz_str("MSK") }
+                        if mx >= wx + 306 and mx <= wx + 394 { i18n_set_tz_str("EST") }
+                        if mx >= wx + 402 and mx <= wx + 490 { i18n_set_tz_str("JST") }
+                        return 1
+                    }
+                    if my >= wy + 276 and my <= wy + 304 {
+                        if mx >= wx + 18 and mx <= wx + 128 { video_set_mode(1024, 768) }
+                        if mx >= wx + 138 and mx <= wx + 248 { video_set_mode(1280, 800) }
+                        if mx >= wx + 258 and mx <= wx + 368 { video_set_mode(1920, 1080) }
+                        return 1
+                    }
+                    return 1
+                }
+                return 1
+            }
+        }
+        check_order = check_order + 1
+    }
+
+    // 4. Desktop Icon clicks (left column x=18..96)
+    if mx >= 18 and mx <= 96 {
+        icon_id := (my - 22) / 96 + 1
+        if icon_id >= 1 and icon_id <= 5 {
+            if icon_id == 3 { gui_refresh_files() }
+            gui_open_win(icon_id)
+            return 1
+        }
+    }
+    g_gui_focus_input = 0
+    return 1
+}
+
+func gui_desktop_run() -> int {
+    if video_is_present() == 0 { return -1 }
+    prev_w := video_width()
+    prev_h := video_height()
+    was_gfx := video_is_gfx()
+    hw_mouse_init()
+    if video_is_gfx() == 0 or video_width() < 1024 {
+        if video_set_mode(1024, 768) != 0 { return -1 }
+    }
+    gui_init_state()
+
+    dirty := 1
+    prev_mx := hw_mouse_x()
+    prev_my := hw_mouse_y()
+    prev_mb := 0
+    t_sec := hw_uptime_ms()
+    do_shutdown := 0
+
+    while 1 == 1 {
+        hw_mouse_poll()
+        mx := hw_mouse_x()
+        my := hw_mouse_y()
+        mb := hw_mouse_buttons()
+        left_dn := bits_test(mb, 0)
+
+        if left_dn != 0 and prev_mb == 0 {
+            act := gui_handle_click(mx, my)
+            if act == 2 { break }
+            if act == 3 { do_shutdown = 1
+            break }
+            if act != 0 { dirty = 1 }
+        } else {
+            if left_dn != 0 and g_gui_drag_win != 0 {
+                nx := mx - g_gui_drag_ox
+                ny := my - g_gui_drag_oy
+                if nx < 0 { nx = 0 }
+                if ny < 0 { ny = 0 }
+                if ny > video_height() - 80 { ny = video_height() - 80 }
+                mem.write_u32(g_gui_wins + g_gui_drag_win * 32, nx, 4)
+                mem.write_u32(g_gui_wins + g_gui_drag_win * 32, ny, 8)
+                dirty = 1
+            } else {
+                if left_dn == 0 { g_gui_drag_win = 0 }
+            }
+        }
+        prev_mb = left_dn
+
+        k := hw_poll_key()
+        if k != 0 {
+            if k == 27 {
+                if g_gui_start_open != 0 { g_gui_start_open = 0
+                dirty = 1 }
+                else { break }
+            } else {
+                if k == 303 { break } // Ctrl+C
+                if k == 271 or k == 280 {
+                    if k == 271 { hw_cycle_keymap() }
+                    dirty = 1
+                } else {
+                    if k == 278 {
+                        if g_gui_start_open != 0 { g_gui_start_open = 0 } else { g_gui_start_open = 1 }
+                        dirty = 1
+                    } else {
+                        if g_gui_focus_input == 1 {
+                            if k == 13 {
+                                web_navigate(bits_read_cstr(g_gui_url_buf, 0, 256), 76)
+                                g_gui_focus_input = 0
+                                dirty = 1
+                            } else {
+                                if gui_handle_key_to_buf(g_gui_url_buf, k) != 0 { dirty = 1 }
+                            }
+                        } else {
+                            if g_gui_focus_input == 2 {
+                                if k == 13 {
+                                    c := bits_read_cstr(g_gui_term_cmd, 0, 256)
+                                    bits_write_str(g_gui_term_cmd, 0, "", 256)
+                                    gui_run_term_cmd(c)
+                                    dirty = 1
+                                } else {
+                                    if k == 9 { g_gui_focus_input = 0
+                                    dirty = 1 }
+                                    else { if gui_handle_key_to_buf(g_gui_term_cmd, k) != 0 { dirty = 1 } }
+                                }
+                            } else {
+                                // Desktop navigation keys
+                                if k == 256 { hw_mouse_move_rel(0, -16) }
+                                if k == 257 { hw_mouse_move_rel(0, 16) }
+                                if k == 258 { hw_mouse_move_rel(-16, 0) }
+                                if k == 259 { hw_mouse_move_rel(16, 0) }
+                                if k == 260 { hw_mouse_move_rel(-video_width(), 0) }
+                                if k == 261 { hw_mouse_move_rel(video_width(), 0) }
+                                if k == 263 and g_gui_active == 1 { web_scroll_lines(-5)
+                                dirty = 1 }
+                                if k == 264 and g_gui_active == 1 { web_scroll_lines(5)
+                                dirty = 1 }
+                                if k == 113 or k == 81 { break } // q/Q
+                                if k == 115 or k == 83 { // s/S toggle Start Menu
+                                    if g_gui_start_open != 0 { g_gui_start_open = 0 } else { g_gui_start_open = 1 }
+                                    dirty = 1
+                                }
+                                if k == 312 { g_gui_focus_input = 1
+                                g_gui_active = 1
+                                dirty = 1 } // Ctrl+L URL bar
+                                if k == 9 {
+                                    g_gui_active = (g_gui_active % 5) + 1
+                                    gui_open_win(g_gui_active)
+                                    dirty = 1
+                                }
+                                if k == 13 or k == 32 {
+                                    act := gui_handle_click(mx, my)
+                                    if act == 2 { break }
+                                    if act == 3 { do_shutdown = 1
+                                    break }
+                                    dirty = 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        mx = hw_mouse_x()
+        my = hw_mouse_y()
+        now := hw_uptime_ms()
+        if now - t_sec >= 15000 {
+            t_sec = now
+            dirty = 1
+        }
+
+        if dirty != 0 {
+            gui_render_full(mx, my)
+            prev_mx = mx
+            prev_my = my
+            dirty = 0
+        } else {
+            if mx != prev_mx or my != prev_my {
+                video_restore_cursor_bg(prev_mx, prev_my)
+                video_draw_mouse_cursor(mx, my)
+                video_present_rect(prev_mx, prev_my, 12, 16)
+                video_present_rect(mx, my, 12, 16)
+                prev_mx = mx
+                prev_my = my
+            } else {
+                hw_sleep_ms(10)
+            }
+        }
+    }
+
+    if do_shutdown != 0 {
+        hw_shutdown()
+    }
+    if was_gfx == 0 {
+        video_set_mode(0, 0)
+    } else {
+        if prev_w != video_width() or prev_h != video_height() {
+            video_set_mode(prev_w, prev_h)
+        }
+    }
+    return 0
+}

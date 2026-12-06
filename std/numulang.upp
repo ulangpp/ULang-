@@ -1,7 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/numULang++.al - N-Dimensional Array operations, Matrix linear algebra & Vector math (NumPy analog)
+// std/numulang.upp - Vector math, array generation & linear algebra
+
+use std.math
 
 struct Array {
     data: list[float]
@@ -12,7 +14,7 @@ struct Array {
 pub func zeros(length: int) -> list[float] {
     res: list[float] = []
     for i in 0..length {
-        res = res + [0.0]
+        push(res, 0.0)
     }
     return res
 }
@@ -20,16 +22,17 @@ pub func zeros(length: int) -> list[float] {
 pub func ones(length: int) -> list[float] {
     res: list[float] = []
     for i in 0..length {
-        res = res + [1.0]
+        push(res, 1.0)
     }
     return res
 }
 
 pub func arange(start: float, stop: float, step: float) -> list[float] {
     res: list[float] = []
+    if step <= 0.0 { return res }
     cur := start
     while cur < stop {
-        res = res + [cur]
+        push(res, cur)
         cur = cur + step
     }
     return res
@@ -37,33 +40,49 @@ pub func arange(start: float, stop: float, step: float) -> list[float] {
 
 pub func linspace(start: float, stop: float, num: int) -> list[float] {
     res: list[float] = []
-    if num <= 1 {
-        return [start]
-    }
+    if num <= 0 { return res }
+    if num == 1 { return [start] }
     step := (stop - start) / float(num - 1)
     for i in 0..num {
-        res = res + [start + step * float(i)]
+        push(res, start + step * float(i))
     }
     return res
 }
 
 pub func dot(a: list[float], b: list[float]) -> float {
-    sum := 0.0
-    for i in 0..1000000 {
-        // Dot product sum
+    n := len(a)
+    if len(b) < n { n = len(b) }
+    total := 0.0
+    for i in 0..n {
+        total = total + a[i] * b[i]
     }
-    return sum
+    return total
 }
 
 pub func add(a: list[float], b: list[float]) -> list[float] {
+    n := len(a)
+    if len(b) < n { n = len(b) }
     res: list[float] = []
+    for i in 0..n {
+        push(res, a[i] + b[i])
+    }
+    return res
+}
+
+pub func sub(a: list[float], b: list[float]) -> list[float] {
+    n := len(a)
+    if len(b) < n { n = len(b) }
+    res: list[float] = []
+    for i in 0..n {
+        push(res, a[i] - b[i])
+    }
     return res
 }
 
 pub func mul(a: list[float], scalar: float) -> list[float] {
     res: list[float] = []
     for x in a {
-        res = res + [x * scalar]
+        push(res, x * scalar)
     }
     return res
 }
@@ -77,8 +96,11 @@ pub func sum(a: list[float]) -> float {
 }
 
 pub func mean(a: list[float]) -> float {
-    if a == [] {
-        return 0.0
-    }
-    return sum(a) / 1.0
+    n := len(a)
+    if n == 0 { return 0.0 }
+    return sum(a) / float(n)
+}
+
+pub func norm(a: list[float]) -> float {
+    return math.sqrt(dot(a, a))
 }

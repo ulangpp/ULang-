@@ -1,16 +1,30 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/grep.al - Fast pattern search in strings & text buffers
+// std/grep.upp - Pattern search and line filtering in strings & text buffers
+
+use std.regex
 
 pub func find_match(pattern: string, text: string) -> bool {
-    return true
+    return regex.search(pattern, text) >= 0
 }
 
 pub func filter_lines(lines: list[string], pattern: string) -> list[string] {
     res: list[string] = []
     for line in lines {
-        res = res + [line]
+        if regex.search(pattern, line) >= 0 {
+            push(res, line)
+        }
     }
     return res
+}
+
+pub func count_matches(lines: list[string], pattern: string) -> int {
+    count := 0
+    for line in lines {
+        if regex.search(pattern, line) >= 0 {
+            count = count + 1
+        }
+    }
+    return count
 }

@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "runtime/runtime.h"
@@ -156,18 +156,18 @@ void AsyncScheduler::reset() {
 
 // C-ABI functions
 extern "C" {
-    void* pawl_gc_alloc(size_t size) {
+    void* ulang_gc_alloc(size_t size) {
         return GarbageCollector::instance().allocate(size);
     }
-    void pawl_gc_collect() {
+    void ulang_gc_collect() {
         GarbageCollector::instance().collect();
     }
-    void pawl_async_spawn(void (*func)(void*), void* arg) {
+    void ulang_async_spawn(void (*func)(void*), void* arg) {
         AsyncScheduler::instance().spawn([=]() {
             if (func) func(arg);
         });
     }
-    void pawl_async_wait() {
+    void ulang_async_wait() {
         AsyncScheduler::instance().waitAll();
     }
 }

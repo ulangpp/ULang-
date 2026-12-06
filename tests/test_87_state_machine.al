@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 87: State machine - state transitions and management.
 
 // 1. Simple state machine

@@ -1,0 +1,34 @@
+use std.mem
+use std.cpu
+use std.string
+
+func vga_write(row: int, col: int, text: string, attr: int) {
+    vga := 753664
+    i := 0
+    n := string.length(text)
+    while i < n {
+        ch := string.code_point_at(text, i)
+        cell := attr * 256 + ch
+        mem.write_u16(vga, cell, (row * 80 + col + i) * 2)
+        i = i + 1
+    }
+}
+
+func kernel_main() {
+    vga := 753664
+    i := 0
+    while i < 2000 {
+        mem.write_u16(vga, 7968, i * 2)
+        i = i + 1
+    }
+
+    vga_write(10, 22, "====================================", 27)
+    vga_write(12, 28, "Hello from ULang++ !!!", 30)
+    vga_write(14, 22, "====================================", 27)
+    vga_write(17, 25, "x86_64 Bare-Metal Kernel Ready", 31)
+
+    cpu.cli()
+    loop {
+        cpu.hlt()
+    }
+}

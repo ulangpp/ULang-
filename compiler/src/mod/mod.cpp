@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "mod/mod.h"
@@ -128,7 +128,7 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
     dirs.push_back(exeDir.parent_path() / "std");
     dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "std");
 
-    // Check ProgramData/ULangLibs/libs and legacy ProgramData/PawlLibs/libs
+    // Check ProgramData/ULangLibs/libs
     const char* progData = std::getenv("ProgramData");
     if (progData && *progData) {
         dirs.push_back(std::filesystem::path(progData) / "ULangLibs" / "libs");

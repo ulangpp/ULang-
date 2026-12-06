@@ -6,7 +6,7 @@
 ## Context
 
 The output binary must not link libc/CRT and must not depend on a Go runtime.
-Pawl programs allocate strings, lists, maps, objects, closures and errors.
+ULang++ programs allocate strings, lists, maps, objects, closures and errors.
 The compiler itself can use the host C++ runtime, but generated code cannot.
 
 ## Decision
@@ -42,7 +42,7 @@ No `malloc`, `free`, `new`, `delete`, `mmap` wrapper from libc, no CRT startup.
   object header.
 - Sweep returns whole free spans to the OS when a span becomes empty.
 - Collection is triggered by allocation bytes since last GC and a configurable
-  heap limit; `pawl` programs can call `gc.collect()`.
+  heap limit; `ulang++` programs can call `gc.collect()`.
 - No finalizers in v1; resources (files, sockets, handles) have explicit
   `close` and a deterministic `defer`/scope-exit mechanism.
 
@@ -73,7 +73,7 @@ No `malloc`, `free`, `new`, `delete`, `mmap` wrapper from libc, no CRT startup.
 ## Alternatives considered
 
 1. **Reference counting** — rejected: cycles through closures/classes are
-   common in Pawl programs; weak/cycle collection adds complexity.
+   common in ULang++ programs; weak/cycle collection adds complexity.
 2. **Copying/compacting GC** — rejected: moves objects, invalidates FFI
    pointers and native handles.
 3. **Arena-only / never free** — rejected for long-running servers and GUI.

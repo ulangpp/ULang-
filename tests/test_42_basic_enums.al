@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 42: Basic enums - enum variants, constructors, and usage.
 
 // 1. Simple enum definition

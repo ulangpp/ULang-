@@ -1,8 +1,8 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ============================================================
-// Pawl Lang: Демонстрация управления системным и процессным PATH
+// ULang++: Демонстрация управления системным и процессным PATH
 // ============================================================
 
 use std.env
@@ -64,4 +64,4 @@ println("Постоянных записей в User PATH: " + string(len(user_p
 if len(user_paths) > 0 {
     println("Первая постоянная запись пользователя: " + string(user_paths[0]))
 }
-println("\nГотово! Pawl полностью контролирует как локальный, так и постоянный системный PATH.")
+println("\nГотово! ULang++ полностью контролирует как локальный, так и постоянный системный PATH.")

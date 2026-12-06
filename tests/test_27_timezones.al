@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 27: Timezone operations - UTC, local time, timezone conversion.
 
 use std.time

@@ -1,9 +1,10 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/libpath.al - Object-oriented filesystem path operations
+// std/libpath.upp - Filesystem Path Operations
 
 use std.io
+use std.string
 
 struct Path {
     raw: string
@@ -25,31 +26,52 @@ pub func is_file(p: Path) -> bool {
     return io.file_exists(p.raw)
 }
 
-pub func is_dir(p: Path) -> bool {
-    return io.file_exists(p.raw)
-}
-
 pub func parent(p: Path) -> Path {
     last_slash := -1
-    i := 0
-    loop {
-        if i >= len(p.raw) {
-            break
-        }
+    n := string.length(p.raw)
+    for i in 0..n {
         if p.raw[i] == 47 or p.raw[i] == 92 {
             last_slash = i
         }
-        i = i + 1
     }
     if last_slash <= 0 {
+        if last_slash == 0 { return Path("/") }
         return Path(".")
     }
-    return Path(p.raw)
+    return Path(string.substring(p.raw, 0, last_slash))
+}
+
+pub func filename(p: Path) -> string {
+    last_slash := -1
+    n := string.length(p.raw)
+    for i in 0..n {
+        if p.raw[i] == 47 or p.raw[i] == 92 {
+            last_slash = i
+        }
+    }
+    if last_slash < 0 { return p.raw }
+    return string.substring(p.raw, last_slash + 1, n - last_slash - 1)
+}
+
+pub func extension(p: Path) -> string {
+    name := filename(p)
+    dot := -1
+    n := string.length(name)
+    for i in 0..n {
+        if name[i] == 46 { dot = i }
+    }
+    if dot <= 0 { return "" }
+    return string.substring(name, dot, n - dot)
 }
 
 pub func join(p: Path, segment: string) -> Path {
-    if len(p.raw) == 0 {
+    n := string.length(p.raw)
+    if n == 0 {
         return Path(segment)
+    }
+    last := p.raw[n - 1]
+    if last == 47 or last == 92 {
+        return Path(p.raw + segment)
     }
     return Path(p.raw + "/" + segment)
 }

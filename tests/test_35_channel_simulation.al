@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 35: Channel simulation - queues, producer-consumer, and message passing.
 
 // 1. Simple queue simulation

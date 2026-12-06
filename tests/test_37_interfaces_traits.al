@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 37: Interfaces and traits - polymorphic contracts and implementation.
 
 // 1. Interface-like pattern using structs

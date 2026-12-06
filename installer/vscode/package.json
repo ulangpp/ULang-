@@ -1,0 +1,214 @@
+{
+  "name": "ulangpp",
+  "displayName": "ULang++",
+  "description": "Official ULang++ 2.4.4 language support: rich syntax highlighting, live compiler diagnostics, IntelliSense, Ring-0 OS dev tools, IR/AST preview, and file icons.",
+  "version": "2.4.4",
+  "publisher": "ulangpp",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/ulangpp/ULang-#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ulangpp/ULang-.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ulangpp/ULang-/issues"
+  },
+  "icon": "icons/ulang-logo.png",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "keywords": [
+    "ulang",
+    "ulang++",
+    "upp",
+    "systems",
+    "bare-metal",
+    "osdev"
+  ],
+  "activationEvents": [
+    "onLanguage:ulang"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ulang",
+        "aliases": [
+          "ULang++",
+          "ulang",
+          "upp"
+        ],
+        "extensions": [
+          ".upp",
+          ".al"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/ulang-file.png",
+          "dark": "./icons/ulang-file.png"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ulang",
+        "scopeName": "source.ulang",
+        "path": "./syntaxes/ulang.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "ulang",
+        "path": "./snippets/ulang.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "ulangpp-file-icons",
+        "label": "ULang++ File Icons",
+        "path": "./icons/ulang-icon-theme.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "ulangpp.runFile",
+        "title": "ULang++: Run Current File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "ulangpp.buildFile",
+        "title": "ULang++: Build Executable",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "ulangpp.buildKernel",
+        "title": "ULang++: Build Freestanding OS Kernel (Multiboot ELF)",
+        "icon": "$(chip)"
+      },
+      {
+        "command": "ulangpp.buildEfi",
+        "title": "ULang++: Build UEFI Application (.efi)",
+        "icon": "$(device-desktop)"
+      },
+      {
+        "command": "ulangpp.checkFile",
+        "title": "ULang++: Check Syntax & Types",
+        "icon": "$(check)"
+      },
+      {
+        "command": "ulangpp.showIR",
+        "title": "ULang++: Show Intermediate Representation (IR)",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "ulangpp.showAST",
+        "title": "ULang++: Show Parsed AST",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "ulangpp.quickMenu",
+        "title": "ULang++: Open Actions Menu"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "ulangpp.runFile",
+          "when": "editorLangId == ulang",
+          "group": "navigation"
+        },
+        {
+          "command": "ulangpp.buildFile",
+          "when": "editorLangId == ulang",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "ulangpp.runFile",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@1"
+        },
+        {
+          "command": "ulangpp.buildFile",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@2"
+        },
+        {
+          "command": "ulangpp.buildKernel",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@3"
+        },
+        {
+          "command": "ulangpp.buildEfi",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@4"
+        },
+        {
+          "command": "ulangpp.checkFile",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@5"
+        },
+        {
+          "command": "ulangpp.showIR",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@6"
+        },
+        {
+          "command": "ulangpp.showAST",
+          "when": "editorLangId == ulang",
+          "group": "1_ulang@7"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ULang++",
+      "properties": {
+        "ulangpp.compilerPath": {
+          "type": "string",
+          "default": "ulang++",
+          "description": "Path to the ULang++ compiler executable (ulang++, u++, or upp)."
+        },
+        "ulangpp.autoCheckOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically run `ulang++ check` when saving a .upp file."
+        },
+        "ulangpp.autoCheckOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically check syntax and types while typing (debounced)."
+        },
+        "ulangpp.checkDelayMs": {
+          "type": "number",
+          "default": 450,
+          "minimum": 150,
+          "description": "Debounce delay in milliseconds before running live checks while typing."
+        },
+        "ulangpp.defaultTarget": {
+          "type": "string",
+          "default": "native",
+          "enum": [
+            "native",
+            "windows-amd64",
+            "linux-amd64",
+            "arm64",
+            "freestanding-elf",
+            "uefi"
+          ],
+          "description": "Default target passed to `ulang++ build`."
+        },
+        "ulangpp.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the ULang++ compiler status and quick-actions item in the status bar."
+        }
+      }
+    }
+  }
+}

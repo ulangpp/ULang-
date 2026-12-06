@@ -1,9 +1,14 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ir.h"
-#include <sstream>
+#include <algorithm>
+#include <cstdint>
 #include <iomanip>
+#include <limits>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace ulang::ir {
 
@@ -59,6 +64,19 @@ std::string_view opToString(Op op) {
     case Op::CpuCpuid:   return "cpu_cpuid";
     case Op::CpuLidt:    return "cpu_lidt";
     case Op::CpuIret:    return "cpu_iret";
+    case Op::CpuBarrier: return "cpu_barrier";
+    case Op::CpuSysReg:  return "cpu_sysreg";
+    case Op::CpuAtomic:  return "cpu_atomic";
+    case Op::CpuSyscall: return "cpu_syscall";
+    case Op::CpuLgdt:    return "cpu_lgdt";
+    case Op::CpuLtr:     return "cpu_ltr";
+    case Op::CpuSwapgs:  return "cpu_swapgs";
+    case Op::CpuSysretq: return "cpu_sysretq";
+    case Op::CpuEret:    return "cpu_eret";
+    case Op::CpuRdtsc:   return "cpu_rdtsc";
+    case Op::CpuIsrStub: return "cpu_isr_stub";
+    case Op::CpuSyscallStub: return "cpu_syscall_stub";
+    case Op::CpuEnterUser:   return "cpu_enter_user";
     case Op::RawLoad:    return "raw_load";
     case Op::RawStore:   return "raw_store";
     case Op::LoadGlobal: return "load_global";
@@ -74,8 +92,13 @@ std::string_view opToString(Op op) {
     case Op::Mul:        return "mul";
     case Op::Div:        return "div";
     case Op::Mod:        return "mod";
+    case Op::Pow:        return "pow";
     case Op::Shl:        return "shl";
     case Op::Shr:        return "shr";
+    case Op::BitAnd:     return "bit_and";
+    case Op::BitOr:      return "bit_or";
+    case Op::BitXor:     return "bit_xor";
+    case Op::BitNot:     return "bit_not";
     case Op::Neg:        return "neg";
     case Op::Not:        return "not";
     case Op::Eq:         return "eq";
@@ -152,8 +175,12 @@ std::string Instruction::toString() const {
     case Op::Mul:
     case Op::Div:
     case Op::Mod:
+    case Op::Pow:
     case Op::Shl:
     case Op::Shr:
+    case Op::BitAnd:
+    case Op::BitOr:
+    case Op::BitXor:
     case Op::Eq:
     case Op::Ne:
     case Op::Lt:
@@ -164,6 +191,7 @@ std::string Instruction::toString() const {
         break;
     case Op::Neg:
     case Op::Not:
+    case Op::BitNot:
         ss << "  " << dst.toString() << " = " << opToString(op) << " " << src1.toString();
         break;
     case Op::Jmp:
@@ -251,6 +279,21 @@ std::string Instruction::toString() const {
     case Op::CpuIret:
         ss << "  iret";
         break;
+    case Op::CpuBarrier:
+        ss << "  cpu_barrier " << intVal;
+        break;
+    case Op::CpuSysReg:
+        if (dst.type != Type::Void) ss << "  " << dst.toString() << " = read_sysreg " << intVal;
+        else ss << "  write_sysreg " << intVal << ", " << src1.toString();
+        break;
+    case Op::CpuAtomic:
+        ss << "  ";
+        if (dst.type != Type::Void) ss << dst.toString() << " = ";
+        ss << "cpu_atomic(" << intVal << ") " << src1.toString();
+        break;
+    case Op::CpuSyscall:
+        ss << "  " << dst.toString() << " = syscall(" << src1.toString() << ")";
+        break;
     case Op::RawLoad:
         ss << "  " << dst.toString() << " = raw_load" << intVal << " [" << src1.toString() << "]";
         break;
@@ -277,6 +320,33 @@ std::string Instruction::toString() const {
         break;
     case Op::GetErrType:
         ss << "  " << dst.toString() << " = get_err_type";
+        break;
+    case Op::CpuLgdt:
+        ss << "  cpu_lgdt [" << src1.toString() << "]";
+        break;
+    case Op::CpuLtr:
+        ss << "  cpu_ltr " << src1.toString();
+        break;
+    case Op::CpuSwapgs:
+        ss << "  cpu_swapgs";
+        break;
+    case Op::CpuSysretq:
+        ss << "  cpu_sysretq";
+        break;
+    case Op::CpuEret:
+        ss << "  cpu_eret";
+        break;
+    case Op::CpuRdtsc:
+        ss << "  " << dst.toString() << " = cpu_rdtsc";
+        break;
+    case Op::CpuIsrStub:
+        ss << "  " << dst.toString() << " = cpu_isr_stub(" << src1.toString() << ", has_err=" << intVal << ")";
+        break;
+    case Op::CpuSyscallStub:
+        ss << "  " << dst.toString() << " = cpu_syscall_stub(" << src1.toString() << ", " << src2.toString() << ")";
+        break;
+    case Op::CpuEnterUser:
+        ss << "  cpu_enter_user";
         break;
     case Op::Ret:
         if (src1.type != Type::Void && src1.id >= 0) {
@@ -319,6 +389,385 @@ std::string Program::toString() const {
         ss << f->toString() << "\n";
     }
     return ss.str();
+}
+
+namespace {
+
+struct ConstVal {
+    bool valid{false};
+    bool isBool{false};
+    int64_t val{0};
+};
+
+bool isPureRemovableOp(Op op) {
+    switch (op) {
+    case Op::ConstInt:
+    case Op::ConstFloat:
+    case Op::ConstBool:
+    case Op::ConstStr:
+    case Op::Copy:
+    case Op::Add:
+    case Op::Sub:
+    case Op::Mul:
+    case Op::Pow:
+    case Op::Shl:
+    case Op::Shr:
+    case Op::BitAnd:
+    case Op::BitOr:
+    case Op::BitXor:
+    case Op::BitNot:
+    case Op::Neg:
+    case Op::Not:
+    case Op::Eq:
+    case Op::Ne:
+    case Op::Lt:
+    case Op::Le:
+    case Op::Gt:
+    case Op::Ge:
+    case Op::IntToFloat:
+    case Op::FloatToInt:
+    case Op::FuncAddr:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void removeUnreachableBlocks(Function& fn) {
+    if (fn.blocks.empty()) return;
+    std::unordered_set<Block*> visited;
+    std::vector<Block*> work;
+    work.push_back(fn.blocks[0].get());
+    visited.insert(fn.blocks[0].get());
+    while (!work.empty()) {
+        Block* b = work.back();
+        work.pop_back();
+        for (const auto& inst : b->instructions) {
+            if (inst->target && visited.insert(inst->target).second) {
+                work.push_back(inst->target);
+            }
+            if (inst->elseTgt && visited.insert(inst->elseTgt).second) {
+                work.push_back(inst->elseTgt);
+            }
+        }
+    }
+    if (visited.size() == fn.blocks.size()) return;
+    fn.blocks.erase(
+        std::remove_if(fn.blocks.begin(), fn.blocks.end(),
+                       [&](const std::unique_ptr<Block>& b) { return visited.count(b.get()) == 0; }),
+        fn.blocks.end());
+}
+
+void optimizeFunction(Function& fn) {
+    for (int iter = 0; iter < 4; ++iter) {
+        bool changed = false;
+
+        removeUnreachableBlocks(fn);
+
+        // Count definitions per VReg to identify immutable (single-def) values.
+        std::vector<int> defCount(static_cast<size_t>(fn.nextVRegId) + 1, 0);
+        std::vector<const Instruction*> singleDefInst(static_cast<size_t>(fn.nextVRegId) + 1, nullptr);
+        for (const auto& p : fn.params) {
+            if (p.id >= 0 && p.id < fn.nextVRegId) {
+                defCount[p.id]++;
+            }
+        }
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
+                    defCount[inst->dst.id]++;
+                    singleDefInst[inst->dst.id] = inst.get();
+                }
+            }
+        }
+
+        std::vector<ConstVal> globalConsts(static_cast<size_t>(fn.nextVRegId) + 1);
+        for (int id = 0; id < fn.nextVRegId; ++id) {
+            if (defCount[id] == 1 && singleDefInst[id]) {
+                const Instruction* di = singleDefInst[id];
+                if (di->op == Op::ConstInt) {
+                    globalConsts[id] = {true, false, di->intVal};
+                } else if (di->op == Op::ConstBool) {
+                    globalConsts[id] = {true, true, di->intVal != 0 ? 1 : 0};
+                }
+            }
+        }
+        auto resolveAlias = [&](VReg r) -> VReg {
+            if (r.id < 0 || r.id >= fn.nextVRegId || defCount[r.id] != 1) return r;
+            VReg cur = r;
+            for (int hop = 0; hop < 8; ++hop) {
+                if (cur.id < 0 || cur.id >= fn.nextVRegId || defCount[cur.id] != 1) break;
+                const Instruction* di = singleDefInst[cur.id];
+                if (!di || di->op != Op::Copy) break;
+                if (di->src1.id < 0 || di->src1.id >= fn.nextVRegId) break;
+                if (defCount[di->src1.id] != 1 || di->src1.type != cur.type) break;
+                cur = di->src1;
+                changed = true;
+            }
+            return cur;
+        };
+
+        // Pass 1: Copy propagation + local constant folding + algebraic identities.
+        for (const auto& b : fn.blocks) {
+            std::unordered_map<int, ConstVal> localConsts;
+            auto getConst = [&](const VReg& r) -> ConstVal {
+                if (r.id < 0 || r.id >= fn.nextVRegId) return {};
+                if (globalConsts[r.id].valid) return globalConsts[r.id];
+                auto it = localConsts.find(r.id);
+                if (it != localConsts.end()) return it->second;
+                return {};
+            };
+
+            for (const auto& inst : b->instructions) {
+                if (inst->src1.id >= 0) {
+                    VReg nr = resolveAlias(inst->src1);
+                    if (nr.id != inst->src1.id) inst->src1 = nr;
+                }
+                if (inst->src2.id >= 0) {
+                    VReg nr = resolveAlias(inst->src2);
+                    if (nr.id != inst->src2.id) inst->src2 = nr;
+                }
+                for (auto& a : inst->args) {
+                    if (a.id >= 0) {
+                        VReg nr = resolveAlias(a);
+                        if (nr.id != a.id) a = nr;
+                    }
+                }
+
+                bool dstIsFloat = (inst->dst.type == Type::F64 ||
+                                   inst->src1.type == Type::F64 ||
+                                   inst->src2.type == Type::F64);
+
+                if (inst->op == Op::Branch) {
+                    ConstVal cv = getConst(inst->src1);
+                    if (cv.valid) {
+                        Block* chosen = (cv.val != 0) ? inst->target : inst->elseTgt;
+                        inst->op = Op::Jmp;
+                        inst->src1 = VReg{};
+                        inst->target = chosen;
+                        inst->elseTgt = nullptr;
+                        changed = true;
+                    }
+                } else if (!dstIsFloat) {
+                    ConstVal c1 = getConst(inst->src1);
+                    ConstVal c2 = getConst(inst->src2);
+                    if (inst->op == Op::Copy && c1.valid) {
+                        inst->op = c1.isBool ? Op::ConstBool : Op::ConstInt;
+                        inst->intVal = c1.val;
+                        inst->src1 = VReg{};
+                        changed = true;
+                    } else if (inst->op == Op::Neg && c1.valid) {
+                        int64_t r = (c1.val == std::numeric_limits<int64_t>::min())
+                                        ? c1.val
+                                        : -c1.val;
+                        inst->op = Op::ConstInt;
+                        inst->intVal = r;
+                        inst->src1 = VReg{};
+                        changed = true;
+                    } else if (inst->op == Op::Not && c1.valid) {
+                        inst->op = Op::ConstBool;
+                        inst->intVal = (c1.val == 0) ? 1 : 0;
+                        inst->src1 = VReg{};
+                        changed = true;
+                    } else if (inst->op == Op::BitNot && c1.valid) {
+                        inst->op = Op::ConstInt;
+                        inst->intVal = ~c1.val;
+                        inst->src1 = VReg{};
+                        changed = true;
+                    } else if (c1.valid && c2.valid) {
+                        bool folded = false;
+                        bool outBool = false;
+                        int64_t r = 0;
+                        uint64_t u1 = static_cast<uint64_t>(c1.val);
+                        uint64_t u2 = static_cast<uint64_t>(c2.val);
+                        switch (inst->op) {
+                        case Op::Add: r = static_cast<int64_t>(u1 + u2); folded = true; break;
+                        case Op::Sub: r = static_cast<int64_t>(u1 - u2); folded = true; break;
+                        case Op::Mul: r = static_cast<int64_t>(u1 * u2); folded = true; break;
+                        case Op::Div:
+                            if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
+                                r = c1.val / c2.val;
+                                folded = true;
+                            }
+                            break;
+                        case Op::Mod:
+                            if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
+                                r = c1.val % c2.val;
+                                folded = true;
+                            }
+                            break;
+                        case Op::Shl:
+                            if (c2.val >= 0 && c2.val < 64) {
+                                r = static_cast<int64_t>(u1 << c2.val);
+                                folded = true;
+                            }
+                            break;
+                        case Op::Shr:
+                            if (c2.val >= 0 && c2.val < 64) {
+                                r = static_cast<int64_t>(u1 >> c2.val);
+                                folded = true;
+                            }
+                            break;
+                        case Op::BitAnd: r = c1.val & c2.val; folded = true; break;
+                        case Op::BitOr:  r = c1.val | c2.val; folded = true; break;
+                        case Op::BitXor: r = c1.val ^ c2.val; folded = true; break;
+                        case Op::Eq: r = (c1.val == c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        case Op::Ne: r = (c1.val != c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        case Op::Lt: r = (c1.val < c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        case Op::Le: r = (c1.val <= c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        case Op::Gt: r = (c1.val > c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        case Op::Ge: r = (c1.val >= c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                        default: break;
+                        }
+                        if (folded) {
+                            inst->op = outBool ? Op::ConstBool : Op::ConstInt;
+                            inst->intVal = r;
+                            inst->src1 = VReg{};
+                            inst->src2 = VReg{};
+                            changed = true;
+                        }
+                    } else {
+                        // Algebraic identities with one constant or identical operands
+                        auto makeCopy = [&](VReg src) {
+                            inst->op = Op::Copy;
+                            inst->src1 = src;
+                            inst->src2 = VReg{};
+                            changed = true;
+                        };
+                        auto makeConst = [&](int64_t v, bool isB = false) {
+                            inst->op = isB ? Op::ConstBool : Op::ConstInt;
+                            inst->intVal = v;
+                            inst->src1 = VReg{};
+                            inst->src2 = VReg{};
+                            changed = true;
+                        };
+                        switch (inst->op) {
+                        case Op::Add:
+                            if (c2.valid && c2.val == 0) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == 0) makeCopy(inst->src2);
+                            break;
+                        case Op::Sub:
+                            if (c2.valid && c2.val == 0) makeCopy(inst->src1);
+                            else if (inst->src1.id == inst->src2.id) makeConst(0);
+                            break;
+                        case Op::Mul:
+                            if ((c2.valid && c2.val == 0) || (c1.valid && c1.val == 0)) makeConst(0);
+                            else if (c2.valid && c2.val == 1) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == 1) makeCopy(inst->src2);
+                            break;
+                        case Op::Div:
+                            if (c2.valid && c2.val == 1) makeCopy(inst->src1);
+                            break;
+                        case Op::Mod:
+                            if (c2.valid && c2.val == 1) makeConst(0);
+                            break;
+                        case Op::Shl:
+                        case Op::Shr:
+                            if (c2.valid && c2.val == 0) makeCopy(inst->src1);
+                            break;
+                        case Op::BitAnd:
+                            if ((c2.valid && c2.val == 0) || (c1.valid && c1.val == 0)) makeConst(0);
+                            else if (c2.valid && c2.val == -1) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == -1) makeCopy(inst->src2);
+                            else if (inst->src1.id == inst->src2.id) makeCopy(inst->src1);
+                            break;
+                        case Op::BitOr:
+                            if (c2.valid && c2.val == 0) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == 0) makeCopy(inst->src2);
+                            else if ((c2.valid && c2.val == -1) || (c1.valid && c1.val == -1)) makeConst(-1);
+                            else if (inst->src1.id == inst->src2.id) makeCopy(inst->src1);
+                            break;
+                        case Op::BitXor:
+                            if (c2.valid && c2.val == 0) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == 0) makeCopy(inst->src2);
+                            else if (inst->src1.id == inst->src2.id) makeConst(0);
+                            break;
+                        case Op::Eq:
+                            if (inst->src1.id == inst->src2.id) makeConst(1, true);
+                            break;
+                        case Op::Ne:
+                            if (inst->src1.id == inst->src2.id) makeConst(0, true);
+                            break;
+                        default:
+                            break;
+                        }
+                    }
+                }
+
+                // Update local constant map for dst
+                if (inst->dst.id >= 0) {
+                    if (inst->op == Op::ConstInt) {
+                        localConsts[inst->dst.id] = {true, false, inst->intVal};
+                    } else if (inst->op == Op::ConstBool) {
+                        localConsts[inst->dst.id] = {true, true, inst->intVal != 0 ? 1 : 0};
+                    } else if (inst->op == Op::Copy && getConst(inst->src1).valid) {
+                        localConsts[inst->dst.id] = getConst(inst->src1);
+                    } else {
+                        localConsts.erase(inst->dst.id);
+                    }
+                }
+            }
+        }
+
+        // Pass 2: Dead code elimination (pure ops whose dst is never read).
+        std::vector<uint8_t> used(static_cast<size_t>(fn.nextVRegId) + 1, 0);
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->src1.id >= 0 && inst->src1.id < fn.nextVRegId) used[inst->src1.id] = 1;
+                if (inst->src2.id >= 0 && inst->src2.id < fn.nextVRegId) used[inst->src2.id] = 1;
+                for (const auto& a : inst->args) {
+                    if (a.id >= 0 && a.id < fn.nextVRegId) used[a.id] = 1;
+                }
+            }
+        }
+        for (const auto& b : fn.blocks) {
+            auto oldSize = b->instructions.size();
+            b->instructions.erase(
+                std::remove_if(b->instructions.begin(), b->instructions.end(),
+                               [&](const std::unique_ptr<Instruction>& inst) {
+                                   if (inst->op == Op::Nop) return true;
+                                   if (inst->op == Op::Copy && inst->dst.id == inst->src1.id) return true;
+                                   if (isPureRemovableOp(inst->op) && inst->dst.id >= 0 &&
+                                       inst->dst.id < fn.nextVRegId && !used[inst->dst.id]) {
+                                       return true;
+                                   }
+                                   return false;
+                               }),
+                b->instructions.end());
+            if (b->instructions.size() != oldSize) changed = true;
+        }
+
+        if (!changed) break;
+    }
+
+    removeUnreachableBlocks(fn);
+
+    // Compact VReg IDs to shrink stack frame size.
+    std::vector<int> remap(static_cast<size_t>(fn.nextVRegId) + 1, -1);
+    int nextId = 0;
+    auto assignId = [&](VReg& r) {
+        if (r.id < 0 || r.id >= fn.nextVRegId) return;
+        if (remap[r.id] < 0) remap[r.id] = nextId++;
+        r.id = remap[r.id];
+    };
+    for (auto& p : fn.params) assignId(p);
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            assignId(inst->dst);
+            assignId(inst->src1);
+            assignId(inst->src2);
+            for (auto& a : inst->args) assignId(a);
+        }
+    }
+    fn.nextVRegId = nextId;
+}
+
+} // namespace
+
+void optimize(Program& prog) {
+    for (auto& fn : prog.functions) {
+        if (fn) optimizeFunction(*fn);
+    }
 }
 
 } // namespace ulang::ir

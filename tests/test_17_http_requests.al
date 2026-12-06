@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 17: HTTP requests - GET, POST, headers, status codes, and response handling.
 
 use std.http
@@ -94,9 +94,9 @@ func build_query(params: map[string, string]) -> string {
     }
     return result
 }
-query_params := {"search": "pawl", "page": "1", "limit": "10"}
+query_params := {"search": "ulang++", "page": "1", "limit": "10"}
 query_string := build_query(query_params)
-assert string.contains(query_string, "search=pawl")
+assert string.contains(query_string, "search=ulang++")
 assert string.contains(query_string, "page=1")
 
 // 6. URL parsing simulation
@@ -176,10 +176,10 @@ assert retry_response["status"] == 200
 
 // 11. User-Agent header construction
 func build_user_agent(app_name: string, version: string) -> string {
-    return app_name + "/" + version + " (Pawl/1.0)"
+    return app_name + "/" + version + " (ULang++/1.0)"
 }
 user_agent := build_user_agent("MyApp", "1.0.0")
-assert user_agent == "MyApp/1.0.0 (Pawl/1.0)"
+assert user_agent == "MyApp/1.0.0 (ULang++/1.0)"
 
 // 12. Basic authentication header
 func build_auth_header(username: string, password: string) -> string {

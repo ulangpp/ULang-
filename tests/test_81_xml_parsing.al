@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 81: XML parsing - XML structure handling.
 
 // 1. Simple XML tag parsing simulation

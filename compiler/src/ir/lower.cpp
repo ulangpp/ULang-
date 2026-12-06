@@ -1,7 +1,8 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ir/lower.h"
+#include <algorithm>
 #include <cctype>
 #include <functional>
 #include <iterator>
@@ -45,6 +46,7 @@ public:
 
     Function* currentFn{nullptr};
     Block* currentBlock{nullptr};
+    std::string currentModule;
     std::unordered_map<std::string, VReg> locals;
 
     // Top-level `NAME := literal` declarations (mostly hardware constants in
@@ -135,7 +137,8 @@ public:
     // Resolve a call that is not a plain declared function: pick a matching
     // overload/generic declaration, infer type arguments, and emit a mangled
     // monomorphized copy of its body.
-    Function* resolveSpecialCall(const std::string& name, const std::vector<VReg>& args) {
+    Function* resolveSpecialCall(const std::string& name, const std::vector<VReg>& args,
+                                 const std::vector<std::string>& astTypes = {}) {
         auto it = funcDecls.find(name);
         if (it == funcDecls.end()) return nullptr;
         for (const ast::FuncDeclaration* decl : it->second) {
@@ -155,6 +158,14 @@ public:
                     match = false;
                     break;
                 }
+                if (ann && !ann->types.empty() && i < astTypes.size() && !astTypes[i].empty()) {
+                    const std::string& pTy = ann->types[0];
+                    bool isTypeParam = std::find(decl->typeParams.begin(), decl->typeParams.end(), pTy) != decl->typeParams.end();
+                    if (!isTypeParam && pTy != "any" && expected == Type::Ptr && pTy != astTypes[i]) {
+                        match = false;
+                        break;
+                    }
+                }
             }
             if (!match) {
                 typeSubst = saved;
@@ -162,7 +173,17 @@ public:
             }
 
             std::vector<std::string> argNames;
-            for (const auto& a : args) argNames.push_back(irTypeToName(a.type));
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (args[i].type == Type::Ptr && i < astTypes.size() && !astTypes[i].empty()) {
+                    std::string san;
+                    for (char ch : astTypes[i]) {
+                        san.push_back(std::isalnum(static_cast<unsigned char>(ch)) ? ch : '_');
+                    }
+                    argNames.push_back(san);
+                } else {
+                    argNames.push_back(irTypeToName(args[i].type));
+                }
+            }
             std::string mangled = name;
             for (const auto& n : argNames) mangled += "_" + n;
             auto found = functions.find(mangled);
@@ -402,6 +423,8 @@ public:
     void lowerIfStatement(const ast::IfStatement& s);
     void lowerWhileStatement(const ast::WhileStatement& s);
     void lowerForStatement(const ast::ForStatement& s);
+    void lowerIterableLoop(const std::string& variable, const ast::Expression& iterable,
+                           const ast::BlockStatement* body);
     void lowerMatchStatement(const ast::MatchStatement& s);
     void lowerStreamCapture(const ast::StreamExpression& se);
     VReg lowerListConcat(VReg left, VReg right, Type elemType);
@@ -410,6 +433,7 @@ public:
     VReg lowerBoolToStr(VReg value);
     VReg emitIntConst(int64_t value);
     VReg emitResolveStr(VReg value);
+    VReg emitKeyEq(VReg a, VReg b, bool isStrKey);
     VReg emitByteLoad(VReg str, VReg index);
     void emitByteStore(VReg str, VReg index, VReg value);
     VReg emitSubstring(VReg str, VReg start, VReg count);
@@ -715,6 +739,29 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         currentBlock = afterBlock;
     } else if (auto* s = dynamic_cast<const ast::ForStatement*>(&stmt)) {
         lowerForStatement(*s);
+    } else if (auto* s = dynamic_cast<const ast::ForEachStatement*>(&stmt)) {
+        lowerIterableLoop(s->variable, *s->iterable, s->body.get());
+    } else if (auto* s = dynamic_cast<const ast::BaForStatement*>(&stmt)) {
+        lowerIterableLoop(s->variable, *s->iterable, s->body.get());
+    } else if (auto* s = dynamic_cast<const ast::BaStatement*>(&stmt)) {
+        // Native builds run business-architecture blocks in the current
+        // execution context; there is no background scheduler in this backend.
+        if (s->body) lowerStatement(*s->body);
+    } else if (auto* s = dynamic_cast<const ast::ThreadsStatement*>(&stmt)) {
+        // The freestanding/native runtime has no worker pool yet, so a
+        // `threads` block is executed sequentially instead of being dropped.
+        if (s->body) lowerStatement(*s->body);
+    } else if (auto* s = dynamic_cast<const ast::TxStatement*>(&stmt)) {
+        // Transactions execute their body in order.  A parser-provided
+        // rollback block (when present) is only reachable through an error
+        // path, so it is not emitted inline here.
+        if (s->body) lowerStatement(*s->body);
+    } else if (dynamic_cast<const ast::WaitStatement*>(&stmt)) {
+        // Sequential execution has no barrier to wait on.
+    } else if (dynamic_cast<const ast::WatchStatement*>(&stmt) ||
+               dynamic_cast<const ast::TestStatement*>(&stmt) ||
+               dynamic_cast<const ast::MockStatement*>(&stmt)) {
+        // Declarations consumed by the test runner / observability runtime.
     } else if (auto* s = dynamic_cast<const ast::MatchStatement*>(&stmt)) {
         lowerMatchStatement(*s);
     } else if (dynamic_cast<const ast::BreakStatement*>(&stmt)) {
@@ -875,13 +922,19 @@ void LoweringContext::lowerWhileStatement(const ast::WhileStatement& s) {
 }
 
 void LoweringContext::lowerForStatement(const ast::ForStatement& s) {
-    if (auto* rangeLit = dynamic_cast<ast::RangeLiteral*>(s.iterable.get())) {
+    lowerIterableLoop(s.variable, *s.iterable, s.body.get());
+}
+
+void LoweringContext::lowerIterableLoop(const std::string& variable,
+                                        const ast::Expression& iterable,
+                                        const ast::BlockStatement* body) {
+    if (auto* rangeLit = dynamic_cast<const ast::RangeLiteral*>(&iterable)) {
         VReg startReg = lowerExpression(*rangeLit->start);
         VReg endReg = lowerExpression(*rangeLit->end);
 
         VReg iReg = currentFn->newVReg(Type::I64);
         emit(Instruction{Op::Copy, iReg, startReg});
-        locals[s.variable] = iReg;
+        locals[variable] = iReg;
 
         Block* condBlock = currentFn->newBlock("for_cond");
         Block* bodyBlock = currentFn->newBlock("for_body");
@@ -909,8 +962,8 @@ void LoweringContext::lowerForStatement(const ast::ForStatement& s) {
         loopBreak.push_back(afterBlock);
 
         currentBlock = bodyBlock;
-        if (s.body) {
-            lowerStatement(*s.body);
+        if (body) {
+            lowerStatement(*body);
         }
         if (!isTerminated(currentBlock)) {
             Instruction jmpStep;
@@ -939,10 +992,10 @@ void LoweringContext::lowerForStatement(const ast::ForStatement& s) {
     }
 
     // For loop over list
-    VReg listReg = lowerExpression(*s.iterable);
+    VReg listReg = lowerExpression(iterable);
     Type elemIRType = Type::I64;
     const auto& chkTypes = checker.types();
-    auto itT = chkTypes.find(s.iterable.get());
+    auto itT = chkTypes.find(&iterable);
     if (itT != chkTypes.end()) {
         if (auto* lt = dynamic_cast<typecheck::ListType*>(itT->second.get())) {
             elemIRType = typeToIR(lt->elem());
@@ -961,7 +1014,7 @@ void LoweringContext::lowerForStatement(const ast::ForStatement& s) {
     emit(Instruction{Op::ConstInt, idxReg, {}, {}, 0});
 
     VReg elemReg = currentFn->newVReg(elemIRType);
-    locals[s.variable] = elemReg;
+    locals[variable] = elemReg;
 
     Block* condBlock = currentFn->newBlock("for_list_cond");
     Block* bodyBlock = currentFn->newBlock("for_list_body");
@@ -996,8 +1049,8 @@ void LoweringContext::lowerForStatement(const ast::ForStatement& s) {
     emit(Instruction{Op::Add, itemAddrReg, dataPtrReg, byteOffReg});
     emit(Instruction{Op::Load, elemReg, itemAddrReg, {}, 0});
 
-    if (s.body) {
-        lowerStatement(*s.body);
+    if (body) {
+        lowerStatement(*body);
     }
     if (!isTerminated(currentBlock)) {
         Instruction jmpStep;
@@ -1212,6 +1265,20 @@ VReg LoweringContext::emitResolveStr(VReg value) {
     call.args = {value};
     emit(std::move(call));
     return resolved;
+}
+
+VReg LoweringContext::emitKeyEq(VReg a, VReg b, bool isStrKey) {
+    VReg res = currentFn->newVReg(Type::I8);
+    if (isStrKey) {
+        Instruction call{Op::Call};
+        call.dst = res;
+        call.callName = "ulang_str_eq";
+        call.args = {a, b};
+        emit(std::move(call));
+    } else {
+        emit(Instruction{Op::Eq, res, a, b});
+    }
+    return res;
 }
 
 VReg LoweringContext::emitByteLoad(VReg str, VReg index) {
@@ -2418,6 +2485,15 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 emit(std::move(in));
                 return dst;
             }
+            if (expr->value == "__argv__") {
+                VReg dst = currentFn->newVReg(Type::Ptr);
+                Instruction call;
+                call.op = Op::Call;
+                call.dst = dst;
+                call.callName = "ulang_get_args";
+                emit(std::move(call));
+                return dst;
+            }
             throw std::runtime_error("undefined local variable " + expr->value);
         }
         return it->second;
@@ -2487,14 +2563,16 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         VReg idxReg = lowerExpression(*expr->index);
 
         bool isMap = false;
+        bool isMapStrKey = false;
         bool isString = false;
         Type elemIRType = Type::I64;
 
         const auto& chkTypes = checker.types();
         auto itColl = chkTypes.find(expr->left.get());
         if (itColl != chkTypes.end()) {
-            if (dynamic_cast<typecheck::MapType*>(itColl->second.get())) {
+            if (auto* mt = dynamic_cast<typecheck::MapType*>(itColl->second.get())) {
                 isMap = true;
+                isMapStrKey = (mt->key() == typecheck::getString());
             } else if (auto* basic = dynamic_cast<typecheck::Basic*>(itColl->second.get())) {
                 if (basic->name() == "string") isString = true;
             }
@@ -2553,8 +2631,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             VReg currKey = currentFn->newVReg(idxReg.type);
             emit(Instruction{Op::Load, currKey, bAddr, {}, 0});
 
-            VReg keyMatch = currentFn->newVReg(Type::I8);
-            emit(Instruction{Op::Eq, keyMatch, currKey, idxReg});
+            VReg keyMatch = emitKeyEq(currKey, idxReg, isMapStrKey);
 
             Block* foundBlock = currentFn->newBlock("map_lookup_found");
             Instruction brMatch;
@@ -2738,11 +2815,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             VReg idxReg = lowerExpression(*tgt->index);
 
             bool isMap = false;
+            bool isMapStrKey = false;
             const auto& chkTypes = checker.types();
             auto itT = chkTypes.find(tgt->left.get());
             if (itT != chkTypes.end()) {
-                if (dynamic_cast<typecheck::MapType*>(itT->second.get())) {
+                if (auto* mt = dynamic_cast<typecheck::MapType*>(itT->second.get())) {
                     isMap = true;
+                    isMapStrKey = (mt->key() == typecheck::getString());
                 }
             }
 
@@ -2788,8 +2867,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg currKey = currentFn->newVReg(idxReg.type);
                 emit(Instruction{Op::Load, currKey, bAddr, {}, 0});
 
-                VReg keyMatch = currentFn->newVReg(Type::I8);
-                emit(Instruction{Op::Eq, keyMatch, currKey, idxReg});
+                VReg keyMatch = emitKeyEq(currKey, idxReg, isMapStrKey);
 
                 Block* foundBlock = currentFn->newBlock("map_store_found");
                 Instruction brMatch;
@@ -2867,8 +2945,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         VReg dst = currentFn->newVReg(r.type);
         if (expr->op == "-") {
             emit(Instruction{Op::Neg, dst, r});
-        } else if (expr->op == "!") {
+        } else if (expr->op == "!" || expr->op == "not") {
             emit(Instruction{Op::Not, dst, r});
+        } else if (expr->op == "+") {
+            emit(Instruction{Op::Copy, dst, r});
         } else {
             throw std::runtime_error("unsupported prefix op " + expr->op);
         }
@@ -2925,7 +3005,16 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         // User-defined operator: func +(a: Foo, b: Foo) -> Foo
         if (funcDecls.count(expr->op) &&
             (leftReg.type == Type::Ptr || rightReg.type == Type::Ptr)) {
-            if (Function* opFn = resolveSpecialCall(expr->op, {leftReg, rightReg})) {
+            const auto& chkTypes = checker.types();
+            auto typeNameOf = [&](const ast::Expression* n) -> std::string {
+                auto itT = chkTypes.find(n);
+                return (itT != chkTypes.end() && itT->second) ? itT->second->toString() : "";
+            };
+            std::vector<std::string> astTys = {
+                typeNameOf(expr->left.get()),
+                typeNameOf(expr->right.get())
+            };
+            if (Function* opFn = resolveSpecialCall(expr->op, {leftReg, rightReg}, astTys)) {
                 VReg dst = currentFn->newVReg(opFn->returnType);
                 Instruction callInst;
                 callInst.op = Op::Call;
@@ -3022,6 +3111,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
             if (auto* mapT = dynamic_cast<typecheck::MapType*>(itT->second.get())) {
                 Type keyType = typeToIR(mapT->key());
+                bool isMapStrKey = (mapT->key() == typecheck::getString());
                 VReg bucketsPtr = currentFn->newVReg(Type::Ptr);
                 emit(Instruction{Op::Load, bucketsPtr, rightReg, {}, 0});
                 VReg lenReg = currentFn->newVReg(Type::I64);
@@ -3062,8 +3152,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 emit(Instruction{Op::Add, addr, bucketsPtr, off});
                 VReg key = currentFn->newVReg(keyType);
                 emit(Instruction{Op::Load, key, addr, {}, 0});
-                VReg match = currentFn->newVReg(Type::I8);
-                emit(Instruction{Op::Eq, match, key, leftReg});
+                VReg match = emitKeyEq(key, leftReg, isMapStrKey);
                 Instruction brMatch;
                 brMatch.op = Op::Branch;
                 brMatch.src1 = match;
@@ -3131,6 +3220,27 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             op = Op::Div;
         } else if (expr->op == "%") {
             op = Op::Mod;
+        } else if (expr->op == "**") {
+            if (leftReg.type == Type::F64 || rightReg.type == Type::F64) {
+                auto toFloat = [&](VReg value) -> VReg {
+                    if (value.type == Type::F64) return value;
+                    VReg converted = currentFn->newVReg(Type::F64);
+                    emit(Instruction{Op::IntToFloat, converted, value});
+                    return converted;
+                };
+                VReg l = toFloat(leftReg);
+                VReg r = toFloat(rightReg);
+                VReg dst = currentFn->newVReg(Type::F64);
+                Instruction inst;
+                inst.op = Op::MathBinary;
+                inst.dst = dst;
+                inst.src1 = l;
+                inst.src2 = r;
+                inst.callName = "pow";
+                emit(std::move(inst));
+                return dst;
+            }
+            op = Op::Pow;
         } else if (expr->op == "<<") {
             op = Op::Shl;
         } else if (expr->op == ">>") {
@@ -3188,7 +3298,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 // Check if this is a custom imported module function: modName.fnName
                 std::string fullCustomName = modName + "." + fnName;
                 auto customFnIt = functions.find(fullCustomName);
-                if (customFnIt == functions.end()) {
+                static const std::unordered_set<std::string> kIntrinsicMods = {
+                    "cpu", "mem", "math", "io", "string", "cli", "list",
+                    "env", "process"
+                };
+                if (customFnIt == functions.end() && kIntrinsicMods.find(modName) == kIntrinsicMods.end()) {
                     customFnIt = functions.find(fnName);
                 }
                 if (customFnIt != functions.end()) {
@@ -3259,8 +3373,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
                         return nullReg;
                     }
-                    if (fnName == "read_cr0" || fnName == "read_cr2" || fnName == "read_cr3") {
-                        int crNum = (fnName == "read_cr0") ? 0 : ((fnName == "read_cr2") ? 2 : 3);
+                    if (fnName == "read_cr0" || fnName == "read_cr2" || fnName == "read_cr3" || fnName == "read_cr4") {
+                        int crNum = (fnName == "read_cr0") ? 0 :
+                                    ((fnName == "read_cr2") ? 2 :
+                                    ((fnName == "read_cr3") ? 3 : 4));
                         VReg dst = currentFn->newVReg(Type::I64);
                         Instruction inst;
                         inst.op = Op::CpuReadCr;
@@ -3269,8 +3385,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         emit(std::move(inst));
                         return dst;
                     }
-                    if ((fnName == "write_cr0" || fnName == "write_cr3") && args.size() == 1) {
-                        int crNum = (fnName == "write_cr0") ? 0 : 3;
+                    if ((fnName == "write_cr0" || fnName == "write_cr3" || fnName == "write_cr4") && args.size() == 1) {
+                        int crNum = (fnName == "write_cr0") ? 0 : ((fnName == "write_cr3") ? 3 : 4);
                         Instruction inst;
                         inst.op = Op::CpuWriteCr;
                         inst.src1 = args[0];
@@ -3339,6 +3455,191 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
                         return nullReg;
                     }
+                    if (fnName == "mfence" || fnName == "dmb" || fnName == "dsb" ||
+                        fnName == "isb" || fnName == "wfe" || fnName == "sev") {
+                        int kind = (fnName == "dsb") ? 1 : (fnName == "isb") ? 2 :
+                                   (fnName == "wfe") ? 3 : (fnName == "sev") ? 4 : 0;
+                        Instruction inst;
+                        inst.op = Op::CpuBarrier;
+                        inst.intVal = kind;
+                        emit(std::move(inst));
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    // System registers (0=vbar_el1, 1=ttbr0_el1, 2=ttbr1_el1, 3=sctlr_el1,
+                    // 4=tcr_el1, 5=mair_el1, 6=elr_el1, 7=esr_el1, 8=far_el1, 9=spsr_el1, 10=sp)
+                    auto sysRegId = [](const std::string& base) -> int {
+                        if (base == "vbar_el1") return 0;
+                        if (base == "ttbr0_el1") return 1;
+                        if (base == "ttbr1_el1") return 2;
+                        if (base == "sctlr_el1") return 3;
+                        if (base == "tcr_el1") return 4;
+                        if (base == "mair_el1") return 5;
+                        if (base == "elr_el1") return 6;
+                        if (base == "esr_el1") return 7;
+                        if (base == "far_el1") return 8;
+                        if (base == "spsr_el1") return 9;
+                        if (base == "sp") return 10;
+                        return -1;
+                    };
+                    if (fnName.rfind("read_", 0) == 0 && args.empty()) {
+                        int id = sysRegId(fnName.substr(5));
+                        if (id >= 0) {
+                            VReg dst = currentFn->newVReg(Type::I64);
+                            Instruction inst;
+                            inst.op = Op::CpuSysReg;
+                            inst.dst = dst;
+                            inst.intVal = id;
+                            emit(std::move(inst));
+                            return dst;
+                        }
+                    }
+                    if (fnName.rfind("write_", 0) == 0 && args.size() == 1) {
+                        int id = sysRegId(fnName.substr(6));
+                        if (id >= 0) {
+                            Instruction inst;
+                            inst.op = Op::CpuSysReg;
+                            inst.src1 = args[0];
+                            inst.intVal = id;
+                            emit(std::move(inst));
+                            VReg nullReg = currentFn->newVReg(Type::I64);
+                            emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                            return nullReg;
+                        }
+                    }
+                    if (fnName == "atomic_load" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuAtomic;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        inst.intVal = 0;
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "atomic_store" && args.size() == 2) {
+                        Instruction inst;
+                        inst.op = Op::CpuAtomic;
+                        inst.src1 = args[0];
+                        inst.src2 = args[1];
+                        inst.intVal = 1;
+                        emit(std::move(inst));
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "atomic_add" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuAtomic;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        inst.src2 = args[1];
+                        inst.intVal = 2;
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "atomic_cas" && args.size() == 3) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuAtomic;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        inst.src2 = args[1];
+                        inst.args = {args[2]};
+                        inst.intVal = 3;
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "syscall" && !args.empty()) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuSyscall;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        for (size_t i = 1; i < args.size() && i <= 6; ++i) {
+                            inst.args.push_back(args[i]);
+                        }
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "lgdt" && args.size() == 1) {
+                        Instruction inst;
+                        inst.op = Op::CpuLgdt;
+                        inst.src1 = args[0];
+                        emit(std::move(inst));
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "ltr" && args.size() == 1) {
+                        Instruction inst;
+                        inst.op = Op::CpuLtr;
+                        inst.src1 = args[0];
+                        emit(std::move(inst));
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "swapgs" && args.empty()) {
+                        emit(Instruction{Op::CpuSwapgs});
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "sysretq" && args.empty()) {
+                        emit(Instruction{Op::CpuSysretq});
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "eret" && args.empty()) {
+                        emit(Instruction{Op::CpuEret});
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "wfi" && args.empty()) {
+                        emit(Instruction{Op::CpuHlt});
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
+                    if (fnName == "rdtsc" && args.empty()) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::CpuRdtsc, dst});
+                        return dst;
+                    }
+                    if (fnName == "isr_stub" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuIsrStub;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        inst.src2 = args[1];
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "syscall_stub" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction inst;
+                        inst.op = Op::CpuSyscallStub;
+                        inst.dst = dst;
+                        inst.src1 = args[0];
+                        inst.src2 = args[1];
+                        emit(std::move(inst));
+                        return dst;
+                    }
+                    if (fnName == "enter_userspace" && args.size() == 5) {
+                        Instruction inst;
+                        inst.op = Op::CpuEnterUser;
+                        inst.args = args;
+                        emit(std::move(inst));
+                        VReg nullReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::ConstInt, nullReg, {}, {}, 0});
+                        return nullReg;
+                    }
                 }
 
                 if (modName == "mem") {
@@ -3365,6 +3666,130 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         callInst.args = {args[0]};
                         emit(std::move(callInst));
                         return dst;
+                    }
+                    if (fnName == "str_data" && args.size() == 1) {
+                        VReg resolved = emitResolveStr(args[0]);
+                        VReg eight = emitIntConst(8);
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, dst, resolved, eight});
+                        return dst;
+                    }
+                    if (fnName == "realloc" && args.size() == 2) {
+                        VReg newPtr = currentFn->newVReg(Type::Ptr);
+                        Instruction callInst;
+                        callInst.op = Op::Call;
+                        callInst.dst = newPtr;
+                        callInst.callName = "ulang_alloc";
+                        callInst.args = {args[1]};
+                        emit(std::move(callInst));
+
+                        VReg zero = emitIntConst(0);
+                        VReg isNull = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Eq, isNull, args[0], zero});
+                        Block* copyB = currentFn->newBlock("realloc_copy");
+                        Block* doneB = currentFn->newBlock("realloc_done");
+                        Instruction brNull{Op::Branch};
+                        brNull.src1 = isNull;
+                        brNull.target = doneB;
+                        brNull.elseTgt = copyB;
+                        emit(std::move(brNull));
+
+                        currentBlock = copyB;
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        VReg one = emitIntConst(1);
+                        Block* condB = currentFn->newBlock("realloc_cond");
+                        Block* bodyB = currentFn->newBlock("realloc_body");
+                        Instruction jCond{Op::Jmp};
+                        jCond.target = condB;
+                        emit(std::move(jCond));
+
+                        currentBlock = condB;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, args[1]});
+                        Instruction brMore{Op::Branch};
+                        brMore.src1 = more;
+                        brMore.target = bodyB;
+                        brMore.elseTgt = doneB;
+                        emit(std::move(brMore));
+
+                        currentBlock = bodyB;
+                        VReg sAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, sAddr, args[0], idx});
+                        VReg dAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, dAddr, newPtr, idx});
+                        VReg byteVal = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::RawLoad, byteVal, sAddr, {}, 8});
+                        emit(Instruction{Op::RawStore, {}, dAddr, byteVal, 8});
+                        VReg nextIdx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextIdx, idx, one});
+                        emit(Instruction{Op::Copy, idx, nextIdx});
+                        Instruction jBack{Op::Jmp};
+                        jBack.target = condB;
+                        emit(std::move(jBack));
+
+                        currentBlock = doneB;
+                        return newPtr;
+                    }
+                    if (fnName == "copy" && args.size() == 3) {
+                        VReg zero = emitIntConst(0);
+                        VReg one = emitIntConst(1);
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        Block* condB = currentFn->newBlock("memcpy_cond");
+                        Block* bodyB = currentFn->newBlock("memcpy_body");
+                        Block* doneB = currentFn->newBlock("memcpy_done");
+                        Instruction jCond{Op::Jmp}; jCond.target = condB; emit(std::move(jCond));
+                        currentBlock = condB;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, args[2]});
+                        Instruction br{Op::Branch}; br.src1 = more; br.target = bodyB; br.elseTgt = doneB;
+                        emit(std::move(br));
+                        currentBlock = bodyB;
+                        VReg sAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, sAddr, args[1], idx});
+                        VReg dAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, dAddr, args[0], idx});
+                        VReg bVal = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::RawLoad, bVal, sAddr, {}, 8});
+                        emit(Instruction{Op::RawStore, {}, dAddr, bVal, 8});
+                        VReg nextIdx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextIdx, idx, one});
+                        emit(Instruction{Op::Copy, idx, nextIdx});
+                        Instruction jBack{Op::Jmp}; jBack.target = condB; emit(std::move(jBack));
+                        currentBlock = doneB;
+                        VReg ok = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstBool, ok, {}, {}, 1});
+                        return ok;
+                    }
+                    if ((fnName == "fill" && args.size() == 3) || (fnName == "zero" && args.size() == 2)) {
+                        VReg fillVal = (fnName == "fill") ? args[1] : emitIntConst(0);
+                        VReg count = (fnName == "fill") ? args[2] : args[1];
+                        VReg zero = emitIntConst(0);
+                        VReg one = emitIntConst(1);
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        Block* condB = currentFn->newBlock("memfill_cond");
+                        Block* bodyB = currentFn->newBlock("memfill_body");
+                        Block* doneB = currentFn->newBlock("memfill_done");
+                        Instruction jCond{Op::Jmp}; jCond.target = condB; emit(std::move(jCond));
+                        currentBlock = condB;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, count});
+                        Instruction br{Op::Branch}; br.src1 = more; br.target = bodyB; br.elseTgt = doneB;
+                        emit(std::move(br));
+                        currentBlock = bodyB;
+                        VReg dAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, dAddr, args[0], idx});
+                        emit(Instruction{Op::RawStore, {}, dAddr, fillVal, 8});
+                        VReg nextIdx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextIdx, idx, one});
+                        emit(Instruction{Op::Copy, idx, nextIdx});
+                        Instruction jBack{Op::Jmp}; jBack.target = condB; emit(std::move(jBack));
+                        currentBlock = doneB;
+                        VReg ok = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstBool, ok, {}, {}, 1});
+                        return ok;
                     }
                     if (fnName == "read_u8" || fnName == "read_i8" ||
                         fnName == "read_u16" || fnName == "read_i16" ||
@@ -3738,6 +4163,293 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         VReg parts = emitStringSplit(args[0], args[1]);
                         return emitStringJoin(parts, args[2]);
                     }
+                    if (fnName == "is_empty" && args.size() == 1) {
+                        VReg resolved = emitResolveStr(args[0]);
+                        VReg lenReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, lenReg, resolved, {}, 0});
+                        VReg zero = emitIntConst(0);
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Eq, dst, lenReg, zero});
+                        return dst;
+                    }
+                    if (fnName == "char_at" && args.size() == 2) {
+                        VReg one = emitIntConst(1);
+                        return emitSubstring(args[0], args[1], one);
+                    }
+                    if (fnName == "code_point_at" && args.size() == 2) {
+                        VReg resolved = emitResolveStr(args[0]);
+                        VReg b = emitByteLoad(resolved, args[1]);
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, dst, b});
+                        return dst;
+                    }
+                    if (fnName == "from_code_point" && args.size() == 1) {
+                        VReg allocSize = emitIntConst(16);
+                        VReg buf = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Alloc, buf, allocSize});
+                        VReg one = emitIntConst(1);
+                        emit(Instruction{Op::Store, {}, buf, one, 0});
+                        VReg byteVal = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Copy, byteVal, args[0]});
+                        emitByteStore(buf, emitIntConst(0), byteVal);
+                        VReg nul = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstInt, nul, {}, {}, 0});
+                        emitByteStore(buf, one, nul);
+                        return buf;
+                    }
+                }
+
+                if (modName == "io") {
+                    std::vector<VReg> args;
+                    for (const auto& a : expr->arguments) {
+                        args.push_back(lowerExpression(*a));
+                    }
+                    if (fnName == "read_file" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::Ptr);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_read_file"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "write_file" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_write_file"; call.args = {args[0], args[1]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "append_file" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_append_file"; call.args = {args[0], args[1]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "file_exists" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_file_exists"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "file_size" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_file_size"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "write_raw" && args.size() == 3) {
+                        // Build temporary string header or pass (path, ptr, len)
+                        VReg hdrSize = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, hdrSize, args[2], emitIntConst(9)});
+                        VReg strBuf = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Alloc, strBuf, hdrSize});
+                        emit(Instruction{Op::Store, {}, strBuf, args[2], 0});
+                        VReg zero = emitIntConst(0);
+                        VReg one = emitIntConst(1);
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        Block* cB = currentFn->newBlock("wraw_cond");
+                        Block* bB = currentFn->newBlock("wraw_body");
+                        Block* dB = currentFn->newBlock("wraw_done");
+                        Instruction jC{Op::Jmp}; jC.target = cB; emit(std::move(jC));
+                        currentBlock = cB;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, args[2]});
+                        Instruction br{Op::Branch}; br.src1 = more; br.target = bB; br.elseTgt = dB;
+                        emit(std::move(br));
+                        currentBlock = bB;
+                        VReg srcAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, srcAddr, args[1], idx});
+                        VReg bVal = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::RawLoad, bVal, srcAddr, {}, 8});
+                        VReg bByte = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Copy, bByte, bVal});
+                        emitByteStore(strBuf, idx, bByte);
+                        VReg nextIdx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextIdx, idx, one});
+                        emit(Instruction{Op::Copy, idx, nextIdx});
+                        Instruction jBk{Op::Jmp}; jBk.target = cB; emit(std::move(jBk));
+                        currentBlock = dB;
+                        VReg nul = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::ConstInt, nul, {}, {}, 0});
+                        emitByteStore(strBuf, args[2], nul);
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_write_file"; call.args = {args[0], strBuf};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "delete_file" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_delete_file"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "make_dir" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_make_dir"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                }
+
+                if (modName == "env") {
+                    std::vector<VReg> args;
+                    for (const auto& a : expr->arguments) args.push_back(lowerExpression(*a));
+                    if (fnName == "get_env" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::Ptr);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_getenv"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "set_env" && args.size() == 2) {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_setenv"; call.args = {args[0], args[1]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                    if (fnName == "working_dir" && args.empty()) {
+                        VReg dst = currentFn->newVReg(Type::Ptr);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_getcwd";
+                        emit(std::move(call));
+                        return dst;
+                    }
+                }
+
+                if (modName == "os") {
+                    std::vector<VReg> args;
+                    for (const auto& a : expr->arguments) args.push_back(lowerExpression(*a));
+                    if (fnName == "chdir" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_chdir"; call.args = {args[0]};
+                        emit(std::move(call));
+                        return dst;
+                    }
+                }
+
+                if (modName == "process") {
+                    if (fnName == "get_pid" && expr->arguments.empty()) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction call{Op::Call};
+                        call.dst = dst; call.callName = "ulang_getpid";
+                        emit(std::move(call));
+                        return dst;
+                    }
+                }
+
+                if (modName == "cli" && fnName == "args" && expr->arguments.empty()) {
+                    VReg dst = currentFn->newVReg(Type::Ptr);
+                    Instruction call{Op::Call};
+                    call.dst = dst;
+                    call.callName = "ulang_get_args";
+                    emit(std::move(call));
+                    return dst;
+                }
+
+                if (modName == "list") {
+                    std::vector<VReg> args;
+                    for (const auto& a : expr->arguments) {
+                        args.push_back(lowerExpression(*a));
+                    }
+                    if (fnName == "length" && args.size() == 1) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, dst, args[0], {}, 8});
+                        return dst;
+                    }
+                    if (fnName == "pop" && args.size() == 1) {
+                        VReg dataPtr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Load, dataPtr, args[0], {}, 0});
+                        VReg lenReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, lenReg, args[0], {}, 8});
+                        VReg newLen = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Sub, newLen, lenReg, emitIntConst(1)});
+                        emit(Instruction{Op::Store, {}, args[0], newLen, 8});
+                        VReg off = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Mul, off, newLen, emitIntConst(8)});
+                        VReg addr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, addr, dataPtr, off});
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, dst, addr, {}, 0});
+                        return dst;
+                    }
+                    if (fnName == "push" && args.size() == 2) {
+                        VReg lst = args[0];
+                        VReg val = args[1];
+                        VReg dataPtr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Load, dataPtr, lst, {}, 0});
+                        VReg lenReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, lenReg, lst, {}, 8});
+                        VReg capReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, capReg, lst, {}, 16});
+
+                        VReg needGrow = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Ge, needGrow, lenReg, capReg});
+                        Block* growB = currentFn->newBlock("lpush_grow");
+                        Block* putB = currentFn->newBlock("lpush_put");
+                        Instruction brGrow{Op::Branch};
+                        brGrow.src1 = needGrow; brGrow.target = growB; brGrow.elseTgt = putB;
+                        emit(std::move(brGrow));
+
+                        currentBlock = growB;
+                        VReg two = emitIntConst(2);
+                        VReg newCap = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Mul, newCap, capReg, two});
+                        VReg newBytes = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Mul, newBytes, newCap, emitIntConst(8)});
+                        VReg newData = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Alloc, newData, newBytes});
+                        VReg zero = emitIntConst(0);
+                        VReg one = emitIntConst(1);
+                        VReg idx = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Copy, idx, zero});
+                        Block* cB = currentFn->newBlock("lpush_c");
+                        Block* bB = currentFn->newBlock("lpush_b");
+                        Block* dB = currentFn->newBlock("lpush_d");
+                        Instruction jC{Op::Jmp}; jC.target = cB; emit(std::move(jC));
+                        currentBlock = cB;
+                        VReg more = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Lt, more, idx, lenReg});
+                        Instruction brM{Op::Branch}; brM.src1 = more; brM.target = bB; brM.elseTgt = dB;
+                        emit(std::move(brM));
+                        currentBlock = bB;
+                        VReg eOff = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Mul, eOff, idx, emitIntConst(8)});
+                        VReg sA = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, sA, dataPtr, eOff});
+                        VReg dA = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, dA, newData, eOff});
+                        VReg tmp = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, tmp, sA, {}, 0});
+                        emit(Instruction{Op::Store, {}, dA, tmp, 0});
+                        VReg nI = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nI, idx, one});
+                        emit(Instruction{Op::Copy, idx, nI});
+                        Instruction jBk{Op::Jmp}; jBk.target = cB; emit(std::move(jBk));
+                        currentBlock = dB;
+                        emit(Instruction{Op::Store, {}, lst, newData, 0});
+                        emit(Instruction{Op::Store, {}, lst, newCap, 16});
+                        emit(Instruction{Op::Copy, dataPtr, newData});
+                        Instruction jPut{Op::Jmp}; jPut.target = putB; emit(std::move(jPut));
+
+                        currentBlock = putB;
+                        VReg dstOff = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Mul, dstOff, lenReg, emitIntConst(8)});
+                        VReg dstAddr = currentFn->newVReg(Type::Ptr);
+                        emit(Instruction{Op::Add, dstAddr, dataPtr, dstOff});
+                        emit(Instruction{Op::Store, {}, dstAddr, val, 0});
+                        VReg nextLen = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Add, nextLen, lenReg, emitIntConst(1)});
+                        emit(Instruction{Op::Store, {}, lst, nextLen, 8});
+                        return lst;
+                    }
                 }
             }
 
@@ -3804,10 +4516,22 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             return dst;
         }
 
-        // Direct function call
+        // Direct function call.  The non-identifier forms above are already
+        // lowered as CallPtr, so this is only a defensive fallback for future
+        // expression nodes.
         auto* fnIdent = dynamic_cast<ast::Identifier*>(expr->function.get());
         if (!fnIdent) {
-            throw std::runtime_error("indirect calls not supported yet");
+            VReg fnPtr = lowerExpression(*expr->function);
+            std::vector<VReg> indArgs;
+            for (const auto& a : expr->arguments) indArgs.push_back(lowerExpression(*a));
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction callInst;
+            callInst.op = Op::CallPtr;
+            callInst.src1 = fnPtr;
+            callInst.dst = dst;
+            callInst.args = std::move(indArgs);
+            emit(std::move(callInst));
+            return dst;
         }
 
         const std::string& fnName = fnIdent->value;
@@ -3958,6 +4682,164 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             emit(Instruction{Op::IntToStr, dst, args[0]});
             return dst;
         }
+        if ((fnName == "push" || fnName == "append") && args.size() == 2) {
+            VReg lst = args[0];
+            VReg val = args[1];
+            VReg dataPtr = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Load, dataPtr, lst, {}, 0});
+            VReg lenReg = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Load, lenReg, lst, {}, 8});
+            VReg capReg = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Load, capReg, lst, {}, 16});
+
+            VReg needGrow = currentFn->newVReg(Type::I8);
+            emit(Instruction{Op::Ge, needGrow, lenReg, capReg});
+            Block* growB = currentFn->newBlock("gpush_grow");
+            Block* putB = currentFn->newBlock("gpush_put");
+            Instruction brGrow{Op::Branch};
+            brGrow.src1 = needGrow; brGrow.target = growB; brGrow.elseTgt = putB;
+            emit(std::move(brGrow));
+
+            currentBlock = growB;
+            VReg two = emitIntConst(2);
+            VReg newCap = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Mul, newCap, capReg, two});
+            VReg newBytes = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Mul, newBytes, newCap, emitIntConst(8)});
+            VReg newData = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Alloc, newData, newBytes});
+            VReg zero = emitIntConst(0);
+            VReg one = emitIntConst(1);
+            VReg idx = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Copy, idx, zero});
+            Block* cB = currentFn->newBlock("gpush_c");
+            Block* bB = currentFn->newBlock("gpush_b");
+            Block* dB = currentFn->newBlock("gpush_d");
+            Instruction jC{Op::Jmp}; jC.target = cB; emit(std::move(jC));
+            currentBlock = cB;
+            VReg more = currentFn->newVReg(Type::I8);
+            emit(Instruction{Op::Lt, more, idx, lenReg});
+            Instruction brM{Op::Branch}; brM.src1 = more; brM.target = bB; brM.elseTgt = dB;
+            emit(std::move(brM));
+            currentBlock = bB;
+            VReg eOff = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Mul, eOff, idx, emitIntConst(8)});
+            VReg sA = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Add, sA, dataPtr, eOff});
+            VReg dA = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Add, dA, newData, eOff});
+            VReg tmp = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Load, tmp, sA, {}, 0});
+            emit(Instruction{Op::Store, {}, dA, tmp, 0});
+            VReg nI = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Add, nI, idx, one});
+            emit(Instruction{Op::Copy, idx, nI});
+            Instruction jBk{Op::Jmp}; jBk.target = cB; emit(std::move(jBk));
+            currentBlock = dB;
+            emit(Instruction{Op::Store, {}, lst, newData, 0});
+            emit(Instruction{Op::Store, {}, lst, newCap, 16});
+            emit(Instruction{Op::Copy, dataPtr, newData});
+            Instruction jPut{Op::Jmp}; jPut.target = putB; emit(std::move(jPut));
+
+            currentBlock = putB;
+            VReg dstOff = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Mul, dstOff, lenReg, emitIntConst(8)});
+            VReg dstAddr = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Add, dstAddr, dataPtr, dstOff});
+            emit(Instruction{Op::Store, {}, dstAddr, val, 0});
+            VReg nextLen = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Add, nextLen, lenReg, emitIntConst(1)});
+            emit(Instruction{Op::Store, {}, lst, nextLen, 8});
+            return lst;
+        }
+        if (fnName == "pop" && args.size() == 1) {
+            VReg dataPtr = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Load, dataPtr, args[0], {}, 0});
+            VReg lenReg = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Load, lenReg, args[0], {}, 8});
+            VReg newLen = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Sub, newLen, lenReg, emitIntConst(1)});
+            emit(Instruction{Op::Store, {}, args[0], newLen, 8});
+            VReg off = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Mul, off, newLen, emitIntConst(8)});
+            VReg addr = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Add, addr, dataPtr, off});
+            Type elemIR = Type::I64;
+            const auto& chkTypes = checker.types();
+            auto itT = chkTypes.find(expr);
+            if (itT != chkTypes.end()) elemIR = typeToIR(itT->second);
+            VReg dst = currentFn->newVReg(elemIR);
+            emit(Instruction{Op::Load, dst, addr, {}, 0});
+            return dst;
+        }
+        if (fnName == "__native_time_ms" && args.empty()) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_time_ms";
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_sleep_ms" && args.size() == 1) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_sleep_ms"; call.args = {args[0]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_dlopen" && args.size() == 1) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_dlopen"; call.args = {args[0]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_dlsym" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_dlsym"; call.args = {args[0], args[1]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_dlclose" && args.size() == 1) {
+            VReg dst = currentFn->newVReg(Type::I8);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_dlclose"; call.args = {args[0]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_mmap" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_mmap_anon"; call.args = {args[0], args[1]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_munmap" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I8);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_munmap"; call.args = {args[0], args[1]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__native_chdir" && args.size() == 1) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            Instruction call{Op::Call}; call.dst = dst; call.callName = "ulang_chdir"; call.args = {args[0]};
+            emit(std::move(call));
+            return dst;
+        }
+        if (fnName == "__bit_and" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::BitAnd, dst, args[0], args[1]});
+            return dst;
+        }
+        if (fnName == "__bit_or" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::BitOr, dst, args[0], args[1]});
+            return dst;
+        }
+        if (fnName == "__bit_xor" && args.size() == 2) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::BitXor, dst, args[0], args[1]});
+            return dst;
+        }
+        if (fnName == "__bit_not" && args.size() == 1) {
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::BitNot, dst, args[0]});
+            return dst;
+        }
 
         // Indirect call through a function-valued local/global: f := bump; f()
         if (!functions.count(fnName)) {
@@ -3976,8 +4858,26 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
 
         // Generic / overloaded call: infer a specialization from argument types.
-        if (!functions.count(fnName)) {
-            if (Function* sp = resolveSpecialCall(fnName, args)) {
+        std::string resolvedName = fnName;
+        if (!currentModule.empty()) {
+            std::string modQual = currentModule + "." + fnName;
+            if (functions.count(modQual)) {
+                resolvedName = modQual;
+            } else if (!functions.count(fnName) && funcDecls.count(modQual)) {
+                if (Function* sp = resolveSpecialCall(modQual, args)) {
+                    VReg dst = currentFn->newVReg(sp->returnType);
+                    Instruction callInst;
+                    callInst.op = Op::Call;
+                    callInst.dst = dst;
+                    callInst.callName = sp->name;
+                    callInst.args = args;
+                    emit(std::move(callInst));
+                    return dst;
+                }
+            }
+        }
+        if (!functions.count(resolvedName)) {
+            if (Function* sp = resolveSpecialCall(resolvedName, args)) {
                 VReg dst = currentFn->newVReg(sp->returnType);
                 Instruction callInst;
                 callInst.op = Op::Call;
@@ -3990,7 +4890,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
 
         Type retType = Type::Void;
-        auto fIt = functions.find(fnName);
+        auto fIt = functions.find(resolvedName);
         if (fIt != functions.end()) {
             retType = fIt->second->returnType;
         }
@@ -3999,7 +4899,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         Instruction callInst;
         callInst.op = Op::Call;
         callInst.dst = dst;
-        callInst.callName = fnName;
+        callInst.callName = resolvedName;
         callInst.args = std::move(args);
         emit(std::move(callInst));
         return dst;
@@ -4052,6 +4952,9 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
         // are not declared eagerly; they are monomorphized at call sites.
         for (const auto& stmt : prog->statements) {
             if (auto* s = dynamic_cast<ast::FuncDeclaration*>(stmt.get())) {
+                if (!s->moduleName.empty()) {
+                    ctx.funcDecls[s->moduleName + "." + s->name].push_back(s);
+                }
                 ctx.funcDecls[s->name].push_back(s);
                 if (s->isDestructor) ctx.destructors[s->name] = s;
             }
@@ -4060,9 +4963,37 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
         // 2b. Declare plain functions and class methods
         for (const auto& stmt : prog->statements) {
             if (auto* s = dynamic_cast<ast::FuncDeclaration*>(stmt.get())) {
-                auto it = ctx.funcDecls.find(s->name);
-                if (it->second.size() == 1 && s->typeParams.empty()) {
-                    ctx.declareFunc(s->name, s->params, s->returnType.get());
+                if (!s->moduleName.empty()) {
+                    std::string qName = s->moduleName + "." + s->name;
+                    auto itQ = ctx.funcDecls.find(qName);
+                    if (itQ != ctx.funcDecls.end() && itQ->second.size() == 1 && s->typeParams.empty()) {
+                        ctx.declareFunc(qName, s->params, s->returnType.get());
+                        Function* declared = ctx.functions[qName];
+                        if (s->isExternDll && declared) {
+                            declared->isExtern = true;
+                            std::string exp = s->externExportName.empty() ? s->name : s->externExportName;
+                            ctx.irProg->externImports.push_back({qName, s->externDllName, exp});
+                        }
+                        if (ctx.functions.find(s->name) == ctx.functions.end() &&
+                            ctx.funcDecls[s->name].size() == 1) {
+                            ctx.functions[s->name] = ctx.functions[qName];
+                            if (s->isExternDll && declared) {
+                                std::string exp = s->externExportName.empty() ? s->name : s->externExportName;
+                                ctx.irProg->externImports.push_back({s->name, s->externDllName, exp});
+                            }
+                        }
+                    }
+                } else {
+                    auto it = ctx.funcDecls.find(s->name);
+                    size_t rootCount = 0;
+                    if (it != ctx.funcDecls.end()) {
+                        for (const auto* decl : it->second) {
+                            if (decl->moduleName.empty()) ++rootCount;
+                        }
+                    }
+                    if (rootCount == 1 && s->typeParams.empty()) {
+                        ctx.declareFunc(s->name, s->params, s->returnType.get());
+                    }
                 }
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
                 for (const auto& m : s->methods) {
@@ -4077,10 +5008,14 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
         // 3. Lower top-level functions and class methods
         for (const auto& stmt : prog->statements) {
             if (auto* s = dynamic_cast<ast::FuncDeclaration*>(stmt.get())) {
-                auto fIt = ctx.functions.find(s->name);
+                std::string lookupName = s->moduleName.empty() ? s->name : (s->moduleName + "." + s->name);
+                auto fIt = ctx.functions.find(lookupName);
                 if (fIt == ctx.functions.end()) continue; // generic/overloaded
                 Function* irFn = fIt->second;
+                if (s->isExternDll || !s->body) continue;
+                ctx.currentModule = s->moduleName;
                 ctx.lowerFunctionBody(irFn, s->params, s->body->statements, false);
+                ctx.currentModule.clear();
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
                 for (const auto& m : s->methods) {
                     if (m && m->func) {
@@ -4141,18 +5076,27 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
             ctx.lowerStatement(*stmt);
         }
 
+        VReg entryRetReg{-1, Type::Void};
         if (userMain) {
             // Call user's func main()
             Instruction callInst;
             callInst.op = Op::Call;
             callInst.callName = userMain->name;
+            if (userMain->returnType != Type::Void) {
+                entryRetReg = entryPtr->newVReg(Type::I64);
+                callInst.dst = entryRetReg;
+            }
             ctx.emit(std::move(callInst));
         }
 
         if (ctx.currentBlock && !ctx.isTerminated(ctx.currentBlock)) {
-            VReg zeroReg = entryPtr->newVReg(Type::I64);
-            ctx.emit(Instruction{Op::ConstInt, zeroReg, {}, {}, 0});
-            ctx.emit(Instruction{Op::Ret, {}, zeroReg});
+            if (entryRetReg.id >= 0) {
+                ctx.emit(Instruction{Op::Ret, {}, entryRetReg});
+            } else {
+                VReg zeroReg = entryPtr->newVReg(Type::I64);
+                ctx.emit(Instruction{Op::ConstInt, zeroReg, {}, {}, 0});
+                ctx.emit(Instruction{Op::Ret, {}, zeroReg});
+            }
         }
 
         ctx.irProg->entryFn = entryPtr;

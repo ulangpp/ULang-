@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 11: Advanced math operations - trigonometry, logarithms, sqrt, pow, and constants.
 
 use std.math

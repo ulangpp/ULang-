@@ -1,6 +1,6 @@
-# Pawl Language Specification & Reference
+# ULang++uage Specification & Reference
 
-Pawl is a statically typed, memory-safe systems automation language. It combines clean scripting syntax with static analysis, fast bytecode VM execution, multi-tier JIT acceleration, and capability-based sandboxing.
+ULang++ is a statically typed, memory-safe systems automation language. It combines clean scripting syntax with static analysis, fast bytecode VM execution, multi-tier JIT acceleration, and capability-based sandboxing.
 
 ---
 
@@ -11,7 +11,7 @@ A program is a sequence of statements.
 - **Block Enclosure**: Blocks may be enclosed either in canonical curly braces (`{ ... }`) or with a colon (`:`) followed by an indented suite.
 - **Comments**: Single-line comments start with `//`. Multi-line comments use `/* ... */`.
 
-```pawl
+```ulang++
 use std.math
 
 // Canonical brace syntax
@@ -43,7 +43,7 @@ Modules are imported using `use`:
 
 ## 2. Type System
 
-Pawl enforces **strict static typing** with bidirectional inference. Implicit narrowing, widening, or silent coercion is strictly prohibited.
+ULang++ enforces **strict static typing** with bidirectional inference. Implicit narrowing, widening, or silent coercion is strictly prohibited.
 
 ### Built-in Types
 - **Primitive types**: `int`, `float`, `string`, `bool`
@@ -56,11 +56,11 @@ Pawl enforces **strict static typing** with bidirectional inference. Implicit na
 - **User-defined**: `struct`, `class`, `enum`, `interface`
 
 ### Variable Declarations & Immutability
-```pawl
+```ulang++
 // Explicit typing
 count: int = 10
 price: float = 99.95
-name: string = "Pawl"
+name: string = "ULang++"
 active: bool = true
 
 // Type inference (inferred once at compile time, never becomes dynamic)
@@ -74,7 +74,7 @@ count = 20                // OK: variable assignment
 
 ### Strict Type Arithmetic
 Numbers do not coerce silently:
-```pawl
+```ulang++
 a: int = 5
 b: float = 2.5
 
@@ -85,7 +85,7 @@ int_div := a / 2          // Integer division truncates towards zero: 2
 ```
 
 ### Null-Safety & Type Narrowing
-```pawl
+```ulang++
 maybe_user: string | null = null
 
 // Property access directly on nullable types is rejected by type checker
@@ -119,12 +119,12 @@ if maybe_user != null {
 
 ### Functional Pipelines (`|>`)
 The forward pipe operator `x |> f(...)` evaluates `x` and passes it as the first argument to `f(...)`:
-```pawl
+```ulang++
 val := 10 |> double |> add(5) // add(double(10), 5) -> 25
 ```
 
 ### Stream Pipelines (`>>`, `>!`, `>>>`, `<<`, `&>>`, `?>>`, `?>>>`)
-Pawl provides native stream operators for piping data between variables, files, network sockets, and consoles:
+ULang++ provides native stream operators for piping data between variables, files, network sockets, and consoles:
 - `data >> "file.log"`: Append content to file or POST payload to URL (`STREAM_APPEND`).
 - `data >! "file.txt"`: Overwrite file with content (`STREAM_OVERWRITE`).
 - `expr >>> var_name`: Stream result directly into an environment variable (`STREAM_VAR`).
@@ -144,7 +144,7 @@ Pawl provides native stream operators for piping data between variables, files, 
 
 ### If / Elif / Else
 Conditions must strictly evaluate to `bool` (no "truthy/falsy" values):
-```pawl
+```ulang++
 if score >= 90 {
     println("Grade: A")
 } elif score >= 75 {
@@ -155,7 +155,7 @@ if score >= 90 {
 ```
 
 ### Loops: For & While
-```pawl
+```ulang++
 // Iterating ranges
 for i in 0..5 {
     if i == 2 {
@@ -183,7 +183,7 @@ while counter > 0 {
 
 ### Function Signatures
 Functions can be declared using `fn` or `func`:
-```pawl
+```ulang++
 pub fn multiply(x: int, y: int = 1) -> int {
     return x * y
 }
@@ -195,7 +195,7 @@ void log_info(msg: string) {
 ```
 
 ### First-Class Functions and Closures
-```pawl
+```ulang++
 fn make_adder(base: int) -> func {
     fn add(n: int) -> int {
         return base + n
@@ -209,24 +209,24 @@ assert add10(5) == 15
 
 ### Cooperative Async / Await Parity
 Both the Bytecode VM and reference Interpreter provide complete parity for `async` function definitions and `await` expressions:
-```pawl
+```ulang++
 async fn fetch_status(endpoint: string) -> string {
     return "200 OK from " + endpoint
 }
 
-status := await fetch_status("https://api.pawl.org")
-assert status == "200 OK from https://api.pawl.org"
+status := await fetch_status("https://api.ulang++.org")
+assert status == "200 OK from https://api.ulang++.org"
 ```
 
 ### Background Execution (`@ba`, `@threads`)
 - Spawning background worker tasks:
-```pawl
+```ulang++
 ba(timeout=5s) {
     println("Background calculation running")
 }
 ```
 - Multi-threaded execution pools:
-```pawl
+```ulang++
 threads 4 {
     println("Running across worker pool")
 }
@@ -237,7 +237,7 @@ threads 4 {
 ## 6. Structs, Classes, and Interfaces
 
 ### Structs (Lightweight Value Types)
-```pawl
+```ulang++
 struct Point {
     x: int
     y: int = 0
@@ -249,7 +249,7 @@ assert p.x == 15
 ```
 
 ### Classes and Single Inheritance
-```pawl
+```ulang++
 class Account {
     pub owner: string
     private balance: float = 0.0
@@ -278,7 +278,7 @@ assert acc.get_balance() == 210.0
 ```
 
 ### Enums & Pattern Matching
-```pawl
+```ulang++
 enum OrderStatus {
     Pending,
     Processing = 1,
@@ -301,7 +301,7 @@ match status {
 ```
 
 ### Interfaces (Structural Polymorphism)
-```pawl
+```ulang++
 interface Notifier {
     fn notify(msg: string) -> bool
 }
@@ -321,13 +321,13 @@ sender.notify("System alert")
 
 ## 7. Error Handling & Stream Pipelines
 
-Pawl uses explicit error values instead of uncontrolled stack unwinding.
+ULang++ uses explicit error values instead of uncontrolled stack unwinding.
 
 ### Error Creation & Capture
 - Use `err(message, code=...)` to raise an error value.
 - Use `expr ?>>> target` to capture errors into an `error | null` variable without aborting the program:
 
-```pawl
+```ulang++
 use std.io
 
 failure: error | null = null
@@ -372,9 +372,9 @@ Global built-ins are always available without importing any module:
 - `str_trim(s)`, `str_upper(s)`, `str_lower(s)`, `str_contains(s, sub)`, `str_starts_with(s, prefix)`, `str_ends_with(s, suffix)`, `str_split(s, sep)`, `str_replace(s, old, new)`.
 
 ### JSON Helpers (Zero-import)
-- `json_encode(val) -> string`: serializes a Pawl value to compact JSON.
+- `json_encode(val) -> string`: serializes a ULang++ value to compact JSON.
 - `json_decode(str) -> json`: parses a JSON string into a dynamic `json` value.
-- `json_prettify(val) -> string`: formats a Pawl value as indented JSON.
+- `json_prettify(val) -> string`: formats a ULang++ value as indented JSON.
 - `json_query(json, query) -> json`: queries a JSON document using dot/index path notation.
 *(For modular access, `use std.json;` provides `json.parse`, `json.encode` / `json.stringify`, `json.prettify`, `json.query`, and `json.validate`.)*
 
@@ -393,13 +393,13 @@ Global built-ins are always available without importing any module:
 - `__dir__` / `__dirname__`: directory of current file.
 - `__line__`: current source line number.
 - `__name__`: module name or `"__main__"`.
-- `__version__`: Pawl compiler/runtime version string.
+- `__version__`: ULang++ compiler/runtime version string.
 
 ---
 
 ## 9. Capability-Based Sandboxing
 
-Pawl scripts run by default in a non-permissive sandbox. Operations requiring elevated host resources must be explicitly enabled at invocation:
+ULang++ scripts run by default in a non-permissive sandbox. Operations requiring elevated host resources must be explicitly enabled at invocation:
 
 - Filesystem: `--allow-read[=<path>]`, `--allow-write[=<path>]`
 - Network: `--allow-net[=<host[:port]>]`

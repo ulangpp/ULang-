@@ -1,8 +1,8 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // ==========================================
-// Pawl Extended Standard Library Showcase
+// ULang++ Extended Standard Library Showcase
 // std.time, std.path, std.crypto
 // ==========================================
 
@@ -10,7 +10,7 @@ use std.time
 use std.path
 use std.crypto
 
-println("=== Pawl Extended Standard Library ===")
+println("=== ULang++ Extended Standard Library ===")
 
 // 1. Time operations
 current_ts := time.now()
@@ -22,7 +22,7 @@ println("Formatted Time: " + formatted)
 println("Year: " + string(date_info["year"]) + ", Weekday: " + string(date_info["weekday"]))
 
 // 2. Path operations
-full_path := path.join("projects", "pawl", "main.al")
+full_path := path.join("projects", "ulang++", "main.al")
 clean_path := path.clean(full_path)
 filename := path.base(clean_path)
 directory := path.dir(clean_path)
@@ -37,8 +37,8 @@ println("Stem (no ext): " + file_stem)
 println("Extension: " + file_ext)
 
 // 3. Cryptography & Hashing
-hash256 := crypto.sha256("Pawl Language Production 2026")
-hash_md5 := crypto.md5("Pawl Language Production 2026")
+hash256 := crypto.sha256("ULang++uage Production 2026")
+hash_md5 := crypto.md5("ULang++uage Production 2026")
 b64 := crypto.base64_encode("Admin:SecretToken")
 decoded := crypto.base64_decode(b64)
 session_id := crypto.uuid()

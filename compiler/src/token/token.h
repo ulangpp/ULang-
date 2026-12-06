@@ -1,7 +1,7 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// Token definitions for the Pawl programming language.
+// Token definitions for the ULang++ programming language.
 //
 // This is a faithful C++17 port of pkg/token/token.go.  Token kinds keep the
 // original *spelling* semantics: aliases such as LT_EQ/LTE or STREAM_OUT/

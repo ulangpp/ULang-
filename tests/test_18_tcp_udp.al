@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 18: TCP/UDP socket operations - connection simulation, data transmission.
 
 use std.net

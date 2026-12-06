@@ -1,17 +1,63 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/uuid.al - RFC 4122 UUID v4 generation and formatting
+// std/uuid.upp - RFC 4122 UUID v4 generation and formatting
 
 use std.random
+use std.string
 
 struct UUID {
     high: int
     low: int
 }
 
+func hex_nibble(n: int) -> string {
+    h := "0123456789abcdef"
+    return string.char_at(h, n % 16)
+}
+
+func format_hex_be(val: int, nibbles: int) -> string {
+    out := ""
+    i := nibbles - 1
+    while i >= 0 {
+        d := (val / (1 << (i * 4))) % 16
+        if d < 0 { d = d + 16 }
+        out = out + hex_nibble(d)
+        i = i - 1
+    }
+    return out
+}
+
 pub func v4() -> UUID {
-    h := random.randint(1000000, 9999999)
-    l := random.randint(1000000, 9999999)
-    return UUID(h, l)
+    // Construct 128-bit UUID with version 4 (0100) and variant 1 (10xx)
+    hi_a := random.randint(0, 65535)
+    hi_b := random.randint(0, 65535)
+    hi_c := random.randint(0, 65535)
+    hi_d := 16384 + random.randint(0, 4095) // 0x4xxx
+    high := (hi_a * 281474976710656) + (hi_b * 4294967296) + (hi_c * 65536) + hi_d
+
+    lo_a := 32768 + random.randint(0, 16383) // 10xx xxxx xxxx xxxx
+    lo_b := random.randint(0, 65535)
+    lo_c := random.randint(0, 65535)
+    lo_d := random.randint(0, 65535)
+    low := (lo_a * 281474976710656) + (lo_b * 4294967296) + (lo_c * 65536) + lo_d
+    return UUID(high, low)
+}
+
+pub func to_string(u: UUID) -> string {
+    time_low := (u.high / 4294967296) % 4294967296
+    time_mid := (u.high / 65536) % 65536
+    time_hi_ver := u.high % 65536
+    clk_seq := (u.low / 281474976710656) % 65536
+    node_hi := (u.low / 4294967296) % 65536
+    node_lo := u.low % 4294967296
+    return format_hex_be(time_low, 8) + "-" +
+           format_hex_be(time_mid, 4) + "-" +
+           format_hex_be(time_hi_ver, 4) + "-" +
+           format_hex_be(clk_seq, 4) + "-" +
+           format_hex_be(node_hi, 4) + format_hex_be(node_lo, 8)
+}
+
+pub func v4_string() -> string {
+    return to_string(v4())
 }

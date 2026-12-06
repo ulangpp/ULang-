@@ -1,7 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/ethernet.al - Ethernet II frame definition and parsing
+// std/ethernet.upp - Ethernet II frame definition and parsing
+
+use std.string
 
 struct EthernetHeader {
     dest_mac: list[int]
@@ -20,18 +22,20 @@ pub func parse_header(packet: list[int]) -> EthernetHeader {
     return EthernetHeader(dest, src, etype)
 }
 
+func byte_hex(b: int) -> string {
+    h := "0123456789abcdef"
+    v := b % 256
+    if v < 0 { v = v + 256 }
+    return string.char_at(h, v / 16) + string.char_at(h, v % 16)
+}
+
 pub func format_mac(mac: list[int]) -> string {
     res := ""
-    i := 0
-    loop {
-        if i >= len(mac) {
-            break
-        }
+    for i in 0..len(mac) {
         if i > 0 {
             res = res + ":"
         }
-        res = res + str(mac[i])
-        i = i + 1
+        res = res + byte_hex(mac[i])
     }
     return res
 }

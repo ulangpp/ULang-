@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 85: MIME types - MIME detection and handling.
 
 // 1. Simple MIME detection by extension

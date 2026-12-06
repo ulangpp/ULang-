@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 70: Graph algorithms - BFS, DFS simulation.
 
 // 1. Graph node structure

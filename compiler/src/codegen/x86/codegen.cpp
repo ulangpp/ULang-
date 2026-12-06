@@ -79,6 +79,7 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 break;
             case ir::Op::Add: case ir::Op::Sub: case ir::Op::Mul:
             case ir::Op::Div: case ir::Op::Mod: case ir::Op::Shl: case ir::Op::Shr:
+            case ir::Op::BitAnd: case ir::Op::BitOr: case ir::Op::BitXor:
             case ir::Op::Eq: case ir::Op::Ne: case ir::Op::Lt: case ir::Op::Le:
             case ir::Op::Gt: case ir::Op::Ge: {
                 emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dS1)); // eax = s1
@@ -94,6 +95,9 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                     break;
                 case ir::Op::Shl: emitBytes({0xD3, 0xE0}); break;
                 case ir::Op::Shr: emitBytes({0xD3, 0xE8}); break;
+                case ir::Op::BitAnd: emitBytes({0x21, 0xC8}); break;
+                case ir::Op::BitOr: emitBytes({0x09, 0xC8}); break;
+                case ir::Op::BitXor: emitBytes({0x31, 0xC8}); break;
                 case ir::Op::Eq: case ir::Op::Ne: case ir::Op::Lt:
                 case ir::Op::Le: case ir::Op::Gt: case ir::Op::Ge: {
                     emitBytes({0x39, 0xC8}); // cmp eax, ecx
@@ -109,9 +113,41 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
                 break;
             }
+            case ir::Op::Pow: {
+                emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dS1)); // eax = base
+                emitBytes({0x8B, 0x8D}); emitU32(static_cast<uint32_t>(dS2)); // ecx = exp
+                emitBytes({0xBA, 0x01, 0x00, 0x00, 0x00});                    // edx = 1
+                emitBytes({0x85, 0xC9});                                       // test ecx, ecx
+                emitBytes({0x0F, 0x84});
+                size_t jzDone = len(); emitU32(0);
+                size_t loopStart = len();
+                emitBytes({0xF7, 0xC1, 0x01, 0x00, 0x00, 0x00});               // test ecx, 1
+                emitBytes({0x0F, 0x84});
+                size_t jzSkip = len(); emitU32(0);
+                emitBytes({0x0F, 0xAF, 0xD0});                                 // imul edx, eax
+                size_t skip = len();
+                int32_t skipRel = static_cast<int32_t>(skip) - static_cast<int32_t>(jzSkip + 4);
+                std::memcpy(&code_[jzSkip], &skipRel, 4);
+                emitBytes({0x0F, 0xAF, 0xC0});                                 // imul eax, eax
+                emitBytes({0xD1, 0xE9});                                       // shr ecx, 1
+                emitBytes({0x0F, 0x85});
+                size_t jnzLoop = len(); emitU32(0);
+                int32_t loopRel = static_cast<int32_t>(loopStart) - static_cast<int32_t>(jnzLoop + 4);
+                std::memcpy(&code_[jnzLoop], &loopRel, 4);
+                size_t done = len();
+                int32_t doneRel = static_cast<int32_t>(done) - static_cast<int32_t>(jzDone + 4);
+                std::memcpy(&code_[jzDone], &doneRel, 4);
+                emitBytes({0x89, 0x95}); emitU32(static_cast<uint32_t>(dDst)); // mov [dst], edx
+                break;
+            }
             case ir::Op::Neg:
                 emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dS1));
                 emitBytes({0xF7, 0xD8});
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            case ir::Op::BitNot:
+                emitBytes({0x8B, 0x85}); emitU32(static_cast<uint32_t>(dS1));
+                emitBytes({0xF7, 0xD0});
                 emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
                 break;
             case ir::Op::Not:
@@ -234,7 +270,26 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
                 break;
             }
-            case ir::Op::ConcatStr: case ir::Op::IntToStr: case ir::Op::MathUnary:
+            case ir::Op::ConcatStr: {
+                emitBytes({0xFF, 0xB5}); emitU32(static_cast<uint32_t>(dS2));
+                emitBytes({0xFF, 0xB5}); emitU32(static_cast<uint32_t>(dS1));
+                emitByte(0xE8);
+                size_t p = len(); emitU32(0);
+                callFixups_.push_back({"ulang_concat_str", p, p + 4});
+                emitBytes({0x83, 0xC4, 0x08});
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            }
+            case ir::Op::IntToStr: {
+                emitBytes({0xFF, 0xB5}); emitU32(static_cast<uint32_t>(dS1));
+                emitByte(0xE8);
+                size_t p = len(); emitU32(0);
+                callFixups_.push_back({"ulang_int_to_str", p, p + 4});
+                emitBytes({0x83, 0xC4, 0x04});
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            }
+            case ir::Op::MathUnary:
             case ir::Op::MathBinary:
                 // Complex helpers fall back to a zero value for now.
                 emitBytes({0x31, 0xC0});

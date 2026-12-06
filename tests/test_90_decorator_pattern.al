@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 90: Decorator pattern - function wrapping and enhancement.
 
 // 1. Simple decorator simulation

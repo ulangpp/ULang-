@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -46,8 +46,13 @@ enum class Op {
     Mul,
     Div,
     Mod,
+    Pow,
     Shl,
     Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
     // Negation
     Neg,
     // Bitwise / Logical
@@ -97,6 +102,19 @@ enum class Op {
     CpuCpuid,
     CpuLidt,
     CpuIret,
+    CpuBarrier,
+    CpuSysReg,
+    CpuAtomic,
+    CpuSyscall,
+    CpuLgdt,
+    CpuLtr,
+    CpuSwapgs,
+    CpuSysretq,
+    CpuEret,
+    CpuRdtsc,
+    CpuIsrStub,
+    CpuSyscallStub,
+    CpuEnterUser,
     RawLoad,
     RawStore,
     LoadGlobal,
@@ -139,6 +157,7 @@ struct Function {
     Type returnType{Type::Void};
     std::vector<std::unique_ptr<Block>> blocks;
     int nextVRegId{0};
+    bool isExtern{false};
 
     VReg newVReg(Type t) {
         return VReg{nextVRegId++, t};
@@ -160,14 +179,23 @@ struct GlobalVar {
     uint64_t initValue{0};
 };
 
+struct ExternImport {
+    std::string symbolName;
+    std::string dllName;
+    std::string exportName;
+};
+
 struct Program {
     std::vector<std::unique_ptr<Function>> functions;
     Function* entryFn{nullptr};
     // Mutable top-level variables.  Each slot is 8 bytes in the emitted data
     // section; callName on LoadGlobal/StoreGlobal refers to the slot by name.
     std::vector<GlobalVar> globals;
+    std::vector<ExternImport> externImports;
 
     std::string toString() const;
 };
+
+void optimize(Program& prog);
 
 } // namespace ulang::ir

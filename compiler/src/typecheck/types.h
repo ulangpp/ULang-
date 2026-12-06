@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -22,6 +22,16 @@ using TypePtr = std::shared_ptr<Type>;
 class Basic : public Type {
 public:
     explicit Basic(std::string name) : name_(std::move(name)) {}
+    std::string toString() const override { return name_; }
+    const std::string& name() const { return name_; }
+
+private:
+    std::string name_;
+};
+
+class TypeParam : public Type {
+public:
+    explicit TypeParam(std::string name) : name_(std::move(name)) {}
     std::string toString() const override { return name_; }
     const std::string& name() const { return name_; }
 
@@ -75,6 +85,7 @@ struct Param {
 
 class FuncType : public Type {
 public:
+    std::vector<std::string> typeParams;
     std::vector<Param> params;
     TypePtr ret;
     bool variadic = false;
@@ -162,11 +173,13 @@ public:
     std::string toString() const override { return "module " + name; }
 };
 
-// Builtin error type
+// Builtin error & FileHandle types
 std::shared_ptr<StructType> getErrorType();
+std::shared_ptr<StructType> getFileHandleType();
 
 // Type utilities
 TypePtr newUnion(const std::vector<TypePtr>& ts);
+TypePtr substitute(const TypePtr& t, const std::unordered_map<std::string, TypePtr>& subst);
 bool equal(const TypePtr& a, const TypePtr& b);
 bool assignable(const TypePtr& dst, const TypePtr& src);
 bool comparable(const TypePtr& a, const TypePtr& b);

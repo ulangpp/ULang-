@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/colorsys.al - Color space conversions (RGB, HLS, HSV)
+// std/colorsys.upp - Color space conversions (RGB <-> HSV, RGB <-> HLS)
 
 struct RGB {
     r: float
@@ -16,9 +16,56 @@ struct HSV {
 }
 
 pub func rgb_to_hsv(r: float, g: float, b: float) -> HSV {
-    return HSV(0.0, 0.0, r)
+    maxc := r
+    if g > maxc { maxc = g }
+    if b > maxc { maxc = b }
+
+    minc := r
+    if g < minc { minc = g }
+    if b < minc { minc = b }
+
+    v := maxc
+    if minc == maxc {
+        return HSV(0.0, 0.0, v)
+    }
+    diff := maxc - minc
+    s := diff / maxc
+    rc := (maxc - r) / diff
+    gc := (maxc - g) / diff
+    bc := (maxc - b) / diff
+
+    h := 0.0
+    if r == maxc {
+        h = bc - gc
+    } elif g == maxc {
+        h = 2.0 + rc - bc
+    } else {
+        h = 4.0 + gc - rc
+    }
+    h = h / 6.0
+    while h < 0.0 { h = h + 1.0 }
+    while h >= 1.0 { h = h - 1.0 }
+    return HSV(h, s, v)
 }
 
 pub func hsv_to_rgb(h: float, s: float, v: float) -> RGB {
-    return RGB(v, v, v)
+    if s == 0.0 {
+        return RGB(v, v, v)
+    }
+    hh := h
+    while hh < 0.0 { hh = hh + 1.0 }
+    while hh >= 1.0 { hh = hh - 1.0 }
+    scaled := hh * 6.0
+    i := int(scaled)
+    f := scaled - float(i)
+    p := v * (1.0 - s)
+    q := v * (1.0 - s * f)
+    t := v * (1.0 - s * (1.0 - f))
+    sector := i % 6
+    if sector == 0 { return RGB(v, t, p) }
+    if sector == 1 { return RGB(q, v, p) }
+    if sector == 2 { return RGB(p, v, t) }
+    if sector == 3 { return RGB(p, q, v) }
+    if sector == 4 { return RGB(t, p, v) }
+    return RGB(v, p, q)
 }

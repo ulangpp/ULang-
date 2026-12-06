@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 06: Domain modeling, structs, methods, order status workflow.
 
 struct Customer {
@@ -40,7 +40,7 @@ vip_customer := Customer(101, "Елена Васильева", "gold")
 assert vip_customer.tier == "gold"
 
 // 2. Create Order Items
-item1 := OrderItem("LAP-01", "Pawl Pro Laptop", 1200.0, 1)
+item1 := OrderItem("LAP-01", "ULang++ Pro Laptop", 1200.0, 1)
 item2 := OrderItem("MOU-05", "Wireless Mouse", 50.0, 2)
 
 // 3. Assemble Order

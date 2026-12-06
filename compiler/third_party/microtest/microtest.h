@@ -1,4 +1,4 @@
-// Minimal single-header test harness, vendored for the Pawl C++ compiler.
+// Minimal single-header test harness, vendored for the ULang++ C++ compiler.
 // SPDX-License-Identifier: Apache-2.0
 //
 // Deliberately tiny and dependency-free so tests build offline with any

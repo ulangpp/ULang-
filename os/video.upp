@@ -1,0 +1,1942 @@
+// Full-Featured Bare-Metal Multi-GPU Video Driver:
+// - Real-Mode VBE 2.0/3.0 + DDC/EDID Monitor Native Resolution Auto-Detection (0x5018 / 0x5400 / 0x5800)
+// - Multi-GPU PCI Class 0x03 Discovery & Backends:
+//     * Bochs / QEMU Standard VGA (BGA) + VirtualBox VBE
+//     * VMware SVGA II (15AD:0405) I/O + LFB + FIFO Update
+//     * Intel HD/UHD/Iris/Arc Display Engine MMIO (8086)
+//     * AMD Radeon / ATI Display Probe + VBE LFB (1002)
+//     * Nvidia GeForce / Quadro / RTX NV_PMC Architecture Probe + VBE LFB (10DE)
+//     * VirtIO-GPU PCI Detection (1AF4:1050)
+// - Hardware CPU PAT Write-Combining (IA32_PAT MSR 0x277 + 2 MiB PDE PWT) on LFB MMIO
+// - Native x86_64 Machine-Code `rep movsq` / `rep stosq` Double-Buffered Blitter
+// - Auto-Scaled Crisp Fonts (HiDPI 20x30px on >=1600px, 10x18px on >=1024px)
+// - 2D Vector Primitives, PS/2 + Keyboard GUI Desktop, VSync & Throughput Benchmark
+
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+
+g_vid_present := 0
+g_vid_backend := 0 // 0=VGA Text, 1=Bochs BGA, 2=VMware SVGA II, 3=Intel MMIO, 4=AMD, 5=Nvidia, 6=VirtIO, 7=VBE
+g_vid_vbe_id := 0
+g_vid_lfb := 0
+g_vid_pitch := 0
+g_vid_backbuf := 0
+g_vid_backbuf_cap := 8388608
+g_vid_gfx := 0
+g_vid_w := 640
+g_vid_h := 400
+g_vid_bpp := 32
+g_vid_max_w := 1920
+g_vid_max_h := 1080
+g_vid_max_bpp := 32
+g_vid_vram_kb := 16384
+g_vid_cols := 80
+g_vid_rows := 25
+g_vid_cell_w := 8
+g_vid_cell_h := 16
+g_vid_font_sx := 1
+g_vid_font_sy := 2
+g_vid_font_mode := 0
+g_vid_vsync := 0
+g_vid_wc_enabled := 0
+g_vid_auto_flush := 1
+g_vid_frames := 0
+
+// PCI / Hardware GPU metadata
+g_vid_pci_vid := 0
+g_vid_pci_did := 0
+g_vid_pci_bdf := 0
+g_vid_io_base := 0
+g_vid_mmio_base := 0
+g_vid_bar2 := 0
+g_vid_fifo_ok := 0
+g_vid_gpu_extra := 0
+
+// EDID & VBE Mode Table (passed by cdboot.S at 0x5018 / 0x5400 / 0x5800)
+g_vid_edid_ok := 0
+g_vid_edid_w := 0
+g_vid_edid_h := 0
+g_vid_vbe_modes := 0
+
+// Buffers & Native x86_64 Stubs
+g_vid_font := 0
+g_vid_palette := 0
+g_vid_shadow := 0
+g_vid_wp_buf := 0
+g_vid_wp_w := 0
+g_vid_wp_h := 0
+g_vid_gui_buf := 0
+g_vid_fn_copy64 := 0
+g_vid_fn_fill64 := 0
+g_vid_fn_wrmsr := 0
+g_vid_fn_read_cr3 := 0
+g_vid_fn_flush_tlb := 0
+
+// --- Native x86_64 JIT Codegen Stubs ---
+func video_init_jit_stubs() {
+    // 1. copy64(rdi=dst, rsi=src, rdx=qwords): 48 89 D1 FC F3 48 A5 C3
+    c := mem.alloc(32)
+    mem.write_u8(c, 72, 0)
+    mem.write_u8(c, 137, 1)
+    mem.write_u8(c, 209, 2)
+    mem.write_u8(c, 252, 3)
+    mem.write_u8(c, 243, 4)
+    mem.write_u8(c, 72, 5)
+    mem.write_u8(c, 165, 6)
+    mem.write_u8(c, 195, 7)
+    g_vid_fn_copy64 = c
+
+    // 2. fill64(rdi=dst, rsi=val64, rdx=qwords): 48 89 F0 48 89 D1 FC F3 48 AB C3
+    f := mem.alloc(32)
+    mem.write_u8(f, 72, 0)
+    mem.write_u8(f, 137, 1)
+    mem.write_u8(f, 240, 2)
+    mem.write_u8(f, 72, 3)
+    mem.write_u8(f, 137, 4)
+    mem.write_u8(f, 209, 5)
+    mem.write_u8(f, 252, 6)
+    mem.write_u8(f, 243, 7)
+    mem.write_u8(f, 72, 8)
+    mem.write_u8(f, 171, 9)
+    mem.write_u8(f, 195, 10)
+    g_vid_fn_fill64 = f
+
+    // 3. wrmsr(edi=lo, esi=hi, edx=msr): 89 D1 89 F8 89 F2 0F 30 C3
+    w := mem.alloc(32)
+    mem.write_u8(w, 137, 0)
+    mem.write_u8(w, 209, 1)
+    mem.write_u8(w, 137, 2)
+    mem.write_u8(w, 248, 3)
+    mem.write_u8(w, 137, 4)
+    mem.write_u8(w, 242, 5)
+    mem.write_u8(w, 15, 6)
+    mem.write_u8(w, 48, 7)
+    mem.write_u8(w, 195, 8)
+    g_vid_fn_wrmsr = w
+
+    // 4. read_cr3(): 0F 20 D8 C3
+    r3 := mem.alloc(16)
+    mem.write_u8(r3, 15, 0)
+    mem.write_u8(r3, 32, 1)
+    mem.write_u8(r3, 216, 2)
+    mem.write_u8(r3, 195, 3)
+    g_vid_fn_read_cr3 = r3
+
+    // 5. flush_tlb(): 0F 20 D8 0F 22 D8 C3
+    ft := mem.alloc(16)
+    mem.write_u8(ft, 15, 0)
+    mem.write_u8(ft, 32, 1)
+    mem.write_u8(ft, 216, 2)
+    mem.write_u8(ft, 15, 3)
+    mem.write_u8(ft, 34, 4)
+    mem.write_u8(ft, 216, 5)
+    mem.write_u8(ft, 195, 6)
+    g_vid_fn_flush_tlb = ft
+}
+
+// Fast native 64-bit QWORD fill using `rep stosq`
+func video_fill32_fast(dst: int, val32: int, pixels: int) {
+    if pixels <= 0 or dst == 0 { return }
+    v := bits_and(val32, 4294967295)
+    v64 := (v << 32) + v
+    off := 0
+    rem := pixels
+    if bits_and(dst, 7) != 0 and rem > 0 {
+        mem.write_u32(dst, v, 0)
+        off = 4
+        rem = rem - 1
+    }
+    qw := rem / 2
+    if qw > 0 and g_vid_fn_fill64 != 0 {
+        fn_f := g_vid_fn_fill64
+        fn_f(dst + off, v64, qw)
+        off = off + qw * 8
+        rem = rem - qw * 2
+    }
+    while rem > 0 {
+        mem.write_u32(dst, v, off)
+        off = off + 4
+        rem = rem - 1
+    }
+}
+
+// Fast native 64-bit QWORD memory copy using `rep movsq`
+func video_copy_fast(dst: int, src: int, byte_len: int) {
+    if byte_len <= 0 or dst == src or dst == 0 or src == 0 { return }
+    off := 0
+    rem := byte_len
+    if g_vid_fn_copy64 != 0 and rem >= 8 {
+        if (bits_and(dst, 7) == 0 and bits_and(src, 7) == 0) or rem >= 64 {
+            qw := rem / 8
+            fn_c := g_vid_fn_copy64
+            fn_c(dst, src, qw)
+            off = qw * 8
+            rem = rem - off
+        }
+    }
+    while rem >= 8 {
+        mem.write_u64(dst, mem.read_u64(src, off), off)
+        off = off + 8
+        rem = rem - 8
+    }
+    while rem >= 4 {
+        mem.write_u32(dst, mem.read_u32(src, off), off)
+        off = off + 4
+        rem = rem - 4
+    }
+    while rem > 0 {
+        mem.write_u8(dst, mem.read_u8(src, off), off)
+        off = off + 1
+        rem = rem - 1
+    }
+}
+
+// Enable CPU IA32_PAT Write-Combining (WC) on LFB 2 MiB Identity PDEs
+func video_enable_wc(phys_base: int, size_bytes: int) {
+    if phys_base == 0 or size_bytes <= 0 { return }
+    // Verify CPUID.01h:EDX[16] (PAT support)
+    if bits_test(cpu.cpuid_edx(1, 0), 16) == 0 { return }
+    if g_vid_fn_wrmsr == 0 or g_vid_fn_read_cr3 == 0 or g_vid_fn_flush_tlb == 0 { return }
+
+    // Set PA0=WB(0x06), PA1=WC(0x01), PA2=UC-(0x07), PA3=UC(0x00) -> lo=0x00070106 (459014), hi=0x00070406 (459782)
+    fn_msr := g_vid_fn_wrmsr
+    fn_msr(459014, 459782, 631) // IA32_PAT = 0x277 (631)
+
+    fn_cr3 := g_vid_fn_read_cr3
+    pml4 := bits_and(0 + fn_cr3(), 4294963200) // ~0xFFF in low 32-bit
+    if pml4 == 0 { return }
+    pml4e := mem.read_u64(pml4, 0)
+    if bits_test(pml4e, 0) == 0 { return }
+    pdpt := bits_and(pml4e, 4294963200)
+
+    // Align range to 2 MiB boundaries within [0 .. 4 GiB)
+    start := (phys_base / 2097152) * 2097152
+    end := phys_base + size_bytes
+    if end > 4292870144 { end = 4292870144 }
+    addr := start
+    marked := 0
+    while addr < end {
+        pdpt_idx := (addr >> 30) % 512
+        pdpte := mem.read_u64(pdpt, pdpt_idx * 8)
+        if bits_test(pdpte, 0) != 0 and bits_test(pdpte, 7) == 0 {
+            pd := bits_and(pdpte, 4294963200)
+            pd_idx := (addr >> 21) % 512
+            pde := mem.read_u64(pd, pd_idx * 8)
+            // 2 MiB page (PS=1, Present=1): set PWT=1 (bit 3) and clear PCD (bit 4) & PAT (bit 12) -> PA1 = WC
+            if bits_test(pde, 0) != 0 and bits_test(pde, 7) != 0 {
+                pde = bits_set(pde, 3)
+                pde = bits_clear(pde, 4)
+                pde = bits_clear(pde, 12)
+                mem.write_u64(pd, pde, pd_idx * 8)
+                marked = marked + 1
+            }
+        }
+        addr = addr + 2097152
+    }
+    if marked > 0 {
+        fn_tlb := g_vid_fn_flush_tlb
+        fn_tlb()
+        g_vid_wc_enabled = 1
+    }
+}
+
+// --- Hardware Register Backends ---
+// 1. Bochs / QEMU BGA (0x01CE/0x01CF)
+func video_vbe_write(idx: int, val: int) {
+    cpu.out16(462, idx)
+    cpu.out16(463, val)
+}
+
+func video_vbe_read(idx: int) -> int {
+    cpu.out16(462, idx)
+    return cpu.in16(463)
+}
+
+// 2. VMware SVGA II (15AD:0405) I/O Registers
+func video_svga_write(reg: int, val: int) {
+    if g_vid_io_base == 0 { return }
+    cpu.out32(g_vid_io_base, reg)
+    cpu.out32(g_vid_io_base + 1, val)
+}
+
+func video_svga_read(reg: int) -> int {
+    if g_vid_io_base == 0 { return 0 }
+    cpu.out32(g_vid_io_base, reg)
+    return cpu.in32(g_vid_io_base + 1)
+}
+
+func video_svga_init_fifo() {
+    if g_vid_bar2 == 0 or g_vid_fifo_ok != 0 { return }
+    mm := g_vid_bar2
+    fifo_sz := video_svga_read(19) // SVGA_REG_MEM_SIZE
+    if fifo_sz < 65536 { fifo_sz = 65536 }
+    // SVGA FIFO header: [0]=MIN=16, [1]=MAX=fifo_sz, [2]=NEXT_CMD=16, [3]=STOP=16
+    mem.write_u32(mm, 16, 0)
+    mem.write_u32(mm, fifo_sz, 4)
+    mem.write_u32(mm, 16, 8)
+    mem.write_u32(mm, 16, 12)
+    video_svga_write(20, 1) // SVGA_REG_CONFIG_DONE = 1
+    g_vid_fifo_ok = 1
+}
+
+func video_svga_update_rect(x: int, y: int, w: int, h: int) {
+    if g_vid_backend != 2 or g_vid_fifo_ok == 0 or g_vid_bar2 == 0 { return }
+    mm := g_vid_bar2
+    // Direct FIFO packet (5 dwords = 20B): CMD_UPDATE(1), x, y, w, h
+    next_c := mem.read_u32(mm, 8)
+    max_c := mem.read_u32(mm, 4)
+    if next_c + 20 >= max_c {
+        next_c = mem.read_u32(mm, 0)
+    }
+    mem.write_u32(mm, 1, next_c)
+    mem.write_u32(mm, x, next_c + 4)
+    mem.write_u32(mm, y, next_c + 8)
+    mem.write_u32(mm, w, next_c + 12)
+    mem.write_u32(mm, h, next_c + 16)
+    mem.write_u32(mm, next_c + 20, 8)
+}
+
+func video_svga_sync() {
+    if g_vid_backend == 2 and g_vid_fifo_ok != 0 {
+        video_svga_write(21, 1)
+    }
+}
+
+func video_set_glyph(ch: int, lo: int, hi: int) {
+    if ch < 32 or ch >= 256 { return }
+    off := (ch - 32) * 8
+    mem.write_u32(g_vid_font, lo, off)
+    mem.write_u32(g_vid_font, hi, off + 4)
+}
+
+func video_glyph_from_utf8(b0: int, b1: int) -> int {
+    if b0 == 208 {
+        if b1 >= 144 and b1 <= 191 { return b1 - 16 } // А..Я (128..159), а..п (160..175)
+        if b1 == 129 { return 192 } // Ё
+        if b1 == 132 { return 198 } // Є
+        if b1 == 134 { return 194 } // І
+        if b1 == 135 { return 196 } // Ї
+    }
+    if b0 == 209 {
+        if b1 >= 128 and b1 <= 143 { return b1 + 48 } // р..я (176..191)
+        if b1 == 145 { return 193 } // ё
+        if b1 == 148 { return 199 } // є
+        if b1 == 150 { return 195 } // і
+        if b1 == 151 { return 197 } // ї
+    }
+    if b0 == 210 {
+        if b1 == 144 { return 200 } // Ґ
+        if b1 == 145 { return 201 } // ґ
+    }
+    return 63 // '?'
+}
+
+func video_probe_pci_display() {
+    g_vid_pci_vid = 0
+    g_vid_pci_did = 0
+    g_vid_pci_bdf = 0
+    g_vid_io_base = 0
+    g_vid_mmio_base = 0
+    g_vid_bar2 = 0
+    g_vid_gpu_extra = 0
+
+    best_vid := 0
+    best_did := 0
+    best_bdf := 0
+    best_bus := 0
+    best_slot := 0
+    best_fn := 0
+
+    bus := 0
+    while bus < 16 {
+        slot := 0
+        while slot < 32 {
+            pfn := 0
+            while pfn < 2 {
+                vd := hw_pci_read32(bus, slot, pfn, 0)
+                v := vd % 65536
+                if v != 65535 {
+                    cc := hw_pci_read32(bus, slot, pfn, 8)
+                    cls := (cc >> 24) % 256
+                    if cls == 3 { // Display Controller
+                        d := (vd >> 16) % 65536
+                        // Prefer discrete/dedicated/programmable adapters if multiple present
+                        if best_vid == 0 or v == 4660 or v == 5549 or v == 4098 or v == 4318 or v == 32902 {
+                            best_vid = v
+                            best_did = d
+                            best_bdf = (bus << 16) + (slot << 8) + pfn
+                            best_bus = bus
+                            best_slot = slot
+                            best_fn = pfn
+                        }
+                    }
+                }
+                pfn = pfn + 1
+            }
+            slot = slot + 1
+        }
+        bus = bus + 1
+    }
+
+    if best_vid == 0 { return }
+    hw_pci_enable_bus_master(best_bus, best_slot, best_fn)
+    g_vid_pci_vid = best_vid
+    g_vid_pci_did = best_did
+    g_vid_pci_bdf = best_bdf
+
+    bar0 := hw_pci_read32(best_bus, best_slot, best_fn, 16)
+    bar1 := hw_pci_read32(best_bus, best_slot, best_fn, 20)
+    bar2 := hw_pci_read32(best_bus, best_slot, best_fn, 24)
+    bar5 := hw_pci_read32(best_bus, best_slot, best_fn, 36)
+
+    // Vendor-specific initialization
+    // 1. Bochs / QEMU Standard VGA (1234:1111) or VirtualBox VBE (80EE:BEEF)
+    if (best_vid == 4660 and best_did == 4369) or (best_vid == 33006 and best_did == 48879) {
+        g_vid_lfb = bits_and(bar0, 4294967280)
+        g_vid_mmio_base = bits_and(bar2, 4294967280)
+        g_vid_vbe_id = video_vbe_read(0)
+        if g_vid_lfb != 0 and g_vid_vbe_id >= 45248 {
+            g_vid_backend = 1
+            g_vid_present = 1
+            // Query BGA max caps via GETCAPS (0x20) without disrupting active mode
+            prev_en := video_vbe_read(4)
+            if bits_test(prev_en, 0) == 0 {
+                video_vbe_write(4, 32)
+                mw := video_vbe_read(1)
+                mh := video_vbe_read(2)
+                mb := video_vbe_read(3)
+                video_vbe_write(4, 0)
+                if mw >= 640 and mw <= 4096 { g_vid_max_w = mw }
+                if mh >= 480 and mh <= 4096 { g_vid_max_h = mh }
+                if mb >= 8 and mb <= 32 { g_vid_max_bpp = mb }
+            }
+            if g_vid_vbe_id >= 45253 {
+                v64k := video_vbe_read(10)
+                if v64k > 0 and v64k <= 4096 { g_vid_vram_kb = v64k * 64 }
+            }
+        }
+        return
+    }
+
+    // 2. VMware SVGA II (15AD:0405)
+    if best_vid == 5549 and best_did == 1029 {
+        if bits_test(bar0, 0) != 0 {
+            g_vid_io_base = bits_and(bar0, 65532)
+            video_svga_write(0, 2415919106) // SVGA_ID_2 (0x90000002)
+            if video_svga_read(0) == 2415919106 {
+                g_vid_backend = 2
+                g_vid_present = 1
+                g_vid_lfb = bits_and(bar1, 4294967280)
+                g_vid_bar2 = bits_and(bar2, 4294967280)
+                mw := video_svga_read(4)
+                mh := video_svga_read(5)
+                if mw >= 640 and mw <= 4096 { g_vid_max_w = mw }
+                if mh >= 480 and mh <= 4096 { g_vid_max_h = mh }
+                vr := video_svga_read(15) // SVGA_REG_VRAM_SIZE
+                if vr >= 4194304 { g_vid_vram_kb = vr / 1024 }
+                video_svga_init_fifo()
+                return
+            }
+        }
+    }
+
+    // 3. Intel HD / UHD / Iris / Arc Graphics (0x8086)
+    if best_vid == 32902 {
+        g_vid_backend = 3
+        g_vid_mmio_base = bits_and(bar0, 4294967280)
+        g_vid_bar2 = bits_and(bar2, 4294967280)
+        if g_vid_mmio_base != 0 {
+            // Read Intel Display Engine live pipe registers (PIPEASRC = 0x6001C, DSPASURF = 0x7019C, DSPASTRIDE = 0x70188)
+            psrc := mem.read_u32(g_vid_mmio_base, 393244)
+            if psrc != 0 and psrc != 4294967295 {
+                pw := (psrc >> 16) + 1
+                ph := (psrc % 65536) + 1
+                if pw >= 640 and pw <= 4096 and ph >= 480 and ph <= 4096 {
+                    g_vid_max_w = pw
+                    g_vid_max_h = ph
+                }
+            }
+            g_vid_gpu_extra = mem.read_u32(g_vid_mmio_base, 458760) // PIPEACONF
+        }
+        return
+    }
+
+    // 4. AMD Radeon / ATI (0x1002)
+    if best_vid == 4098 {
+        g_vid_backend = 4
+        if bits_test(bar0, 0) == 0 { g_vid_bar2 = bits_and(bar0, 4294967280) }
+        if bits_test(bar2, 0) == 0 and bar2 != 0 { g_vid_mmio_base = bits_and(bar2, 4294967280) }
+        if bits_test(bar5, 0) == 0 and bar5 != 0 { g_vid_mmio_base = bits_and(bar5, 4294967280) }
+        if g_vid_mmio_base != 0 {
+            // Read CONFIG_MEMSIZE (0x5428) if readable
+            msz := mem.read_u32(g_vid_mmio_base, 21544)
+            if msz > 0 and msz < 268435456 {
+                g_vid_vram_kb = msz / 1024
+            }
+        }
+        return
+    }
+
+    // 5. Nvidia GeForce / Quadro / RTX (0x10DE)
+    if best_vid == 4318 {
+        g_vid_backend = 5
+        g_vid_mmio_base = bits_and(bar0, 4294967280)
+        g_vid_bar2 = bits_and(bar1, 4294967280)
+        if g_vid_mmio_base != 0 {
+            // NV_PMC_BOOT_0 (0x000000) -> GPU architecture ID
+            g_vid_gpu_extra = mem.read_u32(g_vid_mmio_base, 0)
+        }
+        return
+    }
+
+    // 6. VirtIO-GPU (0x1AF4:0x1050)
+    if best_vid == 6900 and best_did >= 4176 and best_did <= 4223 {
+        g_vid_backend = 6
+        g_vid_mmio_base = bits_and(bar0, 4294967280)
+    }
+}
+
+func video_nvidia_arch_name() -> string {
+    if g_vid_gpu_extra == 0 or g_vid_gpu_extra == 4294967295 { return "Nvidia GPU" }
+    arch := (g_vid_gpu_extra >> 20) % 512
+    if arch >= 400 { return "Ada/Hopper" }
+    if arch >= 368 { return "Ampere" }
+    if arch >= 352 { return "Turing" }
+    if arch >= 304 { return "Pascal/Volta" }
+    if arch >= 272 { return "Maxwell" }
+    if arch >= 224 { return "Kepler" }
+    if arch >= 192 { return "Fermi" }
+    if arch >= 80  { return "Tesla" }
+    return "NV-0x" + bits_hex16(arch)
+}
+
+func video_adapter_name() -> string {
+    if g_vid_pci_vid == 4660 and g_vid_pci_did == 4369 { return "QEMU/Bochs Standard VGA (BGA)" }
+    if g_vid_pci_vid == 33006 and g_vid_pci_did == 48879 { return "VirtualBox VBE Graphics" }
+    if g_vid_pci_vid == 5549 and g_vid_pci_did == 1029 { return "VMware SVGA II (FIFO)" }
+    if g_vid_pci_vid == 6900 and g_vid_pci_did >= 4176 { return "VirtIO-GPU PCI" }
+    if g_vid_pci_vid == 4115 and g_vid_pci_did == 184 { return "Cirrus Logic CL-GD5446" }
+    if g_vid_pci_vid == 32902 { return "Intel HD/UHD/Iris (" + bits_hex16(g_vid_pci_did) + ")" }
+    if g_vid_pci_vid == 4098  { return "AMD Radeon/ATI (" + bits_hex16(g_vid_pci_did) + ")" }
+    if g_vid_pci_vid == 4318  { return "NVIDIA " + video_nvidia_arch_name() + " (" + bits_hex16(g_vid_pci_did) + ")" }
+    if g_vid_pci_vid != 0     { return "PCI Display " + bits_hex16(g_vid_pci_vid) + ":" + bits_hex16(g_vid_pci_did) }
+    if g_vid_backend == 7     { return "VESA VBE 3.0 LFB" }
+    return "Standard VGA 80x25"
+}
+
+func video_edid_str() -> string {
+    if g_vid_edid_ok == 0 { return "Not reported (no DDC EDID)" }
+    // Parse 3-letter PNP ID at EDID bytes 8..9 (big-endian 5-bit compressed ASCII)
+    b0 := mem.read_u8(21504, 8) // 0x5400 + 8
+    b1 := mem.read_u8(21504, 9)
+    w := (b0 << 8) + b1
+    c1 := 64 + ((w >> 10) % 32)
+    c2 := 64 + ((w >> 5) % 32)
+    c3 := 64 + (w % 32)
+    pnp := ""
+    if c1 >= 65 and c1 <= 90 and c2 >= 65 and c2 <= 90 and c3 >= 65 and c3 <= 90 {
+        pnp = string.from_code_point(c1) + string.from_code_point(c2) + string.from_code_point(c3) + " "
+    }
+    return pnp + "Native " + string(g_vid_edid_w) + "x" + string(g_vid_edid_h)
+}
+
+func video_load_vbe_handoff() {
+    // Bootloader VBE/EDID handoff block at physical 0x5018 (20504)
+    magic := mem.read_u32(20504, 0)
+    if magic != 860176982 { // 'VBE3' = 0x33454256
+        g_vid_edid_ok = 0
+        g_vid_edid_w = 0
+        g_vid_edid_h = 0
+        g_vid_vbe_modes = 0
+        return
+    }
+    ver := mem.read_u16(20504, 4)
+    v64k := mem.read_u16(20504, 6)
+    if ver > g_vid_vbe_id { g_vid_vbe_id = ver }
+    if v64k > 0 and v64k <= 8192 { g_vid_vram_kb = v64k * 64 }
+
+    g_vid_edid_ok = mem.read_u32(20504, 8)
+    g_vid_edid_w = mem.read_u16(20504, 12)
+    g_vid_edid_h = mem.read_u16(20504, 14)
+    g_vid_vbe_modes = mem.read_u32(20504, 32)
+    if g_vid_vbe_modes > 48 { g_vid_vbe_modes = 48 }
+
+    // Check if cdboot.S already activated a native VBE LFB mode
+    act_mode := mem.read_u16(20504, 16)
+    act_w := mem.read_u16(20504, 18)
+    act_h := mem.read_u16(20504, 20)
+    act_bpp := mem.read_u16(20504, 22)
+    act_pitch := mem.read_u32(20504, 24)
+    act_lfb := mem.read_u32(20504, 28)
+
+    if act_mode != 0 and act_lfb != 0 and act_w >= 640 and act_h >= 400 {
+        g_vid_present = 1
+        if g_vid_backend == 0 { g_vid_backend = 7 }
+        if g_vid_lfb == 0 { g_vid_lfb = act_lfb }
+        g_vid_w = act_w
+        g_vid_h = act_h
+        g_vid_bpp = act_bpp
+        g_vid_pitch = act_pitch
+        if g_vid_pitch < g_vid_w * 4 { g_vid_pitch = g_vid_w * 4 }
+        if act_w > g_vid_max_w { g_vid_max_w = act_w }
+        if act_h > g_vid_max_h { g_vid_max_h = act_h }
+        g_vid_gfx = 1
+    }
+}
+
+func video_ensure_backbuf() -> int {
+    need := g_vid_w * g_vid_h * 4
+    if need < 8388608 { need = 8388608 }
+    if g_vid_backbuf == 0 or need > g_vid_backbuf_cap {
+        g_vid_backbuf = mem.alloc(need)
+        if g_vid_backbuf != 0 {
+            g_vid_backbuf_cap = need
+            bits_mem_zero(g_vid_backbuf, need)
+        }
+    }
+    return g_vid_backbuf
+}
+
+func video_apply_cell_metrics(w: int) {
+    sx := 1
+    sy := 2
+    cw := 8
+    ch := 16
+    if g_vid_font_mode == 2 or (g_vid_font_mode == 0 and w >= 1600) {
+        // HiDPI 2x proportional font: 16x24px glyphs inside 20x30px cell (4px gap, 6px line spacing)
+        sx = 2
+        sy = 3
+        cw = 20
+        ch = 30
+    } else {
+        if w >= 1024 {
+            cw = 10
+            ch = 18
+        } else {
+            if w >= 800 {
+                cw = 9
+                ch = 17
+            }
+        }
+    }
+    g_vid_font_sx = sx
+    g_vid_font_sy = sy
+    g_vid_cell_w = cw
+    g_vid_cell_h = ch
+}
+
+func video_init() {
+    g_vid_present = 0
+    g_vid_backend = 0
+    g_vid_gfx = 0
+    g_vid_backbuf = 0
+    g_vid_backbuf_cap = 8388608
+    g_vid_cols = 80
+    g_vid_rows = 25
+    g_vid_w = 640
+    g_vid_h = 400
+    g_vid_pitch = 2560
+    g_vid_bpp = 32
+    g_vid_cell_w = 8
+    g_vid_cell_h = 16
+    g_vid_font_sx = 1
+    g_vid_font_sy = 2
+    g_vid_font_mode = 0
+    g_vid_vsync = 0
+    g_vid_wc_enabled = 0
+    g_vid_auto_flush = 1
+    g_vid_frames = 0
+    g_vid_max_w = 1920
+    g_vid_max_h = 1080
+    g_vid_max_bpp = 32
+    g_vid_vram_kb = 16384
+    g_vid_edid_ok = 0
+    g_vid_vbe_modes = 0
+    g_vid_fifo_ok = 0
+
+    video_init_jit_stubs()
+    g_vid_font = mem.alloc(2048)
+    bits_mem_zero(g_vid_font, 2048)
+    g_vid_palette = mem.alloc(64)
+    g_vid_shadow = mem.alloc(40960)
+    bits_mem_zero(g_vid_shadow, 40960)
+
+    // 16-color RGB palette (0x00RRGGBB)
+    mem.write_u32(g_vid_palette, 1052688, 0)
+    mem.write_u32(g_vid_palette, 1056896, 4)
+    mem.write_u32(g_vid_palette, 1152000, 8)
+    mem.write_u32(g_vid_palette, 1157270, 12)
+    mem.write_u32(g_vid_palette, 11542562, 16)
+    mem.write_u32(g_vid_palette, 11149994, 20)
+    mem.write_u32(g_vid_palette, 12611584, 24)
+    mem.write_u32(g_vid_palette, 13421772, 28)
+    mem.write_u32(g_vid_palette, 5592405, 32)
+    mem.write_u32(g_vid_palette, 5592575, 36)
+    mem.write_u32(g_vid_palette, 5635925, 40)
+    mem.write_u32(g_vid_palette, 5636095, 44)
+    mem.write_u32(g_vid_palette, 16733525, 48)
+    mem.write_u32(g_vid_palette, 16733695, 52)
+    mem.write_u32(g_vid_palette, 16777045, 56)
+    mem.write_u32(g_vid_palette, 16448255, 60)
+
+    // Init 8x8 glyphs (chars 32..127)
+    video_set_glyph(32, 0, 0)
+    video_set_glyph(33, 406600728, 1572888)
+    video_set_glyph(34, 4746348, 0)
+    video_set_glyph(35, 914306614, 3552895)
+    video_set_glyph(36, 503528972, 794416)
+    video_set_glyph(37, 406020864, 6514188)
+    video_set_glyph(38, 1847342620, 7222075)
+    video_set_glyph(39, 792600, 0)
+    video_set_glyph(40, 101059608, 1575942)
+    video_set_glyph(41, 404229126, 396312)
+    video_set_glyph(42, 4282148352, 26172)
+    video_set_glyph(43, 2115508224, 6168)
+    video_set_glyph(44, 0, 202905600)
+    video_set_glyph(45, 2113929216, 0)
+    video_set_glyph(46, 0, 1579008)
+    video_set_glyph(47, 202911840, 66310)
+    video_set_glyph(48, 2071159614, 4089711)
+    video_set_glyph(49, 202116620, 4131852)
+    video_set_glyph(50, 472920862, 4141830)
+    video_set_glyph(51, 472920862, 1979184)
+    video_set_glyph(52, 859192376, 7876735)
+    video_set_glyph(53, 807338815, 1979184)
+    video_set_glyph(54, 520291868, 1979187)
+    video_set_glyph(55, 405812031, 789516)
+    video_set_glyph(56, 506671902, 1979187)
+    video_set_glyph(57, 1043542814, 923696)
+    video_set_glyph(58, 1579008, 1579008)
+    video_set_glyph(59, 1579008, 202905600)
+    video_set_glyph(60, 50727960, 1575942)
+    video_set_glyph(61, 8257536, 126)
+    video_set_glyph(62, 806882310, 396312)
+    video_set_glyph(63, 405811998, 786444)
+    video_set_glyph(64, 2071683902, 1966971)
+    video_set_glyph(65, 858988044, 3355455)
+    video_set_glyph(66, 1046898239, 4154982)
+    video_set_glyph(67, 50554428, 3958275)
+    video_set_glyph(68, 1717974559, 2045542)
+    video_set_glyph(69, 504776319, 8341014)
+    video_set_glyph(70, 504776319, 984598)
+    video_set_glyph(71, 50554428, 8152691)
+    video_set_glyph(72, 1060320051, 3355443)
+    video_set_glyph(73, 202116126, 1969164)
+    video_set_glyph(74, 808464504, 1979187)
+    video_set_glyph(75, 506881639, 6776374)
+    video_set_glyph(76, 101058063, 8349254)
+    video_set_glyph(77, 2139060067, 6513515)
+    video_set_glyph(78, 2070898531, 6513523)
+    video_set_glyph(79, 1667446300, 1848931)
+    video_set_glyph(80, 1046898239, 984582)
+    video_set_glyph(81, 858993438, 3677755)
+    video_set_glyph(82, 1046898239, 6776374)
+    video_set_glyph(83, 235352862, 1979192)
+    video_set_glyph(84, 202124607, 1969164)
+    video_set_glyph(85, 858993459, 4141875)
+    video_set_glyph(86, 858993459, 794163)
+    video_set_glyph(87, 1801675619, 6518655)
+    video_set_glyph(88, 473326435, 6501916)
+    video_set_glyph(89, 506671923, 1969164)
+    video_set_glyph(90, 405889919, 8349260)
+    video_set_glyph(91, 101058078, 1967622)
+    video_set_glyph(92, 403441155, 4218928)
+    video_set_glyph(93, 404232222, 1972248)
+    video_set_glyph(94, 1664490504, 0)
+    video_set_glyph(95, 0, 4278190080)
+    video_set_glyph(96, 1575948, 0)
+    video_set_glyph(97, 807272448, 7222078)
+    video_set_glyph(98, 1040582151, 3892838)
+    video_set_glyph(99, 857604096, 1979139)
+    video_set_glyph(100, 1043345464, 7222067)
+    video_set_glyph(101, 857604096, 1966911)
+    video_set_glyph(102, 252065308, 984582)
+    video_set_glyph(103, 862846976, 523255347)
+    video_set_glyph(104, 1849034247, 6776422)
+    video_set_glyph(105, 202244108, 1969164)
+    video_set_glyph(106, 808452144, 506671920)
+    video_set_glyph(107, 912655879, 6764062)
+    video_set_glyph(108, 202116110, 1969164)
+    video_set_glyph(109, 2134048768, 6515583)
+    video_set_glyph(110, 857669632, 3355443)
+    video_set_glyph(111, 857604096, 1979187)
+    video_set_glyph(112, 1715142656, 252067430)
+    video_set_glyph(113, 862846976, 2016427571)
+    video_set_glyph(114, 1849360384, 984678)
+    video_set_glyph(115, 54394880, 2043934)
+    video_set_glyph(116, 205392904, 1584140)
+    video_set_glyph(117, 858980352, 7222067)
+    video_set_glyph(118, 858980352, 794163)
+    video_set_glyph(119, 1801650176, 3571583)
+    video_set_glyph(120, 912457728, 6501916)
+    video_set_glyph(121, 858980352, 523255347)
+    video_set_glyph(122, 423559168, 4138508)
+    video_set_glyph(123, 118230072, 3673100)
+    video_set_glyph(124, 1579032, 1579032)
+    video_set_glyph(125, 940313607, 461836)
+    video_set_glyph(126, 15214, 0)
+    video_set_glyph(127, 4294967295, 4294967295)
+
+    // Init 8x8 Cyrillic glyphs (128..159: А..Я, 160..191: а..я, 192..201: Ё,ё,І,і,Ї,ї,Є,є,Ґ,ґ)
+    video_set_glyph(128, 3284368956, 12829695)
+    video_set_glyph(129, 1057162111, 8373187)
+    video_set_glyph(130, 2143535999, 8373187)
+    video_set_glyph(131, 50529151, 197379)
+    video_set_glyph(132, 1819044988, 12829566)
+    video_set_glyph(133, 1057162111, 8323843)
+    video_set_glyph(134, 1014946779, 14408574)
+    video_set_glyph(135, 472933182, 4088624)
+    video_set_glyph(136, 3690193859, 12830671)
+    video_set_glyph(137, 3690191718, 12830671)
+    video_set_glyph(138, 253440867, 6501147)
+    video_set_glyph(139, 1717986940, 6513510)
+    video_set_glyph(140, 3690981315, 12829635)
+    video_set_glyph(141, 4291019715, 12829635)
+    video_set_glyph(142, 1667457854, 4088675)
+    video_set_glyph(143, 1667457919, 6513507)
+    video_set_glyph(144, 1063478079, 197379)
+    video_set_glyph(145, 50553662, 4088579)
+    video_set_glyph(146, 404232447, 1579032)
+    video_set_glyph(147, 2120442723, 4088672)
+    video_set_glyph(148, 3688594968, 1579134)
+    video_set_glyph(149, 471610979, 6513462)
+    video_set_glyph(150, 1667457891, 12615523)
+    video_set_glyph(151, 2120442723, 6316128)
+    video_set_glyph(152, 3688618971, 16767963)
+    video_set_glyph(153, 3688618971, 12648411)
+    video_set_glyph(154, 2081164303, 8178892)
+    video_set_glyph(155, 3747832675, 14668755)
+    video_set_glyph(156, 1057161987, 4154211)
+    video_set_glyph(157, 2086691646, 4088672)
+    video_set_glyph(158, 3755727731, 7592923)
+    video_set_glyph(159, 2120442750, 6514284)
+    video_set_glyph(160, 809369600, 4076350)
+    video_set_glyph(161, 1057164860, 4088675)
+    video_set_glyph(162, 1665073152, 4154175)
+    video_set_glyph(163, 54460416, 197379)
+    video_set_glyph(164, 1714830848, 8519526)
+    video_set_glyph(165, 1665007616, 4064127)
+    video_set_glyph(166, 2128281600, 14384700)
+    video_set_glyph(167, 1614675968, 4087836)
+    video_set_glyph(168, 1935867904, 6514539)
+    video_set_glyph(169, 1935867964, 6514539)
+    video_set_glyph(170, 862126080, 6501135)
+    video_set_glyph(171, 1719402496, 6513510)
+    video_set_glyph(172, 2137194496, 6513515)
+    video_set_glyph(173, 1667432448, 6513535)
+    video_set_glyph(174, 1665007616, 4088675)
+    video_set_glyph(175, 1669267456, 6513507)
+    video_set_glyph(176, 1665073152, 197439)
+    video_set_glyph(177, 54394880, 4064003)
+    video_set_glyph(178, 419364864, 1579032)
+    video_set_glyph(179, 1667432448, 1978494)
+    video_set_glyph(180, 3682473984, 1579134)
+    video_set_glyph(181, 912457728, 6501916)
+    video_set_glyph(182, 1667432448, 12615523)
+    video_set_glyph(183, 1667432448, 6316158)
+    video_set_glyph(184, 3688562688, 16767963)
+    video_set_glyph(185, 3688562688, 12615643)
+    video_set_glyph(186, 101122048, 4089406)
+    video_set_glyph(187, 1667432448, 14670815)
+    video_set_glyph(188, 50528256, 2044703)
+    video_set_glyph(189, 1614675968, 4087932)
+    video_set_glyph(190, 3480944640, 8113099)
+    video_set_glyph(191, 1669201920, 6515838)
+    video_set_glyph(192, 1057193830, 8323843)
+    video_set_glyph(193, 1665007652, 4064127)
+    video_set_glyph(194, 404232254, 4069400)
+    video_set_glyph(195, 404488216, 4069400)
+    video_set_glyph(196, 404232294, 4069400)
+    video_set_glyph(197, 404488228, 4069400)
+    video_set_glyph(198, 520315710, 4088579)
+    video_set_glyph(199, 54394880, 4064031)
+    video_set_glyph(200, 50541375, 197379)
+    video_set_glyph(201, 54468608, 197379)
+
+    // Probe PCI GPUs + load BIOS EDID/VBE handoff
+    video_probe_pci_display()
+    video_load_vbe_handoff()
+
+    // If BIOS VBE already enabled native LFB mode at boot, adopt it and enable Write-Combining!
+    if g_vid_gfx != 0 and g_vid_lfb != 0 {
+        video_ensure_backbuf()
+        video_apply_cell_metrics(g_vid_w)
+        g_vid_cols = g_vid_w / g_vid_cell_w
+        g_vid_rows = g_vid_h / g_vid_cell_h
+        if g_vid_cols > 240 { g_vid_cols = 240 }
+        if g_vid_rows > 80 { g_vid_rows = 80 }
+        video_enable_wc(g_vid_lfb, g_vid_vram_kb * 1024)
+        hw_mouse_set_bounds(g_vid_w, g_vid_h)
+        video_fill_rect_raw(0, 0, g_vid_w, g_vid_h, mem.read_u32(g_vid_palette, 4))
+        video_present()
+        return
+    }
+
+    // Otherwise (e.g. HDD boot with Bochs/VMware GPU), auto-switch to EDID/preferred native mode!
+    if g_vid_backend == 1 or g_vid_backend == 2 {
+        video_enable_wc(g_vid_lfb, g_vid_vram_kb * 1024)
+        tw := 1280
+        th := 800
+        if g_vid_edid_ok != 0 and g_vid_edid_w >= 640 and g_vid_edid_h >= 480 {
+            tw = g_vid_edid_w
+            th = g_vid_edid_h
+        }
+        if tw > g_vid_max_w or th > g_vid_max_h {
+            tw = 1024
+            th = 768
+        }
+        video_set_mode_bpp(tw, th, 32)
+    }
+}
+
+func video_is_present() -> int { return g_vid_present }
+func video_is_gfx() -> int { return g_vid_gfx }
+func video_cols() -> int { return g_vid_cols }
+func video_rows() -> int { return g_vid_rows }
+func video_width() -> int { return g_vid_w }
+func video_height() -> int { return g_vid_h }
+func video_bpp() -> int { return g_vid_bpp }
+func video_lfb_addr() -> int { return g_vid_lfb }
+func video_backbuf_addr() -> int { return g_vid_backbuf }
+func video_vram_mb() -> int { return g_vid_vram_kb / 1024 }
+func video_vbe_version() -> int { return g_vid_vbe_id }
+func video_vsync_enabled() -> int { return g_vid_vsync }
+func video_wc_enabled() -> int { return g_vid_wc_enabled }
+func video_backend_id() -> int { return g_vid_backend }
+func video_cell_w() -> int { return g_vid_cell_w }
+func video_cell_h() -> int { return g_vid_cell_h }
+func video_vbe_modes_count() -> int { return g_vid_vbe_modes }
+func video_set_auto_flush(on: int) -> int {
+    old := g_vid_auto_flush
+    if on != 0 { g_vid_auto_flush = 1 } else { g_vid_auto_flush = 0 }
+    return old
+}
+func video_set_vsync(on: int) {
+    if on != 0 { g_vid_vsync = 1 } else { g_vid_vsync = 0 }
+}
+
+func video_vbe_mode_desc(idx: int) -> string {
+    if idx < 0 or idx >= g_vid_vbe_modes { return "" }
+    e := 22528 + idx * 16 // 0x5800
+    mid := mem.read_u16(e, 0)
+    w := mem.read_u16(e, 2)
+    h := mem.read_u16(e, 4)
+    bpp := mem.read_u16(e, 6)
+    return "0x" + bits_hex16(mid) + ":" + string(w) + "x" + string(h) + "x" + string(bpp)
+}
+
+func video_wait_vsync() {
+    if g_vid_vsync == 0 { return }
+    g := 0
+    while g < 40000 {
+        if bits_test(cpu.in8(986), 3) == 0 { break }
+        g = g + 1
+    }
+    g = 0
+    while g < 40000 {
+        if bits_test(cpu.in8(986), 3) != 0 { break }
+        g = g + 1
+    }
+}
+
+func video_flush_row_16bpp(lfb_row: int, bb_row: int, x0: int, w: int) {
+    xx := 0
+    while xx < w {
+        p := mem.read_u32(bb_row, (x0 + xx) * 4)
+        r := ((p >> 16) % 256) >> 3
+        g := ((p >> 8) % 256) >> 2
+        b := (p % 256) >> 3
+        rgb565 := (r << 11) + (g << 5) + b
+        mem.write_u16(lfb_row, rgb565, (x0 + xx) * 2)
+        xx = xx + 1
+    }
+}
+
+func video_present_rect(x: int, y: int, w: int, h: int) {
+    if g_vid_gfx == 0 or g_vid_lfb == 0 or g_vid_backbuf == 0 { return }
+    x0 := x
+    y0 := y
+    x1 := x + w
+    y1 := y + h
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g_vid_w { x1 = g_vid_w }
+    if y1 > g_vid_h { y1 = g_vid_h }
+    cw := x1 - x0
+    ch := y1 - y0
+    if cw <= 0 or ch <= 0 { return }
+
+    if cw == g_vid_w and ch == g_vid_h and g_vid_bpp == 32 and g_vid_pitch == g_vid_w * 4 {
+        video_wait_vsync()
+        video_copy_fast(g_vid_lfb, g_vid_backbuf, g_vid_w * g_vid_h * 4)
+        if g_vid_backend == 2 {
+            video_svga_update_rect(0, 0, g_vid_w, g_vid_h)
+            video_svga_sync()
+        }
+        g_vid_frames = g_vid_frames + 1
+        return
+    }
+
+    yy := y0
+    while yy < y1 {
+        bb_row := g_vid_backbuf + yy * g_vid_w * 4
+        if g_vid_bpp == 32 {
+            lfb_row := g_vid_lfb + yy * g_vid_pitch
+            video_copy_fast(lfb_row + x0 * 4, bb_row + x0 * 4, cw * 4)
+        } else {
+            lfb_row := g_vid_lfb + yy * g_vid_w * 2
+            video_flush_row_16bpp(lfb_row, bb_row, x0, cw)
+        }
+        yy = yy + 1
+    }
+    if g_vid_backend == 2 { video_svga_update_rect(x0, y0, cw, ch) }
+}
+
+func video_present() {
+    if g_vid_gfx == 0 or g_vid_lfb == 0 or g_vid_backbuf == 0 { return }
+    video_wait_vsync()
+    if g_vid_bpp == 32 and g_vid_pitch == g_vid_w * 4 {
+        video_copy_fast(g_vid_lfb, g_vid_backbuf, g_vid_w * g_vid_h * 4)
+    } else {
+        yy := 0
+        while yy < g_vid_h {
+            if g_vid_bpp == 32 {
+                video_copy_fast(g_vid_lfb + yy * g_vid_pitch, g_vid_backbuf + yy * g_vid_w * 4, g_vid_w * 4)
+            } else {
+                video_flush_row_16bpp(g_vid_lfb + yy * g_vid_w * 2, g_vid_backbuf + yy * g_vid_w * 4, 0, g_vid_w)
+            }
+            yy = yy + 1
+        }
+    }
+    if g_vid_backend == 2 {
+        video_svga_update_rect(0, 0, g_vid_w, g_vid_h)
+        video_svga_sync()
+    }
+    g_vid_frames = g_vid_frames + 1
+}
+
+// --- 2D Accelerated RAM Backbuffer Primitives ---
+func video_plot_raw(px: int, py: int, rgb: int) {
+    if px >= 0 and px < g_vid_w and py >= 0 and py < g_vid_h {
+        mem.write_u32(g_vid_backbuf, rgb, (py * g_vid_w + px) * 4)
+    }
+}
+
+func video_put_pixel(x: int, y: int, rgb: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    if x < 0 or x >= g_vid_w or y < 0 or y >= g_vid_h { return }
+    mem.write_u32(g_vid_backbuf, rgb, (y * g_vid_w + x) * 4)
+    if g_vid_auto_flush != 0 {
+        video_present_rect(x, y, 1, 1)
+    }
+}
+
+func video_get_pixel(x: int, y: int) -> int {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return 0 }
+    if x < 0 or x >= g_vid_w or y < 0 or y >= g_vid_h { return 0 }
+    return mem.read_u32(g_vid_backbuf, (y * g_vid_w + x) * 4)
+}
+
+func video_blend_pixel(x: int, y: int, rgb: int, alpha: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    if x < 0 or x >= g_vid_w or y < 0 or y >= g_vid_h { return }
+    if alpha <= 0 { return }
+    if alpha >= 255 {
+        mem.write_u32(g_vid_backbuf, rgb, (y * g_vid_w + x) * 4)
+        return
+    }
+    off := (y * g_vid_w + x) * 4
+    bg := mem.read_u32(g_vid_backbuf, off)
+    inv := 255 - alpha
+    sr := (rgb >> 16) % 256
+    sg := (rgb >> 8) % 256
+    sb := rgb % 256
+    dr := (bg >> 16) % 256
+    dg := (bg >> 8) % 256
+    db := bg % 256
+    rr := (sr * alpha + dr * inv) / 255
+    rg := (sg * alpha + dg * inv) / 255
+    rb := (sb * alpha + db * inv) / 255
+    mem.write_u32(g_vid_backbuf, (rr << 16) + (rg << 8) + rb, off)
+}
+
+func video_fill_rect_raw(x: int, y: int, w: int, h: int, rgb: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    x0 := x
+    y0 := y
+    x1 := x + w
+    y1 := y + h
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    if x1 > g_vid_w { x1 = g_vid_w }
+    if y1 > g_vid_h { y1 = g_vid_h }
+    cw := x1 - x0
+    if cw <= 0 or y1 <= y0 { return }
+    if cw == g_vid_w {
+        video_fill32_fast(g_vid_backbuf + y0 * g_vid_w * 4, rgb, cw * (y1 - y0))
+        return
+    }
+    yy := y0
+    while yy < y1 {
+        row_ptr := g_vid_backbuf + (yy * g_vid_w + x0) * 4
+        video_fill32_fast(row_ptr, rgb, cw)
+        yy = yy + 1
+    }
+}
+
+func video_fill_rect(x: int, y: int, w: int, h: int, rgb: int) {
+    video_fill_rect_raw(x, y, w, h, rgb)
+    if g_vid_auto_flush != 0 {
+        video_present_rect(x, y, w, h)
+    }
+}
+
+func video_draw_rect(x: int, y: int, w: int, h: int, rgb: int) {
+    if w <= 0 or h <= 0 { return }
+    video_fill_rect_raw(x, y, w, 1, rgb)
+    video_fill_rect_raw(x, y + h - 1, w, 1, rgb)
+    video_fill_rect_raw(x, y, 1, h, rgb)
+    video_fill_rect_raw(x + w - 1, y, 1, h, rgb)
+    if g_vid_auto_flush != 0 {
+        video_present_rect(x, y, w, h)
+    }
+}
+
+func video_draw_line(x0: int, y0: int, x1: int, y1: int, rgb: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    cx := x0
+    cy := y0
+    dx := x1 - x0
+    if dx < 0 { dx = -dx }
+    dy := y1 - y0
+    if dy < 0 { dy = -dy }
+    sx := 1
+    if x0 > x1 { sx = -1 }
+    sy := 1
+    if y0 > y1 { sy = -1 }
+    derr := dx - dy
+    steps := 0
+    while steps < 4096 {
+        if cx >= 0 and cx < g_vid_w and cy >= 0 and cy < g_vid_h {
+            mem.write_u32(g_vid_backbuf, rgb, (cy * g_vid_w + cx) * 4)
+        }
+        if cx == x1 and cy == y1 { break }
+        e2 := derr * 2
+        if e2 > -dy {
+            derr = derr - dy
+            cx = cx + sx
+        }
+        if e2 < dx {
+            derr = derr + dx
+            cy = cy + sy
+        }
+        steps = steps + 1
+    }
+    if g_vid_auto_flush != 0 {
+        lx := x0
+        if x1 < lx { lx = x1 }
+        ly := y0
+        if y1 < ly { ly = y1 }
+        video_present_rect(lx, ly, dx + 1, dy + 1)
+    }
+}
+
+func video_circle_plot8(cx: int, cy: int, x: int, y: int, rgb: int) {
+    video_plot_raw(cx + x, cy + y, rgb)
+    video_plot_raw(cx - x, cy + y, rgb)
+    video_plot_raw(cx + x, cy - y, rgb)
+    video_plot_raw(cx - x, cy - y, rgb)
+    video_plot_raw(cx + y, cy + x, rgb)
+    video_plot_raw(cx - y, cy + x, rgb)
+    video_plot_raw(cx + y, cy - x, rgb)
+    video_plot_raw(cx - y, cy - x, rgb)
+}
+
+func video_draw_circle(cx: int, cy: int, r: int, rgb: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 or r <= 0 { return }
+    x := 0
+    y := r
+    d := 3 - 2 * r
+    while y >= x {
+        video_circle_plot8(cx, cy, x, y, rgb)
+        x = x + 1
+        if d > 0 {
+            y = y - 1
+            d = d + 4 * (x - y) + 10
+        } else {
+            d = d + 4 * x + 6
+        }
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(cx - r, cy - r, r * 2 + 1, r * 2 + 1)
+    }
+}
+
+func video_fill_circle(cx: int, cy: int, r: int, rgb: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 or r <= 0 { return }
+    r2 := r * r
+    dy := -r
+    while dy <= r {
+        py := cy + dy
+        if py >= 0 and py < g_vid_h {
+            dx := r
+            while dx >= 0 {
+                if dx * dx + dy * dy <= r2 { break }
+                dx = dx - 1
+            }
+            if dx >= 0 {
+                video_fill_rect_raw(cx - dx, py, dx * 2 + 1, 1, rgb)
+            }
+        }
+        dy = dy + 1
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(cx - r, cy - r, r * 2 + 1, r * 2 + 1)
+    }
+}
+
+func video_fill_rounded_rect(x: int, y: int, w: int, h: int, r: int, rgb: int) {
+    if w <= 0 or h <= 0 { return }
+    rad := r
+    if rad * 2 > w { rad = w / 2 }
+    if rad * 2 > h { rad = h / 2 }
+    if rad <= 1 {
+        video_fill_rect_raw(x, y, w, h, rgb)
+        if g_vid_auto_flush != 0 { video_present_rect(x, y, w, h) }
+        return
+    }
+    video_fill_rect_raw(x, y + rad, w, h - rad * 2, rgb)
+    r2 := rad * rad
+    dy := 0
+    while dy < rad {
+        oy := rad - dy
+        dx := rad
+        while dx >= 0 {
+            if dx * dx + oy * oy <= r2 { break }
+            dx = dx - 1
+        }
+        inset := rad - dx
+        span := w - inset * 2
+        if span > 0 {
+            video_fill_rect_raw(x + inset, y + dy, span, 1, rgb)
+            video_fill_rect_raw(x + inset, y + h - 1 - dy, span, 1, rgb)
+        }
+        dy = dy + 1
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(x, y, w, h)
+    }
+}
+
+func video_fill_gradient_v(x: int, y: int, w: int, h: int, c1: int, c2: int) {
+    if h <= 0 or w <= 0 { return }
+    r1 := (c1 >> 16) % 256
+    g1 := (c1 >> 8) % 256
+    b1 := c1 % 256
+    r2 := (c2 >> 16) % 256
+    g2 := (c2 >> 8) % 256
+    b2 := c2 % 256
+    yy := 0
+    den := h - 1
+    if den <= 0 { den = 1 }
+    while yy < h {
+        rr := r1 + ((r2 - r1) * yy) / den
+        gg := g1 + ((g2 - g1) * yy) / den
+        bb := b1 + ((b2 - b1) * yy) / den
+        rgb := (rr << 16) + (gg << 8) + bb
+        video_fill_rect_raw(x, y + yy, w, 1, rgb)
+        yy = yy + 1
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(x, y, w, h)
+    }
+}
+
+func video_draw_char_px(px: int, py: int, ch: int, fg: int, bg: int, scale: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    sc := scale
+    if sc < 1 { sc = 1 }
+    if sc > 4 { sc = 4 }
+    gch := ch
+    if gch < 32 or gch >= 202 { gch = 32 }
+    goff := (gch - 32) * 8
+
+    r := 0
+    while r < 8 {
+        rb := mem.read_u8(g_vid_font, goff + r)
+        sy := py + r * sc * 2
+        c := 0
+        while c < 8 {
+            if bits_test(rb, c) != 0 {
+                video_fill_rect_raw(px + c * sc, sy, sc, sc * 2, fg)
+            } else {
+                if bg >= 0 {
+                    video_fill_rect_raw(px + c * sc, sy, sc, sc * 2, bg)
+                }
+            }
+            c = c + 1
+        }
+        r = r + 1
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(px, py, 8 * sc, 16 * sc)
+    }
+}
+
+func video_draw_text_px(px: int, py: int, text: string, fg: int, bg: int, scale: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    sc := scale
+    if sc < 1 { sc = 1 }
+    old_af := g_vid_auto_flush
+    g_vid_auto_flush = 0
+    n := string.length(text)
+    cx := px
+    i := 0
+    vis := 0
+    while i < n {
+        b0 := string.code_point_at(text, i)
+        ch := b0
+        if (b0 == 208 or b0 == 209 or b0 == 210) and i + 1 < n {
+            ch = video_glyph_from_utf8(b0, string.code_point_at(text, i + 1))
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+        if cx + 9 * sc <= g_vid_w {
+            video_draw_char_px(cx, py, ch, fg, bg, sc)
+        }
+        cx = cx + 9 * sc
+        vis = vis + 1
+    }
+    g_vid_auto_flush = old_af
+    if g_vid_auto_flush != 0 and vis > 0 {
+        video_present_rect(px, py, vis * 9 * sc, 16 * sc)
+    }
+}
+
+// --- Console Cell / Scroll / Cursor Hooks (Backed by RAM Backbuffer + Native `rep movsq` Blit) ---
+func video_clear_cells_fast(attr: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    blank_cell := (attr << 8) + 32
+    tot := g_vid_rows * g_vid_cols
+    i := 0
+    while i < tot {
+        mem.write_u16(g_vid_shadow, blank_cell, i * 2)
+        i = i + 1
+    }
+    bg_rgb := mem.read_u32(g_vid_palette, ((attr >> 4) % 16) * 4)
+    video_fill_rect_raw(0, 0, g_vid_w, g_vid_h, bg_rgb)
+    video_present()
+}
+
+func video_draw_cell_lfb(row: int, col: int, ch: int, attr: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    if row < 0 or row >= g_vid_rows or col < 0 or col >= g_vid_cols { return }
+
+    fg_idx := attr % 16
+    bg_idx := (attr >> 4) % 16
+    fg := mem.read_u32(g_vid_palette, fg_idx * 4)
+    bg := mem.read_u32(g_vid_palette, bg_idx * 4)
+
+    gch := ch
+    if gch < 32 or gch >= 202 { gch = 32 }
+    goff := (gch - 32) * 8
+
+    px0 := col * g_vid_cell_w
+    py0 := row * g_vid_cell_h
+    sx := g_vid_font_sx
+    sy := g_vid_font_sy
+    pad_x := (g_vid_cell_w - 8 * sx) / 2
+    pad_y := (g_vid_cell_h - 8 * sy) / 2
+    if pad_x < 0 { pad_x = 0 }
+    if pad_y < 0 { pad_y = 0 }
+
+    // Inline 64-bit QWORD background fill into backbuf (zero function-call overhead per scanline!)
+    bg64 := (bits_and(bg, 4294967295) << 32) + bits_and(bg, 4294967295)
+    cw := g_vid_cell_w
+    ch_h := g_vid_cell_h
+    stride := g_vid_w * 4
+    yy := 0
+    while yy < ch_h {
+        row_ptr := g_vid_backbuf + (py0 + yy) * stride + px0 * 4
+        off := 0
+        rem := cw
+        if bits_and(row_ptr, 7) != 0 and rem > 0 {
+            mem.write_u32(row_ptr, bg, 0)
+            off = 4
+            rem = rem - 1
+        }
+        while rem >= 2 {
+            mem.write_u64(row_ptr, bg64, off)
+            off = off + 8
+            rem = rem - 2
+        }
+        if rem > 0 { mem.write_u32(row_ptr, bg, off) }
+        yy = yy + 1
+    }
+
+    if gch != 32 {
+        gx0 := px0 + pad_x
+        gy0 := py0 + pad_y
+        fg64 := (bits_and(fg, 4294967295) << 32) + bits_and(fg, 4294967295)
+        r := 0
+        while r < 8 {
+            rb := mem.read_u8(g_vid_font, goff + r)
+            if rb != 0 {
+                dy := 0
+                while dy < sy {
+                    row_off := ((gy0 + r * sy + dy) * g_vid_w + gx0) * 4
+                    c := 0
+                    while c < 8 {
+                        if bits_test(rb, c) != 0 {
+                            if sx == 2 {
+                                mem.write_u64(g_vid_backbuf, fg64, row_off + c * 8)
+                            } else {
+                                mem.write_u32(g_vid_backbuf, fg, row_off + c * 4)
+                            }
+                        }
+                        c = c + 1
+                    }
+                    dy = dy + 1
+                }
+            }
+            r = r + 1
+        }
+    }
+    if g_vid_auto_flush != 0 {
+        video_present_rect(px0, py0, g_vid_cell_w, g_vid_cell_h)
+    }
+}
+
+func video_set_cell(row: int, col: int, ch: int, attr: int) {
+    if row < 0 or row >= g_vid_rows or col < 0 or col >= g_vid_cols { return }
+    cell := (attr << 8) + (ch % 256)
+    mem.write_u16(g_vid_shadow, cell, (row * g_vid_cols + col) * 2)
+    if g_vid_gfx != 0 {
+        video_draw_cell_lfb(row, col, ch, attr)
+    } else {
+        if row < 25 and col < 80 {
+            mem.write_u16(753664, cell, (row * 80 + col) * 2)
+        }
+    }
+}
+
+func video_get_char(row: int, col: int) -> int {
+    if row < 0 or row >= g_vid_rows or col < 0 or col >= g_vid_cols { return 32 }
+    return mem.read_u16(g_vid_shadow, (row * g_vid_cols + col) * 2) % 256
+}
+
+func video_scroll_region(top_row: int, bot_row: int, bg_attr: int) {
+    r := top_row
+    while r < bot_row {
+        dst_off := r * g_vid_cols * 2
+        src_off := (r + 1) * g_vid_cols * 2
+        video_copy_fast(g_vid_shadow + dst_off, g_vid_shadow + src_off, g_vid_cols * 2)
+        r = r + 1
+    }
+    blank_cell := (bg_attr << 8) + 32
+    c := 0
+    while c < g_vid_cols {
+        mem.write_u16(g_vid_shadow, blank_cell, (bot_row * g_vid_cols + c) * 2)
+        c = c + 1
+    }
+
+    if g_vid_gfx != 0 and g_vid_backbuf != 0 {
+        stride := g_vid_w * 4
+        band_bytes := g_vid_cell_h * stride
+        total_scroll_bytes := (bot_row - top_row) * band_bytes
+        if total_scroll_bytes > 0 {
+            video_copy_fast(g_vid_backbuf + top_row * band_bytes, g_vid_backbuf + (top_row + 1) * band_bytes, total_scroll_bytes)
+        }
+        bg_rgb := mem.read_u32(g_vid_palette, ((bg_attr >> 4) % 16) * 4)
+        video_fill_rect_raw(0, bot_row * g_vid_cell_h, g_vid_w, g_vid_cell_h, bg_rgb)
+        if g_vid_auto_flush != 0 {
+            video_present_rect(0, top_row * g_vid_cell_h, g_vid_w, (bot_row - top_row + 1) * g_vid_cell_h)
+        }
+    } else {
+        r = top_row
+        while r <= bot_row {
+            video_copy_fast(753664 + r * 160, g_vid_shadow + r * 160, 160)
+            r = r + 1
+        }
+    }
+}
+
+func video_draw_cursor(row: int, col: int, visible: int, attr: int) {
+    if g_vid_gfx == 0 or g_vid_backbuf == 0 { return }
+    if row < 0 or row >= g_vid_rows or col < 0 or col >= g_vid_cols { return }
+    old_af := g_vid_auto_flush
+    g_vid_auto_flush = 0
+    ch := video_get_char(row, col)
+    video_draw_cell_lfb(row, col, ch, attr)
+    px0 := col * g_vid_cell_w
+    py0 := row * g_vid_cell_h
+    if visible != 0 {
+        fg := mem.read_u32(g_vid_palette, (attr % 16) * 4)
+        cur_w := g_vid_font_sx * 8
+        cur_h := g_vid_font_sy + 1
+        pad_x := (g_vid_cell_w - cur_w) / 2
+        if pad_x < 0 { pad_x = 0 }
+        video_fill_rect_raw(px0 + pad_x, py0 + g_vid_cell_h - cur_h - 1, cur_w, cur_h, fg)
+    }
+    g_vid_auto_flush = old_af
+    video_present_rect(px0, py0, g_vid_cell_w, g_vid_cell_h)
+}
+
+func video_set_font_scale(mode: int) {
+    if mode < 0 or mode > 2 { mode = 0 }
+    g_vid_font_mode = mode
+    if g_vid_gfx != 0 {
+        video_apply_cell_metrics(g_vid_w)
+        g_vid_cols = g_vid_w / g_vid_cell_w
+        g_vid_rows = g_vid_h / g_vid_cell_h
+        if g_vid_cols > 240 { g_vid_cols = 240 }
+        if g_vid_rows > 80 { g_vid_rows = 80 }
+        bits_mem_zero(g_vid_shadow, 40960)
+        video_fill_rect_raw(0, 0, g_vid_w, g_vid_h, mem.read_u32(g_vid_palette, 4))
+        video_present()
+    }
+}
+
+func video_set_mode_bpp(w: int, h: int, bpp: int) -> int {
+    if w == 0 {
+        if g_vid_backend == 1 { video_vbe_write(4, 0) }
+        if g_vid_backend == 2 { video_svga_write(1, 0) }
+        g_vid_gfx = 0
+        g_vid_w = 640
+        g_vid_h = 400
+        g_vid_pitch = 2560
+        g_vid_bpp = 32
+        g_vid_cols = 80
+        g_vid_rows = 25
+        g_vid_cell_w = 8
+        g_vid_cell_h = 16
+        g_vid_font_sx = 1
+        g_vid_font_sy = 2
+        return 0
+    }
+    if g_vid_present == 0 { return -1 }
+    // On fixed firmware VBE / Intel / AMD / Nvidia LFB without BGA/SVGA, allow refreshing active mode cleanly
+    if g_vid_backend != 1 and g_vid_backend != 2 {
+        if w == g_vid_w and h == g_vid_h { return 0 }
+        return -1
+    }
+    if w < 320 or w > g_vid_max_w or h < 200 or h > g_vid_max_h { return -1 }
+    if bpp != 32 and bpp != 16 { return -1 }
+    if (w * h * (bpp / 8)) > (g_vid_vram_kb * 1024) { return -1 }
+
+    g_vid_w = w
+    g_vid_h = h
+    g_vid_bpp = bpp
+    g_vid_pitch = w * (bpp / 8)
+    if video_ensure_backbuf() == 0 { return -1 }
+
+    if g_vid_backend == 1 {
+        video_vbe_write(4, 0)      // Disable VBE
+        video_vbe_write(1, w)      // XRES
+        video_vbe_write(2, h)      // YRES
+        video_vbe_write(3, bpp)    // BPP
+        video_vbe_write(6, w)      // VIRT_WIDTH
+        video_vbe_write(7, h)      // VIRT_HEIGHT
+        video_vbe_write(8, 0)      // X_OFFSET
+        video_vbe_write(9, 0)      // Y_OFFSET
+        video_vbe_write(4, 65)     // ENABLED | LFB_ENABLED
+    }
+    if g_vid_backend == 2 {
+        video_svga_write(1, 0)     // SVGA_REG_ENABLE = 0
+        video_svga_write(2, w)     // WIDTH
+        video_svga_write(3, h)     // HEIGHT
+        video_svga_write(7, bpp)   // BITS_PER_PIXEL
+        video_svga_write(1, 1)     // SVGA_REG_ENABLE = 1
+        fb := video_svga_read(13)  // FB_START
+        if fb != 0 { g_vid_lfb = fb }
+        bpl := video_svga_read(12) // BYTES_PER_LINE
+        if bpl >= w * (bpp / 8) { g_vid_pitch = bpl }
+    }
+
+    video_enable_wc(g_vid_lfb, g_vid_vram_kb * 1024)
+    g_vid_gfx = 1
+    video_apply_cell_metrics(w)
+    g_vid_cols = w / g_vid_cell_w
+    g_vid_rows = h / g_vid_cell_h
+    if g_vid_cols > 240 { g_vid_cols = 240 }
+    if g_vid_rows > 80 { g_vid_rows = 80 }
+    hw_mouse_set_bounds(w, h)
+    bits_mem_zero(g_vid_shadow, 40960)
+    video_fill_rect_raw(0, 0, g_vid_w, g_vid_h, mem.read_u32(g_vid_palette, 4))
+    video_present()
+    return 0
+}
+
+func video_set_mode(w: int, h: int) -> int {
+    return video_set_mode_bpp(w, h, 32)
+}
+
+// --- High-Level GUI Chrome, Mouse Pointer, Info, Benchmark & Interactive Desktop ---
+func video_draw_window(x: int, y: int, w: int, h: int, title: string, accent: int) {
+    video_fill_rounded_rect(x + 6, y + 6, w, h, 8, 921880)
+    video_fill_rounded_rect(x, y, w, h, 8, 2239538)
+    video_draw_rect(x, y, w, h, accent)
+    video_fill_gradient_v(x + 1, y + 1, w - 2, 26, accent, 1713468)
+    video_fill_circle(x + w - 16, y + 14, 5, 16734296)
+    video_fill_circle(x + w - 32, y + 14, 5, 16763984)
+    video_fill_circle(x + w - 48, y + 14, 5, 4249984)
+    video_draw_text_px(x + 12, y + 6, title, 16448255, -1, 1)
+}
+
+func video_mouse_row_border(r: int) -> int {
+    if r == 0 { return 1 }
+    if r == 1 { return 3 }
+    if r == 2 { return 5 }
+    if r == 3 { return 9 }
+    if r == 4 { return 17 }
+    if r == 5 { return 33 }
+    if r == 6 { return 65 }
+    if r == 7 { return 129 }
+    if r == 8 { return 257 }
+    if r == 9 { return 993 }
+    if r == 10 { return 41 }
+    if r == 11 { return 77 }
+    if r == 12 { return 139 }
+    if r == 13 { return 257 }
+    return 192
+}
+
+func video_mouse_row_fill(r: int) -> int {
+    if r <= 1 or r >= 14 { return 0 }
+    if r == 2 { return 2 }
+    if r == 3 { return 6 }
+    if r == 4 { return 14 }
+    if r == 5 { return 30 }
+    if r == 6 { return 62 }
+    if r == 7 { return 126 }
+    if r == 8 { return 254 }
+    if r == 9 { return 30 }
+    if r == 10 { return 22 }
+    if r == 11 { return 34 }
+    if r == 12 { return 64 }
+    return 64
+}
+
+func video_draw_mouse_cursor(mx: int, my: int) {
+    r := 0
+    while r < 15 {
+        bm := video_mouse_row_border(r)
+        fm := video_mouse_row_fill(r)
+        c := 0
+        while c < 11 {
+            if bits_test(fm, c) != 0 {
+                video_plot_raw(mx + c, my + r, 16777215)
+            } else {
+                if bits_test(bm, c) != 0 {
+                    video_plot_raw(mx + c, my + r, 1052688)
+                }
+            }
+            c = c + 1
+        }
+        r = r + 1
+    }
+}
+
+func video_ensure_gui_caches() {
+    need := g_vid_w * g_vid_h * 4
+    if need < 8388608 { need = 8388608 }
+    if g_vid_wp_buf == 0 { g_vid_wp_buf = mem.alloc(need) }
+    if g_vid_gui_buf == 0 { g_vid_gui_buf = mem.alloc(need) }
+    if g_vid_wp_buf != 0 and (g_vid_wp_w != g_vid_w or g_vid_wp_h != g_vid_h) {
+        old_bb := g_vid_backbuf
+        g_vid_backbuf = g_vid_wp_buf
+        video_fill_gradient_v(0, 0, g_vid_w, g_vid_h - 36, 987696, 1713468)
+        r := 0
+        while r < 90 {
+            alpha := (90 - r) / 3
+            yy := 140 - r
+            if yy >= 0 {
+                video_blend_pixel(g_vid_w - 180, yy, 3381759, alpha)
+            }
+            r = r + 3
+        }
+        video_fill_rect_raw(0, g_vid_h - 36, g_vid_w, 36, 987696)
+        g_vid_backbuf = old_bb
+        g_vid_wp_w = g_vid_w
+        g_vid_wp_h = g_vid_h
+    }
+}
+
+func video_render_compositor_scene(active_win: int, fps_hint: int, status_msg: string) {
+    old_af := g_vid_auto_flush
+    g_vid_auto_flush = 0
+
+    video_ensure_gui_caches()
+    if g_vid_wp_buf != 0 {
+        video_copy_fast(g_vid_backbuf, g_vid_wp_buf, g_vid_w * g_vid_h * 4)
+    } else {
+        video_fill_gradient_v(0, 0, g_vid_w, g_vid_h - 36, 987696, 1713468)
+    }
+
+    video_fill_rect_raw(0, 0, g_vid_w, 28, 1185826)
+    wc_s := "WC:OFF"
+    if g_vid_wc_enabled != 0 { wc_s = "PAT-WC" }
+    video_draw_text_px(12, 6, "ULangOS Desktop | " + video_adapter_name() + " " + string(g_vid_w) + "x" + string(g_vid_h), 16448255, -1, 1)
+    vs_lbl := "VSync:OFF"
+    if g_vid_vsync != 0 { vs_lbl = "VSync:ON" }
+    video_draw_text_px(g_vid_w - 280, 6, wc_s + " " + vs_lbl + " FPS:" + string(fps_hint), 5636095, -1, 1)
+
+    acc1 := 2450592
+    if active_win == 1 { acc1 = 3375824 }
+    video_draw_window(36, 54, 456, 290, "1. Display Driver & VBE/EDID Telemetry", acc1)
+    video_draw_text_px(52, 96,  "GPU     : " + video_adapter_name(), 13421772, -1, 1)
+    video_draw_text_px(52, 118, "Monitor : " + video_edid_str(), 5636095, -1, 1)
+    video_draw_text_px(52, 140, "LFB/VRAM: 0x" + bits_hex32(g_vid_lfb) + " (" + string(g_vid_vram_kb / 1024) + " MiB)", 13421772, -1, 1)
+    video_draw_text_px(52, 162, "Blitter : rep movsq + " + wc_s + " (Pitch " + string(g_vid_pitch) + "B)", 5635925, -1, 1)
+    video_draw_text_px(52, 184, "Mode    : " + string(g_vid_w) + "x" + string(g_vid_h) + "x" + string(g_vid_bpp) + "bpp (" + string(g_vid_cols) + "x" + string(g_vid_rows) + ")", 16777045, -1, 1)
+    video_draw_text_px(52, 206, "Frames  : " + string(g_vid_frames) + "   Uptime: " + string(hw_uptime_ms() / 1000) + "s", 13421772, -1, 1)
+    i := 0
+    while i < 16 {
+        col := mem.read_u32(g_vid_palette, i * 4)
+        video_fill_rect_raw(52 + i * 25, 244, 21, 28, col)
+        video_draw_rect(52 + i * 25, 244, 21, 28, 5592405)
+        i = i + 1
+    }
+    video_draw_text_px(52, 286, "Arrows:Cursor Enter:Click [1/2/3] [V] [Q]", 5636095, -1, 1)
+
+    acc2 := 2450592
+    if active_win == 2 { acc2 = 7556320 }
+    video_draw_window(514, 54, 476, 360, "2. 2D Vector & Alpha Canvas", acc2)
+    video_fill_rect_raw(530, 94, 444, 250, 987696)
+    video_fill_gradient_v(544, 108, 140, 100, 16733525, 3375824)
+    video_fill_circle(764, 175, 52, 5636095)
+    video_draw_circle(764, 175, 58, 16777045)
+    video_fill_circle(859, 205, 38, 16733695)
+    video_draw_line(544, 235, 954, 320, 5635925)
+    video_draw_line(544, 320, 954, 235, 16750848)
+    video_fill_rounded_rect(549, 250, 210, 58, 10, 1978432)
+    video_draw_text_px(560, 271, "PAT-WC rep movsq!", 16777215, -1, 1)
+    video_draw_text_px(534, 362, status_msg, 16777045, -1, 1)
+
+    acc3 := 2450592
+    if active_win == 3 { acc3 = 1867360 }
+    video_draw_window(36, 370, 456, 330, "3. Kernel & Subsystem Status", acc3)
+    video_draw_text_px(52, 412, "CPU   : " + hw_cpu_brand(), 13421772, -1, 1)
+    video_draw_text_px(52, 434, "RTC   : " + hw_rtc_datetime_str() + " UTC", 13421772, -1, 1)
+    video_draw_text_px(52, 456, "Mouse : X=" + string(hw_mouse_x()) + "  Y=" + string(hw_mouse_y()) + "  Btn=" + string(hw_mouse_buttons()), 5635925, -1, 1)
+    video_draw_text_px(52, 478, "Double Buffer: Active (Native x86_64 Blit)", 5636095, -1, 1)
+    video_fill_rounded_rect(52, 514, 396, 26, 6, 1185826)
+    fill_w := 80 + ((hw_uptime_ms() / 40) % 306)
+    video_fill_rounded_rect(54, 516, fill_w, 22, 5, 3375824)
+    video_draw_text_px(184, 519, "GPU DMA / LFB", 16777215, -1, 1)
+
+    ty := g_vid_h - 36
+    video_fill_rect_raw(0, ty, g_vid_w, 36, 987696)
+    video_draw_line(0, ty, g_vid_w - 1, ty, 3375824)
+    video_fill_rounded_rect(10, ty + 5, 116, 26, 6, 2450592)
+    video_draw_text_px(20, ty + 10, "[ULangOS]", 16777215, -1, 1)
+    video_fill_rounded_rect(g_vid_w - 116, ty + 5, 104, 26, 6, 11542562)
+    video_draw_text_px(g_vid_w - 104, ty + 10, "Exit [Q]", 16777215, -1, 1)
+
+    video_draw_mouse_cursor(hw_mouse_x(), hw_mouse_y())
+
+    g_vid_auto_flush = old_af
+    video_present()
+}
+
+func video_demo() {
+    if g_vid_gfx == 0 {
+        if video_set_mode(1024, 768) != 0 {
+            return
+        }
+    }
+    video_render_compositor_scene(1, 60, "Static Compositor Preview ('gui' for interactive)")
+}
+
+func video_restore_cursor_bg(cx: int, cy: int) {
+    if g_vid_gui_buf == 0 or g_vid_backbuf == 0 { return }
+    x0 := cx
+    y0 := cy
+    if x0 < 0 { x0 = 0 }
+    if y0 < 0 { y0 = 0 }
+    x1 := x0 + 12
+    y1 := y0 + 16
+    if x1 > g_vid_w { x1 = g_vid_w }
+    if y1 > g_vid_h { y1 = g_vid_h }
+    cw := x1 - x0
+    if cw <= 0 { return }
+    stride := g_vid_w * 4
+    yy := y0
+    while yy < y1 {
+        off := yy * stride + x0 * 4
+        video_copy_fast(g_vid_backbuf + off, g_vid_gui_buf + off, cw * 4)
+        yy = yy + 1
+    }
+}
+
+func video_gui_desktop() -> int {
+    if g_vid_present == 0 { return -1 }
+    prev_w := g_vid_w
+    prev_h := g_vid_h
+    was_gfx := g_vid_gfx
+    hw_mouse_init()
+    if g_vid_gfx == 0 or g_vid_w < 1024 {
+        if video_set_mode(1024, 768) != 0 { return -1 }
+    }
+    video_ensure_gui_caches()
+    active_win := 1
+    fps := 60
+    t_fps := hw_uptime_ms()
+    msg := "Arrows/Mouse:Move Enter/Click:Select Q:Exit"
+    dirty_scene := 1
+    prev_mx := hw_mouse_x()
+    prev_my := hw_mouse_y()
+
+    while 1 == 1 {
+        hw_mouse_poll()
+        mx := hw_mouse_x()
+        my := hw_mouse_y()
+        mb := hw_mouse_buttons()
+        if bits_test(mb, 0) != 0 {
+            old_w := active_win
+            if mx >= 36 and mx <= 492 and my >= 54 and my <= 344 { active_win = 1 }
+            if mx >= 514 and mx <= 990 and my >= 54 and my <= 414 { active_win = 2 }
+            if mx >= 36 and mx <= 492 and my >= 370 and my <= 700 { active_win = 3 }
+            if mx >= g_vid_w - 116 and my >= g_vid_h - 36 { break }
+            if active_win != old_w { dirty_scene = 1 }
+        }
+        k := hw_poll_key()
+        if k == 27 or k == 113 or k == 81 or k == 303 { break }
+        if k == 256 { hw_mouse_move_rel(0, -16) }
+        if k == 257 { hw_mouse_move_rel(0, 16) }
+        if k == 258 { hw_mouse_move_rel(-16, 0) }
+        if k == 259 { hw_mouse_move_rel(16, 0) }
+        if k == 260 { hw_mouse_move_rel(-g_vid_w, 0) }
+        if k == 261 { hw_mouse_move_rel(g_vid_w, 0) }
+        if k == 9 {
+            active_win = active_win + 1
+            if active_win > 3 { active_win = 1 }
+            dirty_scene = 1
+        }
+        if k == 13 or k == 32 {
+            old_w := active_win
+            if mx >= 36 and mx <= 492 and my >= 54 and my <= 344 { active_win = 1 }
+            if mx >= 514 and mx <= 990 and my >= 54 and my <= 414 { active_win = 2 }
+            if mx >= 36 and mx <= 492 and my >= 370 and my <= 700 { active_win = 3 }
+            if mx >= g_vid_w - 116 and my >= g_vid_h - 36 { break }
+            if active_win != old_w { dirty_scene = 1 }
+        }
+        if k == 49 { active_win = 1
+        dirty_scene = 1 }
+        if k == 50 { active_win = 2
+        dirty_scene = 1 }
+        if k == 51 { active_win = 3
+        dirty_scene = 1 }
+        if k == 118 or k == 86 {
+            if g_vid_vsync != 0 { g_vid_vsync = 0 } else { g_vid_vsync = 1 }
+            dirty_scene = 1
+        }
+
+        mx = hw_mouse_x()
+        my = hw_mouse_y()
+        now := hw_uptime_ms()
+        if now - t_fps >= 1000 {
+            t_fps = now
+            dirty_scene = 1
+        }
+
+        if dirty_scene != 0 {
+            t0 := hw_uptime_ms()
+            old_af := g_vid_auto_flush
+            g_vid_auto_flush = 0
+            video_render_compositor_scene(active_win, fps, msg)
+            if g_vid_gui_buf != 0 {
+                video_copy_fast(g_vid_gui_buf, g_vid_backbuf, g_vid_w * g_vid_h * 4)
+                video_restore_cursor_bg(mx, my)
+            }
+            video_draw_mouse_cursor(mx, my)
+            g_vid_auto_flush = old_af
+            video_present()
+            dt := hw_uptime_ms() - t0
+            if dt <= 0 { dt = 1 }
+            fps = 1000 / dt
+            if fps > 999 { fps = 999 }
+            prev_mx = mx
+            prev_my = my
+            dirty_scene = 0
+        } else {
+            if mx != prev_mx or my != prev_my {
+                video_restore_cursor_bg(prev_mx, prev_my)
+                video_draw_mouse_cursor(mx, my)
+                video_present_rect(prev_mx, prev_my, 12, 16)
+                video_present_rect(mx, my, 12, 16)
+                prev_mx = mx
+                prev_my = my
+            } else {
+                hw_sleep_ms(10)
+            }
+        }
+    }
+
+    if was_gfx == 0 {
+        video_set_mode(0, 0)
+    } else {
+        if prev_w != g_vid_w or prev_h != g_vid_h {
+            video_set_mode(prev_w, prev_h)
+        }
+    }
+    return 0
+}
+
+func video_benchmark() -> string {
+    if g_vid_present == 0 { return "No LFB graphics adapter present." }
+    was_gfx := g_vid_gfx
+    prev_w := g_vid_w
+    prev_h := g_vid_h
+    if g_vid_gfx == 0 {
+        if video_set_mode(1024, 768) != 0 { return "Failed to switch to 1024x768 for benchmark." }
+    }
+    frame_bytes := g_vid_w * g_vid_h * 4
+    frames := 30
+    old_vs := g_vid_vsync
+    g_vid_vsync = 0
+    t0 := hw_uptime_ms()
+    i := 0
+    while i < frames {
+        col := 1056896 + (i * 526344)
+        video_fill32_fast(g_vid_backbuf, col, g_vid_w * g_vid_h)
+        video_present()
+        i = i + 1
+    }
+    t1 := hw_uptime_ms()
+    g_vid_vsync = old_vs
+    el_ms := t1 - t0
+    if el_ms <= 0 { el_ms = 1 }
+    total_kb := (frame_bytes * frames) / 1024
+    mbps := (total_kb * 1000) / (el_ms * 1024)
+    fps := (frames * 1000) / el_ms
+
+    if was_gfx == 0 {
+        video_set_mode(0, 0)
+    } else {
+        if prev_w != g_vid_w or prev_h != g_vid_h {
+            video_set_mode(prev_w, prev_h)
+        }
+    }
+    wc_s := "UC"
+    if g_vid_wc_enabled != 0 { wc_s = "PAT-WC" }
+    return "Bench " + string(g_vid_w) + "x" + string(g_vid_h) + "x32bpp (" + string(frames) + " frames): " +
+           string(el_ms) + " ms | " + string(fps) + " FPS | " + string(mbps) + " MiB/s (rep movsq + " + wc_s + ")"
+}
+
+func video_max_w() -> int { return g_vid_max_w }
+func video_max_h() -> int { return g_vid_max_h }
+func video_max_bpp() -> int { return g_vid_max_bpp }
+func video_pci_bdf_str() -> string {
+    if g_vid_pci_vid == 0 { return "legacy" }
+    bus := (g_vid_pci_bdf >> 16) % 256
+    slot := (g_vid_pci_bdf >> 8) % 256
+    return bits_hex8(bus) + ":" + bits_hex8(slot) + ".0"
+}
+func video_frames() -> int { return g_vid_frames }
+func video_mmio_addr() -> int { return g_vid_mmio_base }
+func video_pitch() -> int { return g_vid_pitch }

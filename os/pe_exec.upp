@@ -1,0 +1,577 @@
+// x86_64 PE32+ (.exe) Loader & Win64 KERNEL32 API Emulation Layer
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use console
+use fs
+use proc
+
+// Saved context for entry / ExitProcess trampoline (64 bytes)
+g_pe_ctx := 0
+g_pe_cmdline := 0
+// File handle table: 8 handles * 64 bytes:
+//  +0 (u32): used (0/1)
+//  +4 (u32): offset
+//  +8 (u32): size
+// +12 (u32): writable
+// +16 (48B): path
+g_pe_handles := 0
+
+// Thunk pointers (allocated once in pe_init)
+g_pe_thunk_exit := 0
+g_pe_thunk_stdh := 0
+g_pe_thunk_write := 0
+g_pe_thunk_read := 0
+g_pe_thunk_create := 0
+g_pe_thunk_close := 0
+g_pe_thunk_fsize := 0
+g_pe_thunk_fattr := 0
+g_pe_thunk_fseek := 0
+g_pe_thunk_cmdl := 0
+g_pe_thunk_tick := 0
+g_pe_thunk_sleep := 0
+g_pe_thunk_valloc := 0
+g_pe_thunk_heap := 0
+g_pe_thunk_halloc := 0
+g_pe_thunk_hfree := 0
+g_pe_trampoline := 0
+
+// --- Kernel-side Win32 API implementations (SysV ABI) ---
+
+func pe_api_get_std_handle(std_id: int) -> int {
+    // -11 (0xFFFFFFF5) -> 1 (stdout), -12 -> 2 (stderr), -10 -> 0 (stdin)
+    id32 := std_id % 4294967296
+    if id32 == 4294967285 or std_id == -11 { return 1 }
+    if id32 == 4294967284 or std_id == -12 { return 2 }
+    if id32 == 4294967286 or std_id == -10 { return 0 }
+    return -1
+}
+
+func pe_api_write_file(hfile: int, buf: int, nbytes: int, written_ptr: int, ovl: int) -> int {
+    cnt := nbytes % 4294967296
+    if hfile == 1 or hfile == 2 {
+        i := 0
+        while i < cnt {
+            ch := mem.read_u8(buf, i)
+            if ch == 10 {
+                con_newline()
+            } else {
+                if ch >= 32 and ch <= 126 {
+                    con_putc_attr(ch, con_theme_bg())
+                }
+            }
+            i = i + 1
+        }
+        if written_ptr != 0 {
+            mem.write_u32(written_ptr, cnt, 0)
+        }
+        return 1
+    }
+    // Handle >= 16 -> ULangFS file handle
+    slot := hfile - 16
+    if slot < 0 or slot >= 8 { return 0 }
+    e := g_pe_handles + slot * 64
+    if mem.read_u32(e, 0) == 0 { return 0 }
+    path := bits_read_cstr(e, 16, 48)
+    s := ""
+    i := 0
+    while i < cnt {
+        s = s + string.from_code_point(mem.read_u8(buf, i))
+        i = i + 1
+    }
+    if mem.read_u32(e, 12) == 2 {
+        fs_append_file(path, s)
+    } else {
+        fs_write_file(path, s)
+        mem.write_u32(e, 2, 12)
+    }
+    if written_ptr != 0 {
+        mem.write_u32(written_ptr, cnt, 0)
+    }
+    return 1
+}
+
+func pe_api_create_file(lpname: int, access: int, share: int, sec: int, disp: int) -> int {
+    path := bits_read_cstr(lpname, 0, 47)
+    slot := 0
+    while slot < 8 {
+        e := g_pe_handles + slot * 64
+        if mem.read_u32(e, 0) == 0 {
+            bits_mem_zero(e, 64)
+            mem.write_u32(e, 1, 0)
+            sz := fs_get_size(path)
+            if sz < 0 { sz = 0 }
+            mem.write_u32(e, 0, 4)
+            mem.write_u32(e, sz, 8)
+            mem.write_u32(e, 1, 12)
+            bits_write_str(e, 16, path, 48)
+            return 16 + slot
+        }
+        slot = slot + 1
+    }
+    return -1
+}
+
+func pe_api_read_file(hfile: int, buf: int, nbytes: int, read_ptr: int, ovl: int) -> int {
+    cnt := nbytes % 4294967296
+    if hfile == 0 {
+        // Stdin: read up to cnt chars until Enter
+        got := 0
+        while got < cnt {
+            k := hw_poll_key()
+            if k == 0 {
+                cpu.pause()
+            } else {
+                if k == 13 {
+                    mem.write_u8(buf, 10, got)
+                    got = got + 1
+                    con_newline()
+                    break
+                }
+                if k >= 32 and k <= 126 {
+                    mem.write_u8(buf, k, got)
+                    got = got + 1
+                    con_putc_attr(k, con_theme_bg())
+                }
+            }
+        }
+        if read_ptr != 0 { mem.write_u32(read_ptr, got, 0) }
+        return 1
+    }
+    slot := hfile - 16
+    if slot < 0 or slot >= 8 { return 0 }
+    e := g_pe_handles + slot * 64
+    if mem.read_u32(e, 0) == 0 { return 0 }
+    path := bits_read_cstr(e, 16, 48)
+    off := mem.read_u32(e, 4)
+    sz := fs_get_size(path)
+    if sz <= 0 or off >= sz {
+        if read_ptr != 0 { mem.write_u32(read_ptr, 0, 0) }
+        return 1
+    }
+    tmp := mem.alloc(sz + 16)
+    got := fs_read_bytes(path, tmp, sz)
+    rem := got - off
+    if rem < 0 { rem = 0 }
+    if cnt > rem { cnt = rem }
+    if cnt > 0 {
+        bits_mem_copy(buf, tmp + off, cnt)
+    }
+    mem.free(tmp)
+    mem.write_u32(e, off + cnt, 4)
+    if read_ptr != 0 { mem.write_u32(read_ptr, cnt, 0) }
+    return 1
+}
+
+func pe_api_close_handle(hfile: int) -> int {
+    slot := hfile - 16
+    if slot >= 0 and slot < 8 {
+        mem.write_u32(g_pe_handles + slot * 64, 0, 0)
+    }
+    return 1
+}
+
+func pe_api_get_file_size(hfile: int, out_ptr: int) -> int {
+    slot := hfile - 16
+    if slot < 0 or slot >= 8 { return 0 }
+    e := g_pe_handles + slot * 64
+    sz := mem.read_u32(e, 8)
+    if out_ptr != 0 { mem.write_u64(out_ptr, sz, 0) }
+    return 1
+}
+
+func pe_api_get_file_attrs(lpname: int) -> int {
+    path := bits_read_cstr(lpname, 0, 47)
+    ino := fs_resolve(path)
+    if ino < 0 { return -1 }
+    return 128 // FILE_ATTRIBUTE_NORMAL
+}
+
+func pe_api_set_file_ptr(hfile: int, dist: int, new_ptr: int, method: int) -> int {
+    slot := hfile - 16
+    if slot < 0 or slot >= 8 { return 0 }
+    e := g_pe_handles + slot * 64
+    sz := mem.read_u32(e, 8)
+    cur := mem.read_u32(e, 4)
+    npos := dist
+    if method == 1 { npos = cur + dist }
+    if method == 2 { npos = sz + dist }
+    if npos < 0 { npos = 0 }
+    mem.write_u32(e, npos, 4)
+    if new_ptr != 0 { mem.write_u64(new_ptr, npos, 0) }
+    return 1
+}
+
+func pe_api_get_cmdline() -> int {
+    return g_pe_cmdline
+}
+
+func pe_api_get_tick() -> int {
+    return hw_uptime_ms()
+}
+
+func pe_api_sleep(ms: int) -> int {
+    hw_sleep_ms(ms % 60000)
+    return 0
+}
+
+func pe_api_valloc(addr: int, sz: int) -> int {
+    p := mem.alloc(sz + 4096)
+    bits_mem_zero(p, sz + 4096)
+    return ((p + 4095) / 4096) * 4096
+}
+
+func pe_api_get_heap() -> int {
+    return 1
+}
+
+func pe_api_heap_alloc(heap: int, flags: int, bytes: int) -> int {
+    p := mem.alloc(bytes)
+    bits_mem_zero(p, bytes)
+    return p
+}
+
+func pe_api_heap_free(heap: int, flags: int, ptr: int) -> int {
+    if ptr != 0 { mem.free(ptr) }
+    return 1
+}
+
+// --- Machine-code ABI bridge emitters ---
+
+func pe_emit_bytes(buf: int, off: int, v0: int, v1: int, v2: int, v3: int) -> int {
+    mem.write_u8(buf, v0, off)
+    mem.write_u8(buf, v1, off + 1)
+    mem.write_u8(buf, v2, off + 2)
+    mem.write_u8(buf, v3, off + 3)
+    return off + 4
+}
+
+// Builds a Win64->SysV thunk stub calling sysv_fn(arg1..arg5)
+func pe_make_bridge(sysv_fn: int) -> int {
+    s := mem.alloc(64)
+    o := 0
+    mem.write_u8(s, 87, o)
+    o = o + 1   // push rdi
+    mem.write_u8(s, 86, o)
+    o = o + 1   // push rsi
+    o = pe_emit_bytes(s, o, 72, 131, 236, 8) // sub rsp, 8
+    // mov rdi, rcx; mov rsi, rdx; mov rdx, r8; mov rcx, r9
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 207, o + 2)
+    o = o + 3
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 214, o + 2)
+    o = o + 3
+    mem.write_u8(s, 76, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 194, o + 2)
+    o = o + 3
+    mem.write_u8(s, 76, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 201, o + 2)
+    o = o + 3
+    // mov r8, [rsp + 64]
+    mem.write_u8(s, 76, o)
+    mem.write_u8(s, 139, o + 1)
+    mem.write_u8(s, 68, o + 2)
+    mem.write_u8(s, 36, o + 3)
+    mem.write_u8(s, 64, o + 4)
+    o = o + 5
+    // mov rax, imm64
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 184, o + 1)
+    o = o + 2
+    mem.write_u64(s, sysv_fn, o)
+    o = o + 8
+    // call rax
+    mem.write_u8(s, 255, o)
+    mem.write_u8(s, 208, o + 1)
+    o = o + 2
+    // add rsp, 8; pop rsi; pop rdi; ret
+    o = pe_emit_bytes(s, o, 72, 131, 196, 8)
+    mem.write_u8(s, 94, o)
+    o = o + 1
+    mem.write_u8(s, 95, o)
+    o = o + 1
+    mem.write_u8(s, 195, o)
+    o = o + 1
+    return s
+}
+
+func pe_make_exit_stub(ctx: int) -> int {
+    s := mem.alloc(64)
+    o := 0
+    // mov eax, ecx
+    mem.write_u8(s, 137, o)
+    mem.write_u8(s, 200, o + 1)
+    o = o + 2
+    // mov rsi, imm64 ctx
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 190, o + 1)
+    o = o + 2
+    mem.write_u64(s, ctx, o)
+    o = o + 8
+    // mov rsp, [rsi + 48]
+    o = pe_emit_bytes(s, o, 72, 139, 102, 48)
+    // mov rbx, [rsi + 0]
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 139, o + 1)
+    mem.write_u8(s, 30, o + 2)
+    o = o + 3
+    // mov rbp, [rsi + 8]
+    o = pe_emit_bytes(s, o, 72, 139, 110, 8)
+    // mov r12..r15
+    o = pe_emit_bytes(s, o, 76, 139, 102, 16)
+    o = pe_emit_bytes(s, o, 76, 139, 110, 24)
+    o = pe_emit_bytes(s, o, 76, 139, 118, 32)
+    o = pe_emit_bytes(s, o, 76, 139, 126, 40)
+    // ret
+    mem.write_u8(s, 195, o)
+    return s
+}
+
+func pe_make_entry_trampoline(ctx: int) -> int {
+    // SysV: rdi = entry_va, rsi = ctx, rdx = exe_stack_top
+    s := mem.alloc(96)
+    o := 0
+    // Save callee-saved + rsp into [rsi + ...]
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 30, o + 2)
+    o = o + 3
+    o = pe_emit_bytes(s, o, 72, 137, 110, 8)
+    o = pe_emit_bytes(s, o, 76, 137, 102, 16)
+    o = pe_emit_bytes(s, o, 76, 137, 110, 24)
+    o = pe_emit_bytes(s, o, 76, 137, 118, 32)
+    o = pe_emit_bytes(s, o, 76, 137, 126, 40)
+    o = pe_emit_bytes(s, o, 72, 137, 102, 48)
+    // mov rsp, rdx; sub rsp, 32; call rdi
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 137, o + 1)
+    mem.write_u8(s, 212, o + 2)
+    o = o + 3
+    o = pe_emit_bytes(s, o, 72, 131, 236, 32)
+    mem.write_u8(s, 255, o)
+    mem.write_u8(s, 215, o + 1)
+    o = o + 2
+    // Normal return: restore ctx and ret
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 190, o + 1)
+    o = o + 2
+    mem.write_u64(s, ctx, o)
+    o = o + 8
+    o = pe_emit_bytes(s, o, 72, 139, 102, 48)
+    mem.write_u8(s, 72, o)
+    mem.write_u8(s, 139, o + 1)
+    mem.write_u8(s, 30, o + 2)
+    o = o + 3
+    o = pe_emit_bytes(s, o, 72, 139, 110, 8)
+    o = pe_emit_bytes(s, o, 76, 139, 102, 16)
+    o = pe_emit_bytes(s, o, 76, 139, 110, 24)
+    o = pe_emit_bytes(s, o, 76, 139, 118, 32)
+    o = pe_emit_bytes(s, o, 76, 139, 126, 40)
+    mem.write_u8(s, 195, o)
+    return s
+}
+
+func pe_init() {
+    g_pe_ctx = mem.alloc(64)
+    bits_mem_zero(g_pe_ctx, 64)
+    g_pe_cmdline = mem.alloc(256)
+    bits_mem_zero(g_pe_cmdline, 256)
+    g_pe_handles = mem.alloc(8 * 64)
+    bits_mem_zero(g_pe_handles, 8 * 64)
+
+    g_pe_thunk_exit = pe_make_exit_stub(g_pe_ctx)
+    g_pe_trampoline = pe_make_entry_trampoline(g_pe_ctx)
+
+    fn_stdh := pe_api_get_std_handle
+    fn_write := pe_api_write_file
+    fn_read := pe_api_read_file
+    fn_create := pe_api_create_file
+    fn_close := pe_api_close_handle
+    fn_fsize := pe_api_get_file_size
+    fn_fattr := pe_api_get_file_attrs
+    fn_fseek := pe_api_set_file_ptr
+    fn_cmdl := pe_api_get_cmdline
+    fn_tick := pe_api_get_tick
+    fn_sleep := pe_api_sleep
+    fn_valloc := pe_api_valloc
+    fn_heap := pe_api_get_heap
+    fn_halloc := pe_api_heap_alloc
+    fn_hfree := pe_api_heap_free
+
+    g_pe_thunk_stdh = pe_make_bridge(fn_stdh)
+    g_pe_thunk_write = pe_make_bridge(fn_write)
+    g_pe_thunk_read = pe_make_bridge(fn_read)
+    g_pe_thunk_create = pe_make_bridge(fn_create)
+    g_pe_thunk_close = pe_make_bridge(fn_close)
+    g_pe_thunk_fsize = pe_make_bridge(fn_fsize)
+    g_pe_thunk_fattr = pe_make_bridge(fn_fattr)
+    g_pe_thunk_fseek = pe_make_bridge(fn_fseek)
+    g_pe_thunk_cmdl = pe_make_bridge(fn_cmdl)
+    g_pe_thunk_tick = pe_make_bridge(fn_tick)
+    g_pe_thunk_sleep = pe_make_bridge(fn_sleep)
+    g_pe_thunk_valloc = pe_make_bridge(fn_valloc)
+    g_pe_thunk_heap = pe_make_bridge(fn_heap)
+    g_pe_thunk_halloc = pe_make_bridge(fn_halloc)
+    g_pe_thunk_hfree = pe_make_bridge(fn_hfree)
+}
+
+func pe_resolve_import(name: string) -> int {
+    if name == "ExitProcess" { return g_pe_thunk_exit }
+    if name == "GetStdHandle" { return g_pe_thunk_stdh }
+    if name == "WriteFile" { return g_pe_thunk_write }
+    if name == "ReadFile" { return g_pe_thunk_read }
+    if name == "CreateFileA" { return g_pe_thunk_create }
+    if name == "CloseHandle" { return g_pe_thunk_close }
+    if name == "GetFileSizeEx" { return g_pe_thunk_fsize }
+    if name == "GetFileAttributesA" { return g_pe_thunk_fattr }
+    if name == "SetFilePointerEx" { return g_pe_thunk_fseek }
+    if name == "GetCommandLineA" { return g_pe_thunk_cmdl }
+    if name == "GetTickCount64" { return g_pe_thunk_tick }
+    if name == "Sleep" { return g_pe_thunk_sleep }
+    if name == "VirtualAlloc" { return g_pe_thunk_valloc }
+    if name == "GetProcessHeap" { return g_pe_thunk_heap }
+    if name == "HeapAlloc" { return g_pe_thunk_halloc }
+    if name == "HeapFree" { return g_pe_thunk_hfree }
+    return 0
+}
+
+func pe_exec_file(path: string, cmdline: string) -> int {
+    fsize := fs_get_size(path)
+    if fsize < 256 {
+        con_println_err("exec: file not found or too small: " + path)
+        return -1
+    }
+    raw := mem.alloc(fsize + 16)
+    got := fs_read_bytes(path, raw, fsize)
+    if got < 256 {
+        mem.free(raw)
+        con_println_err("exec: failed to read " + path)
+        return -1
+    }
+
+    // Check DOS header 'MZ' (0x5A4D)
+    if mem.read_u16(raw, 0) != 23117 {
+        mem.free(raw)
+        con_println_err("exec: not a valid MZ executable.")
+        return -1
+    }
+    lfanew := mem.read_u32(raw, 60)
+    if lfanew + 264 > got {
+        mem.free(raw)
+        con_println_err("exec: invalid PE header offset.")
+        return -1
+    }
+    // Check 'PE\0\0' (0x00004550)
+    if mem.read_u32(raw, lfanew) != 17744 {
+        mem.free(raw)
+        con_println_err("exec: missing PE signature.")
+        return -1
+    }
+    // Check Machine == 0x8664 (AMD64)
+    mach := mem.read_u16(raw, lfanew + 4)
+    if mach != 34404 {
+        mem.free(raw)
+        con_println_err("exec: unsupported PE architecture (need x86_64).")
+        return -1
+    }
+    nsecs := mem.read_u16(raw, lfanew + 6)
+    opt_sz := mem.read_u16(raw, lfanew + 20)
+    opt := lfanew + 24
+    // Check PE32+ Magic == 0x020B
+    if mem.read_u16(raw, opt) != 523 {
+        mem.free(raw)
+        con_println_err("exec: not a 64-bit PE32+ executable.")
+        return -1
+    }
+
+    entry_rva := mem.read_u32(raw, opt + 16)
+    img_size := mem.read_u32(raw, opt + 56)
+    hdr_size := mem.read_u32(raw, opt + 60)
+    // Cap virtual image size cleanly to 24 MiB
+    if img_size <= 0 or img_size > 25165824 {
+        mem.free(raw)
+        con_println_err("exec: PE SizeOfImage out of range: " + string(img_size))
+        return -1
+    }
+
+    // Import Directory at opt + 112 + 8 = opt + 120
+    imp_rva := mem.read_u32(raw, opt + 120)
+
+    // Allocate aligned image memory + 64 KiB exe stack
+    raw_img := mem.alloc(img_size + 4096)
+    img_base := ((raw_img + 4095) / 4096) * 4096
+    bits_mem_zero(img_base, img_size)
+
+    // Copy headers
+    if hdr_size > got { hdr_size = got }
+    bits_mem_copy(img_base, raw, hdr_size)
+
+    // Map sections
+    sec_off := opt + opt_sz
+    si := 0
+    while si < nsecs {
+        sh := raw + sec_off + si * 40
+        vaddr := mem.read_u32(sh, 12)
+        raw_sz := mem.read_u32(sh, 16)
+        raw_ptr := mem.read_u32(sh, 20)
+        if raw_sz > 0 and raw_ptr + raw_sz <= got and vaddr + raw_sz <= img_size {
+            bits_mem_copy(img_base + vaddr, raw + raw_ptr, raw_sz)
+        }
+        si = si + 1
+    }
+    mem.free(raw)
+
+    // Resolve Import Directory Table
+    if imp_rva != 0 and imp_rva + 20 <= img_size {
+        idt := img_base + imp_rva
+        while mem.read_u32(idt, 12) != 0 {
+            ilt_rva := mem.read_u32(idt, 0)
+            iat_rva := mem.read_u32(idt, 16)
+            if ilt_rva == 0 { ilt_rva = iat_rva }
+            idx := 0
+            while iat_rva + idx * 8 + 8 <= img_size {
+                ilt_val := mem.read_u64(img_base + ilt_rva, idx * 8)
+                if ilt_val == 0 { break }
+                if bits_test(ilt_val, 63) == 0 {
+                    hint_rva := ilt_val % 4294967296
+                    if hint_rva + 3 < img_size {
+                        fn_name := bits_read_cstr(img_base + hint_rva, 2, 64)
+                        thunk := pe_resolve_import(fn_name)
+                        if thunk == 0 {
+                            con_println_err("exec: unresolved import: " + fn_name)
+                            mem.free(raw_img)
+                            return -1
+                        }
+                        mem.write_u64(img_base + iat_rva, thunk, idx * 8)
+                    }
+                }
+                idx = idx + 1
+            }
+            idt = idt + 20
+        }
+    }
+
+    // Setup command line & handles
+    bits_write_str(g_pe_cmdline, 0, cmdline, 256)
+    bits_mem_zero(g_pe_handles, 8 * 64)
+
+    exe_stack := mem.alloc(65536)
+    exe_stack_top := ((exe_stack + 65536) / 16) * 16 - 16
+
+    tramp := g_pe_trampoline
+    entry_va := img_base + entry_rva
+    pid := proc_register_exe(path, img_size + 65536)
+    exit_code := 0 + tramp(entry_va, g_pe_ctx, exe_stack_top)
+    proc_finish_exe(pid)
+
+    mem.free(exe_stack)
+    mem.free(raw_img)
+    return exit_code
+}

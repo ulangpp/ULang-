@@ -1,7 +1,7 @@
 EXITCODE: 0
 --- STDOUT ---
 ==================================================
-🚀 PAWL FULL CAPABILITIES & SECURITY AUDIT TEST
+🚀 ULANG++ FULL CAPABILITIES & SECURITY AUDIT TEST
 ==================================================
 
 [1] Проверка логирования ошибок доступа и аудита безопасности:
@@ -38,5 +38,5 @@ Softmax вероятности: tensor([0.09003057317038046, 0.24472847105479764
 
 --- STDERR ---
 2026-11-25 03:43:57 [ERROR] [SECURITY_AUDIT] Access denied: read_file on "C:\\Windows\\System32\\config\\SAM" (user=geekom, admin=false) err=Access is denied (insufficient privileges) category=ACCESS_DENIED op=read_file resource=C:\Windows\System32\config\SAM user=geekom is_admin=false
-2026-11-25 03:43:57 [ERROR] [AUDIT] SECURITY:ELEVATION_ATTEMPT on "C:\\Windows\\System32\\cmd.exe" -> denied resource=C:\Windows\System32\cmd.exe status=denied user=pawl_user admin=false code=403 category=SECURITY action=ELEVATION_ATTEMPT
+2026-11-25 03:43:57 [ERROR] [AUDIT] SECURITY:ELEVATION_ATTEMPT on "C:\\Windows\\System32\\cmd.exe" -> denied resource=C:\Windows\System32\cmd.exe status=denied user=ulang++_user admin=false code=403 category=SECURITY action=ELEVATION_ATTEMPT
 

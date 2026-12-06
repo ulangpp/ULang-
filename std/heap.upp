@@ -1,15 +1,17 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/heap.al - Binary Min-Heap / Priority Queue for OS Scheduler
+// std/heap.upp - Binary Min-Heap / Priority Queue
 
 struct Heap {
+    data: list[int]
     size: int
     capacity: int
 }
 
 pub func new_heap(capacity: int) -> Heap {
-    return Heap(0, capacity)
+    d: list[int] = []
+    return Heap(d, 0, capacity)
 }
 
 pub func parent(i: int) -> int {
@@ -22,4 +24,61 @@ pub func left_child(i: int) -> int {
 
 pub func right_child(i: int) -> int {
     return 2 * i + 2
+}
+
+pub func is_empty(h: Heap) -> bool {
+    return h.size == 0
+}
+
+pub func peek(h: Heap) -> int {
+    if h.size == 0 { return 0 }
+    return h.data[0]
+}
+
+pub func push_val(h: Heap, val: int) -> bool {
+    if h.capacity > 0 and h.size >= h.capacity {
+        return false
+    }
+    if h.size < len(h.data) {
+        h.data[h.size] = val
+    } else {
+        push(h.data, val)
+    }
+    idx := h.size
+    h.size = h.size + 1
+    while idx > 0 {
+        p := parent(idx)
+        if h.data[idx] < h.data[p] {
+            tmp := h.data[idx]
+            h.data[idx] = h.data[p]
+            h.data[p] = tmp
+            idx = p
+        } else {
+            break
+        }
+    }
+    return true
+}
+
+pub func pop_val(h: Heap) -> int {
+    if h.size == 0 { return 0 }
+    root := h.data[0]
+    h.size = h.size - 1
+    if h.size > 0 {
+        h.data[0] = h.data[h.size]
+        idx := 0
+        loop {
+            l := left_child(idx)
+            r := right_child(idx)
+            smallest := idx
+            if l < h.size and h.data[l] < h.data[smallest] { smallest = l }
+            if r < h.size and h.data[r] < h.data[smallest] { smallest = r }
+            if smallest == idx { break }
+            tmp := h.data[idx]
+            h.data[idx] = h.data[smallest]
+            h.data[smallest] = tmp
+            idx = smallest
+        }
+    }
+    return root
 }

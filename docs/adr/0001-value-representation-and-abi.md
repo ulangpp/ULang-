@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-25
-- Deciders: Pawl native migration
+- Deciders: ULang++ native migration
 
 ## Context
 
@@ -59,7 +59,7 @@ inline tagging but are not used in v1.
 
 ### ABI
 
-- Every Pawl value is passed as two 8-byte words.
+- Every ULang++ value is passed as two 8-byte words.
 - x86-64 SysV: first six integer-class argument slots in `rdi, rsi, rdx, rcx,
   r8, r9`; a 16-byte value consumes two consecutive slots (a value never
   straddles the register/stack boundary). Return in `rax:rdx`; a second return

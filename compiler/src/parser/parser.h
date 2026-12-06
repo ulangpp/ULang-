@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
@@ -16,7 +16,7 @@
 
 namespace ulang::parser {
 
-// Precedence levels for Pawl expressions (from lowest to highest).
+// Precedence levels for ULang++ expressions (from lowest to highest).
 enum Precedence {
     LOWEST = 1,
     STREAM,      // >> >! >>> << ?>> ?>>> &>> &&>>

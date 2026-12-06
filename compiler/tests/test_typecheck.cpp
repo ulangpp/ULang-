@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
 // Port of pkg/typecheck/typecheck_test.go to C++.
@@ -96,4 +96,87 @@ MT_TEST(typecheck, undefined_variable_detected) {
         "println(unknown_var)\n";
     auto errs = check(src);
     MT_CHECK(errs.size() > 0u);
+}
+
+MT_TEST(typecheck, call_argument_types_and_zero_arg_checked) {
+    MT_CHECK(check("func f(x: int) -> int { return x }\n y := f(\"bad\")\n").size() > 0u);
+    MT_CHECK(check("func g() {}\ng(1)\n").size() > 0u);
+    MT_CHECK_EQ(check("func f(x: int) -> int { return x }\n y: int = f(42)\n").size(), 0u);
+}
+
+MT_TEST(typecheck, overloads_and_generics_resolved) {
+    const std::string okSrc =
+        "func twice(a: int) -> int { return a + a }\n"
+        "func twice(a: float) -> float { return a + a }\n"
+        "func id[T](x: T) -> T { return x }\n"
+        "a: int = twice(3)\n"
+        "b: float = twice(1.5)\n"
+        "c: string = id(\"ok\")\n";
+    MT_CHECK_EQ(check(okSrc).size(), 0u);
+
+    const std::string badOverload =
+        "func twice(a: int) -> int { return a + a }\n"
+        "func twice(a: float) -> float { return a + a }\n"
+        "twice(\"nope\")\n";
+    MT_CHECK(check(badOverload).size() > 0u);
+
+    const std::string badGeneric =
+        "func pair[T](a: T, b: T) -> T { return a }\n"
+        "pair(1, \"two\")\n";
+    MT_CHECK(check(badGeneric).size() > 0u);
+}
+
+MT_TEST(typecheck, struct_constructor_and_destructor_checked) {
+    const std::string okSrc =
+        "struct Vec { x: int\n y: int }\n"
+        "func ~Vec(self: Vec) {}\n"
+        "v: Vec = Vec(1, 2)\n";
+    MT_CHECK_EQ(check(okSrc).size(), 0u);
+
+    MT_CHECK(check("struct Vec { x: int\n y: int }\n v := Vec(1)\n").size() > 0u);
+    MT_CHECK(check("struct Vec { x: int\n y: int }\n v := Vec(1, \"two\")\n").size() > 0u);
+}
+
+MT_TEST(typecheck, control_flow_and_return_checked) {
+    MT_CHECK(check("break\n").size() > 0u);
+    MT_CHECK(check("continue\n").size() > 0u);
+    MT_CHECK(check("return 1\n").size() > 0u);
+    MT_CHECK(check("func f() { return 1 }\n").size() > 0u);
+    MT_CHECK(check("func f() -> int { return }\n").size() > 0u);
+    MT_CHECK(check("for x in 42 { println(x) }\n").size() > 0u);
+    MT_CHECK_EQ(check("loop { break }\n").size(), 0u);
+}
+
+MT_TEST(typecheck, match_and_operators_checked) {
+    MT_CHECK(check("match 1 {\n case \"a\" { println(\"no\") }\n}\n").size() > 0u);
+    MT_CHECK_EQ(check("match 1 {\n case 1 { println(\"one\") }\n else { println(\"other\") }\n}\n").size(), 0u);
+    MT_CHECK(check("x := \"a\" * 2\n").size() > 0u);
+    MT_CHECK(check("x := 1 and 2\n").size() > 0u);
+    MT_CHECK(check("(1 + 2) = 3\n").size() > 0u);
+}
+
+MT_TEST(typecheck, null_narrowing_and_typed_catch) {
+    const std::string okSrc =
+        "struct MyErr { code: int }\n"
+        "x: string | null = \"hi\"\n"
+        "if x != null {\n"
+        "    s: string = x\n"
+        "    println(s)\n"
+        "}\n"
+        "try {\n"
+        "    throw MyErr(1)\n"
+        "} catch (e: MyErr) {\n"
+        "    c: int = e.code\n"
+        "}\n";
+    MT_CHECK_EQ(check(okSrc).size(), 0u);
+}
+
+MT_TEST(typecheck, nested_generics_and_module_scope) {
+    const std::string nestedSrc =
+        "func flatten(rows: list[list[string]]) -> list[map[string, string]] {\n"
+        "    out: list[map[string, string]] = []\n"
+        "    return out\n"
+        "}\n"
+        "d: int = __native_chdir(\".\")\n";
+    MT_CHECK_EQ(check(nestedSrc).size(), 0u);
 }

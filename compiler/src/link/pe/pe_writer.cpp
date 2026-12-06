@@ -1,14 +1,16 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "link/pe/pe_writer.h"
 #include "link/heap_helpers.h"
+#include "link/x64_helpers.h"
 #include <fstream>
 #include <vector>
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
 #include <map>
+#include <unordered_map>
 
 namespace ulang::link::pe {
 
@@ -242,14 +244,108 @@ std::vector<uint8_t> emitStrToIntHelper(uint32_t myOff, uint32_t constRVA) {
 
 } // namespace
 
-bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& outputPath, bool noConsole) {
+namespace {
+
+bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
+                const std::string& outputPath,
+                bool noConsole,
+                bool isDll,
+                const std::string& dllFileName,
+                const std::vector<DLLExport>& exports,
+                const std::string& metadataText) {
     constexpr uint32_t peFileAlign = 0x200;
     constexpr uint32_t peSectAlign = 0x1000;
-    constexpr uint64_t imageBase = 0x140000000ULL;
+    const uint64_t imageBase = isDll ? 0x180000000ULL : 0x140000000ULL;
 
-    std::vector<std::string> imports = {
-        "ExitProcess", "GetStdHandle", "WriteFile"
+    struct DllGroup {
+        std::string name;
+        std::vector<std::string> funcs;
+        uint32_t iatOffset{0};
+        uint32_t iltOffset{0};
+        uint32_t nameOffset{0};
+        std::vector<uint32_t> hintOffsets;
     };
+
+    std::vector<DllGroup> dllGroups;
+    DllGroup k32Group;
+    k32Group.name = "KERNEL32.dll";
+    k32Group.funcs = {
+        "ExitProcess", "GetStdHandle", "WriteFile",
+        "CreateFileA", "ReadFile", "CloseHandle",
+        "GetFileSizeEx", "GetFileAttributesA", "SetFilePointerEx",
+        "GetCommandLineA",
+        "GetSystemTimeAsFileTime", "Sleep", "GetCurrentProcessId",
+        "LoadLibraryA", "GetProcAddress", "FreeLibrary",
+        "VirtualAlloc", "VirtualFree",
+        "DeleteFileA", "CreateDirectoryA",
+        "GetCurrentDirectoryA", "SetCurrentDirectoryA",
+        "GetEnvironmentVariableA", "SetEnvironmentVariableA"
+    };
+    dllGroups.push_back(std::move(k32Group));
+
+    // Group any external DLL imports referenced by callFixups
+    std::unordered_map<std::string, ir::ExternImport> extMap;
+    for (const auto& imp : art.externImports) {
+        extMap[imp.symbolName] = imp;
+    }
+    std::map<std::string, std::vector<std::string>> extByDll;
+    for (const auto& fix : art.callFixups) {
+        auto it = extMap.find(fix.funcName);
+        if (it != extMap.end()) {
+            auto& vec = extByDll[it->second.dllName];
+            if (std::find(vec.begin(), vec.end(), it->second.exportName) == vec.end()) {
+                vec.push_back(it->second.exportName);
+            }
+        }
+    }
+    for (auto& [dName, fList] : extByDll) {
+        DllGroup grp;
+        grp.name = dName;
+        grp.funcs = std::move(fList);
+        dllGroups.push_back(std::move(grp));
+    }
+
+    // Compute multi-DLL IAT / IDT / ILT / Hint layout inside .rdata
+    uint32_t curOffset = 0;
+    for (auto& grp : dllGroups) {
+        grp.iatOffset = curOffset;
+        curOffset += static_cast<uint32_t>(grp.funcs.size() + 1) * 8;
+    }
+    uint32_t iatSize = curOffset;
+    uint32_t idtOffset = iatSize;
+    uint32_t idtSize = static_cast<uint32_t>(dllGroups.size() + 1) * 20;
+    curOffset = alignUp(idtOffset + idtSize, 8);
+    for (auto& grp : dllGroups) {
+        grp.iltOffset = curOffset;
+        curOffset += static_cast<uint32_t>(grp.funcs.size() + 1) * 8;
+    }
+    for (auto& grp : dllGroups) {
+        grp.nameOffset = curOffset;
+        curOffset += static_cast<uint32_t>(grp.name.size()) + 1;
+    }
+    if (curOffset % 2 != 0) curOffset++;
+    for (auto& grp : dllGroups) {
+        for (const auto& fn : grp.funcs) {
+            grp.hintOffsets.push_back(curOffset);
+            curOffset += 2 + static_cast<uint32_t>(fn.size()) + 1;
+            if (curOffset % 2 != 0) curOffset++;
+        }
+    }
+    uint32_t hdrArea = alignUp(curOffset, 16);
+
+    // Prepare sorted valid exports for DLL
+    std::vector<DLLExport> validExports;
+    if (isDll) {
+        for (const auto& ex : exports) {
+            if (art.functionRVAs.count(ex.irFuncName)) {
+                validExports.push_back(ex);
+            }
+        }
+        std::sort(validExports.begin(), validExports.end(),
+                  [](const DLLExport& a, const DLLExport& b) {
+                      return a.exportName < b.exportName;
+                  });
+    }
 
     std::vector<uint8_t> rdata;
     // Newline bytes "\r\n\0\0\0\0\0\0"
@@ -257,94 +353,137 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
     while (rdata.size() < 8) rdata.push_back(0);
     rdata.insert(rdata.end(), art.readOnlyData.begin(), art.readOnlyData.end());
 
-    // Compute IAT layout
-    uint32_t nImports = static_cast<uint32_t>(imports.size());
-    uint32_t iatSize = (nImports + 1) * 8;
-    uint32_t idtOffset = iatSize;
-    uint32_t idtSize = 40; // 20 bytes KERNEL32, 20 bytes null terminator
-    uint32_t iltOffset = alignUp(idtOffset + idtSize, 8);
-    uint32_t iltSize = (nImports + 1) * 8;
-    uint32_t dllNameOffset = iltOffset + iltSize;
-    const std::string dllName = "KERNEL32.dll";
-    uint32_t dllNameSize = static_cast<uint32_t>(dllName.size()) + 1;
-    uint32_t hintOffset = dllNameOffset + dllNameSize;
-    if (hintOffset % 2 != 0) hintOffset++;
-
-    std::vector<uint32_t> hintOffsets;
-    uint32_t curHint = hintOffset;
-    for (const auto& fn : imports) {
-        hintOffsets.push_back(curHint);
-        curHint += 2 + static_cast<uint32_t>(fn.size()) + 1;
-        if (curHint % 2 != 0) curHint++;
+    // Reserve exact export directory size at the end of rdata (if DLL with exports)
+    uint32_t exportDirOffsetInRdata = 0;
+    uint32_t exportDirSize = 0;
+    if (isDll && !validExports.empty()) {
+        while (rdata.size() % 4 != 0) rdata.push_back(0);
+        exportDirOffsetInRdata = static_cast<uint32_t>(rdata.size());
+        uint32_t nExp = static_cast<uint32_t>(validExports.size());
+        uint32_t sz = 40 + nExp * 4 + nExp * 4 + nExp * 2 + static_cast<uint32_t>(dllFileName.size() + 1);
+        for (const auto& ex : validExports) {
+            sz += static_cast<uint32_t>(ex.exportName.size() + 1);
+        }
+        exportDirSize = sz;
+        rdata.resize(rdata.size() + sz, 0);
     }
-    uint32_t hdrArea = alignUp(curHint, 16);
 
     uint32_t textRVA = 0x1000;
-    // .text grows with the user program and the embedded runtime helpers, so
-    // reserve a virtual window before .rdata. RIP-relative references inside
-    // the runtime are patched while .text is emitted, before its final size is
-    // known; a fixed window keeps the layout deterministic and avoids
-    // overlapping .rdata for larger programs.
     constexpr uint32_t textVirtReserve = 0x100000;
     uint32_t rdataRVA = textRVA + textVirtReserve;
     uint32_t constRVA = rdataRVA + hdrArea;
-    uint32_t dataRVA = rdataRVA + alignUp(hdrArea + static_cast<uint32_t>(rdata.size()), peSectAlign);
+    uint32_t nextRVA = rdataRVA + alignUp(hdrArea + static_cast<uint32_t>(rdata.size()), peSectAlign);
+
     const bool hasData = !art.globals.empty();
     const uint32_t dataSize = static_cast<uint32_t>(art.globals.size() * 8);
-    uint32_t bssRVA = dataRVA + (hasData ? alignUp(dataSize, peSectAlign) : 0);
+    uint32_t dataRVA = nextRVA;
+    if (hasData) {
+        nextRVA += alignUp(dataSize, peSectAlign);
+    }
+
+    const bool hasMeta = isDll && !metadataText.empty();
+    uint32_t metaRVA = nextRVA;
+    if (hasMeta) {
+        nextRVA += alignUp(static_cast<uint32_t>(metadataText.size()), peSectAlign);
+    }
+
+    uint32_t relocRVA = nextRVA;
+    if (isDll) {
+        nextRVA += peSectAlign;
+    }
+
+    uint32_t bssRVA = nextRVA;
     uint32_t hStdoutRVA = bssRVA;
     uint32_t allocPtrRVA = bssRVA + 8;
-    uint32_t freeHeadRVA = bssRVA + 16;
 
     std::map<std::string, uint32_t> iatMap;
-    for (size_t i = 0; i < imports.size(); ++i) {
-        iatMap[imports[i]] = rdataRVA + static_cast<uint32_t>(i * 8);
+    for (size_t i = 0; i < dllGroups[0].funcs.size(); ++i) {
+        iatMap[dllGroups[0].funcs[i]] = rdataRVA + dllGroups[0].iatOffset + static_cast<uint32_t>(i * 8);
+    }
+    std::unordered_map<std::string, uint32_t> extIatMap;
+    for (size_t g = 1; g < dllGroups.size(); ++g) {
+        for (size_t i = 0; i < dllGroups[g].funcs.size(); ++i) {
+            std::string key = dllGroups[g].name + ":" + dllGroups[g].funcs[i];
+            extIatMap[key] = rdataRVA + dllGroups[g].iatOffset + static_cast<uint32_t>(i * 8);
+        }
     }
 
     std::vector<uint8_t> text;
 
-    // 1. _start
-    // sub rsp, 56
-    text.insert(text.end(), {0x48, 0x83, 0xEC, 0x38});
-    // mov ecx, -11 (STD_OUTPUT_HANDLE)
-    text.insert(text.end(), {0xB9, 0xF5, 0xFF, 0xFF, 0xFF});
-    // call [rip + disp(GetStdHandle)]
-    uint32_t curPos = textRVA + static_cast<uint32_t>(text.size()) + 6;
-    int32_t dispGetStd = static_cast<int32_t>(iatMap["GetStdHandle"]) - static_cast<int32_t>(curPos);
-    text.insert(text.end(), {0xFF, 0x15});
-    put32(text, static_cast<uint32_t>(dispGetStd));
+    // 1. _start (EXE) or DllMain (DLL)
+    size_t callMainPatch = 0;
+    uint32_t curPos = 0;
+    if (isDll) {
+        // BOOL WINAPI DllMain(hinstDLL [RCX], fdwReason [RDX], lpvReserved [R8])
+        text.insert(text.end(), {0x83, 0xFA, 0x01}); // cmp edx, 1 (DLL_PROCESS_ATTACH)
+        text.push_back(0x75);                        // jne .Lret_true
+        size_t jSkipInit = text.size();
+        text.push_back(0);
+        text.insert(text.end(), {0x48, 0x83, 0xEC, 0x38}); // sub rsp, 56
+        text.insert(text.end(), {0xB9, 0xF5, 0xFF, 0xFF, 0xFF}); // mov ecx, -11
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 6;
+        int32_t dispGetStd = static_cast<int32_t>(iatMap["GetStdHandle"]) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0xFF, 0x15});
+        put32(text, static_cast<uint32_t>(dispGetStd));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispH = static_cast<int32_t>(hStdoutRVA) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispH));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispAllocInit = static_cast<int32_t>(bssRVA + 0x10000) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x8D, 0x05});
+        put32(text, static_cast<uint32_t>(dispAllocInit));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispAllocPtr = static_cast<int32_t>(allocPtrRVA) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispAllocPtr));
+        text.insert(text.end(), {0x48, 0x83, 0xC4, 0x38}); // add rsp, 56
+        text[jSkipInit] = static_cast<uint8_t>(text.size() - (jSkipInit + 1));
+        text.insert(text.end(), {0xB8, 0x01, 0x00, 0x00, 0x00}); // mov eax, 1 (TRUE)
+        text.push_back(0xC3); // ret
+    } else {
+        // sub rsp, 56
+        text.insert(text.end(), {0x48, 0x83, 0xEC, 0x38});
+        // mov ecx, -11 (STD_OUTPUT_HANDLE)
+        text.insert(text.end(), {0xB9, 0xF5, 0xFF, 0xFF, 0xFF});
+        // call [rip + disp(GetStdHandle)]
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 6;
+        int32_t dispGetStd = static_cast<int32_t>(iatMap["GetStdHandle"]) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0xFF, 0x15});
+        put32(text, static_cast<uint32_t>(dispGetStd));
 
-    // mov [rip + disp(hStdoutRVA)], rax
-    curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
-    int32_t dispH = static_cast<int32_t>(hStdoutRVA) - static_cast<int32_t>(curPos);
-    text.insert(text.end(), {0x48, 0x89, 0x05});
-    put32(text, static_cast<uint32_t>(dispH));
+        // mov [rip + disp(hStdoutRVA)], rax
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispH = static_cast<int32_t>(hStdoutRVA) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispH));
 
-    // allocPtr = bssRVA + 0x10000
-    curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
-    int32_t dispAllocInit = static_cast<int32_t>(bssRVA + 0x10000) - static_cast<int32_t>(curPos);
-    text.insert(text.end(), {0x48, 0x8D, 0x05});
-    put32(text, static_cast<uint32_t>(dispAllocInit));
-    curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
-    int32_t dispAllocPtr = static_cast<int32_t>(allocPtrRVA) - static_cast<int32_t>(curPos);
-    text.insert(text.end(), {0x48, 0x89, 0x05});
-    put32(text, static_cast<uint32_t>(dispAllocPtr));
+        // allocPtr = bssRVA + 0x10000
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispAllocInit = static_cast<int32_t>(bssRVA + 0x10000) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x8D, 0x05});
+        put32(text, static_cast<uint32_t>(dispAllocInit));
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 7;
+        int32_t dispAllocPtr = static_cast<int32_t>(allocPtrRVA) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0x48, 0x89, 0x05});
+        put32(text, static_cast<uint32_t>(dispAllocPtr));
 
-    // xor r14, r14
-    text.insert(text.end(), {0x4D, 0x31, 0xF6});
+        // xor r14, r14
+        text.insert(text.end(), {0x4D, 0x31, 0xF6});
 
-    // call main (rel32)
-    text.push_back(0xE8);
-    size_t callMainPatch = text.size();
-    put32(text, 0);
+        // call main (rel32)
+        text.push_back(0xE8);
+        callMainPatch = text.size();
+        put32(text, 0);
 
-    // mov ecx, eax; call [rip + disp(ExitProcess)]
-    text.insert(text.end(), {0x89, 0xC1});
-    curPos = textRVA + static_cast<uint32_t>(text.size()) + 6;
-    int32_t dispExit = static_cast<int32_t>(iatMap["ExitProcess"]) - static_cast<int32_t>(curPos);
-    text.insert(text.end(), {0xFF, 0x15});
-    put32(text, static_cast<uint32_t>(dispExit));
-    text.push_back(0xF4); // hlt
+        // mov ecx, eax; call [rip + disp(ExitProcess)]
+        text.insert(text.end(), {0x89, 0xC1});
+        curPos = textRVA + static_cast<uint32_t>(text.size()) + 6;
+        int32_t dispExit = static_cast<int32_t>(iatMap["ExitProcess"]) - static_cast<int32_t>(curPos);
+        text.insert(text.end(), {0xFF, 0x15});
+        put32(text, static_cast<uint32_t>(dispExit));
+        text.push_back(0xF4); // hlt
+    }
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
@@ -498,15 +637,582 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
+    // 10. File I/O & CLI arguments (Windows KERNEL32)
+    x64::X64Asm a(text, textRVA);
+    auto emitHelperPrologue = [&]() {
+        // 7 pushes -> RSP % 16 == 0; sub rsp, 64 keeps 16-byte alignment + 32B shadow + args 5..7 + scratch
+        a.push(x64::X64Asm::RBX);
+        a.push(x64::X64Asm::RSI);
+        a.push(x64::X64Asm::RDI);
+        a.push(x64::X64Asm::R12);
+        a.push(x64::X64Asm::R13);
+        a.push(x64::X64Asm::R14);
+        a.push(x64::X64Asm::R15);
+        a.subRI(x64::X64Asm::RSP, 64);
+    };
+    auto emitHelperEpilogue = [&]() {
+        a.addRI(x64::X64Asm::RSP, 64);
+        a.pop(x64::X64Asm::R15);
+        a.pop(x64::X64Asm::R14);
+        a.pop(x64::X64Asm::R13);
+        a.pop(x64::X64Asm::R12);
+        a.pop(x64::X64Asm::RDI);
+        a.pop(x64::X64Asm::RSI);
+        a.pop(x64::X64Asm::RBX);
+        a.ret();
+    };
+
+    // ulang_file_exists(rcx = path) -> rax (0/1)
+    a.align16();
+    uint32_t fileExistsOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["GetFileAttributesA"]);
+    a.cmp32RI(x64::X64Asm::RAX, -1);
+    size_t feMissing = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t feDone = a.jmpPlaceholder();
+    a.patchRel32(feMissing, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(feDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_file_size(rcx = path) -> rax (size or -1)
+    a.align16();
+    uint32_t fileSizeOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.movImm32(x64::X64Asm::RDX, 0x80000000u); // GENERIC_READ
+    a.movImm32(x64::X64Asm::R8, 3);            // FILE_SHARE_READ | WRITE
+    a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 32, 3);    // OPEN_EXISTING
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 40, 0x80); // FILE_ATTRIBUTE_NORMAL
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 48, 0);
+    a.callRipMem(iatMap["CreateFileA"]);
+    a.cmpRI(x64::X64Asm::RAX, -1);
+    size_t fsFail = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RSP, 56);
+    a.callRipMem(iatMap["GetFileSizeEx"]);
+    a.movLoad(x64::X64Asm::R12, x64::X64Asm::RSP, 56);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.callRipMem(iatMap["CloseHandle"]);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::R12);
+    size_t fsDone = a.jmpPlaceholder();
+    a.patchRel32(fsFail, a.pos());
+    a.movImm64(x64::X64Asm::RAX, static_cast<uint64_t>(-1));
+    a.patchRel32(fsDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_read_file(rcx = path) -> rax (ulang string)
+    a.align16();
+    uint32_t readFileOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.movImm32(x64::X64Asm::RDX, 0x80000000u);
+    a.movImm32(x64::X64Asm::R8, 3);
+    a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 32, 3);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 40, 0x80);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 48, 0);
+    a.callRipMem(iatMap["CreateFileA"]);
+    a.cmpRI(x64::X64Asm::RAX, -1);
+    size_t rfEmpty = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);      // rbx = hFile
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RSP, 56);
+    a.callRipMem(iatMap["GetFileSizeEx"]);
+    a.movLoad(x64::X64Asm::R12, x64::X64Asm::RSP, 56); // r12 = size
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::R12, 9);
+    a.callTo(allocOff);
+    a.movRR(x64::X64Asm::R13, x64::X64Asm::RAX);      // r13 = str buf
+    a.movStore(x64::X64Asm::R13, 0, x64::X64Asm::R12);
+    a.xorRR(x64::X64Asm::R14, x64::X64Asm::R14);      // r14 = totalRead
+    size_t rfLoop = a.pos();
+    a.cmpRR(x64::X64Asm::R14, x64::X64Asm::R12);
+    size_t rfLoopDone = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::R13, 8);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::R14);
+    a.movRR(x64::X64Asm::R8, x64::X64Asm::R12);
+    a.subRR(x64::X64Asm::R8, x64::X64Asm::R14);
+    a.leaMem(x64::X64Asm::R9, x64::X64Asm::RSP, 56);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 56, 0);
+    a.movStoreImm64ToMem(x64::X64Asm::RSP, 32, 0);
+    a.callRipMem(iatMap["ReadFile"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t rfEof = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movLoad32(x64::X64Asm::RAX, x64::X64Asm::RSP, 56);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t rfEof2 = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRR(x64::X64Asm::R14, x64::X64Asm::RAX);
+    a.jmpTo(rfLoop);
+    a.patchRel32(rfLoopDone, a.pos());
+    a.patchRel32(rfEof, a.pos());
+    a.patchRel32(rfEof2, a.pos());
+    a.movStore(x64::X64Asm::R13, 0, x64::X64Asm::R14);
+    a.leaMem(x64::X64Asm::RAX, x64::X64Asm::R13, 8);
+    a.addRR(x64::X64Asm::RAX, x64::X64Asm::R14);
+    a.movStoreByteImm(x64::X64Asm::RAX, 0, 0);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.callRipMem(iatMap["CloseHandle"]);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::R13);
+    size_t rfDone = a.jmpPlaceholder();
+    a.patchRel32(rfEmpty, a.pos());
+    a.movImm32(x64::X64Asm::RCX, 16);
+    a.callTo(allocOff);
+    a.movStoreImm64ToMem(x64::X64Asm::RAX, 0, 0);
+    a.movStoreByteImm(x64::X64Asm::RAX, 8, 0);
+    a.patchRel32(rfDone, a.pos());
+    emitHelperEpilogue();
+
+    auto emitWinWriteOrAppend = [&](bool append) -> uint32_t {
+        a.align16();
+        uint32_t off = static_cast<uint32_t>(a.pos());
+        emitHelperPrologue();
+        a.movRR(x64::X64Asm::R12, x64::X64Asm::RCX); // path
+        a.movRR(x64::X64Asm::RCX, x64::X64Asm::RDX);
+        a.callTo(strPtrOff);
+        a.movRR(x64::X64Asm::R13, x64::X64Asm::RAX); // content ptr
+        a.movRR(x64::X64Asm::RCX, x64::X64Asm::R12);
+        a.callTo(strPtrOff);
+        a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+        a.movImm32(x64::X64Asm::RDX, 0x40000000u); // GENERIC_WRITE
+        a.xorRR(x64::X64Asm::R8, x64::X64Asm::R8);
+        a.xorRR(x64::X64Asm::R9, x64::X64Asm::R9);
+        a.movStoreImm64ToMem(x64::X64Asm::RSP, 32, append ? 4 : 2); // OPEN_ALWAYS / CREATE_ALWAYS
+        a.movStoreImm64ToMem(x64::X64Asm::RSP, 40, 0x80);
+        a.movStoreImm64ToMem(x64::X64Asm::RSP, 48, 0);
+        a.callRipMem(iatMap["CreateFileA"]);
+        a.cmpRI(x64::X64Asm::RAX, -1);
+        size_t failJ = a.jccPlaceholder(x64::X64Asm::CC_E);
+        a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);
+        if (append) {
+            a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+            a.xorRR(x64::X64Asm::RDX, x64::X64Asm::RDX);
+            a.xorRR(x64::X64Asm::R8, x64::X64Asm::R8);
+            a.movImm32(x64::X64Asm::R9, 2); // FILE_END
+            a.callRipMem(iatMap["SetFilePointerEx"]);
+        }
+        a.movLoad(x64::X64Asm::R14, x64::X64Asm::R13, 0); // len
+        a.xorRR(x64::X64Asm::R15, x64::X64Asm::R15);      // written
+        size_t wLoop = a.pos();
+        a.cmpRR(x64::X64Asm::R15, x64::X64Asm::R14);
+        size_t wDone = a.jccPlaceholder(x64::X64Asm::CC_AE);
+        a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+        a.leaMem(x64::X64Asm::RDX, x64::X64Asm::R13, 8);
+        a.addRR(x64::X64Asm::RDX, x64::X64Asm::R15);
+        a.movRR(x64::X64Asm::R8, x64::X64Asm::R14);
+        a.subRR(x64::X64Asm::R8, x64::X64Asm::R15);
+        a.leaMem(x64::X64Asm::R9, x64::X64Asm::RSP, 56);
+        a.movStoreImm64ToMem(x64::X64Asm::RSP, 56, 0);
+        a.movStoreImm64ToMem(x64::X64Asm::RSP, 32, 0);
+        a.callRipMem(iatMap["WriteFile"]);
+        a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+        size_t wErr = a.jccPlaceholder(x64::X64Asm::CC_E);
+        a.movLoad32(x64::X64Asm::RAX, x64::X64Asm::RSP, 56);
+        a.addRR(x64::X64Asm::R15, x64::X64Asm::RAX);
+        a.jmpTo(wLoop);
+        a.patchRel32(wDone, a.pos());
+        a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+        a.callRipMem(iatMap["CloseHandle"]);
+        a.movImm32(x64::X64Asm::RAX, 1);
+        size_t okJ = a.jmpPlaceholder();
+        a.patchRel32(wErr, a.pos());
+        a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+        a.callRipMem(iatMap["CloseHandle"]);
+        a.patchRel32(failJ, a.pos());
+        a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+        a.patchRel32(okJ, a.pos());
+        emitHelperEpilogue();
+        return off;
+    };
+    uint32_t writeFileOff = emitWinWriteOrAppend(false);
+    uint32_t appendFileOff = emitWinWriteOrAppend(true);
+
+    // ulang_get_args() -> rax (list[string])
+    a.align16();
+    uint32_t getArgsOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callRipMem(iatMap["GetCommandLineA"]);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX); // rbx = cmdLine
+    // Pass 1: count tokens in r12
+    a.xorRR(x64::X64Asm::R12, x64::X64Asm::R12);
+    a.movRR(x64::X64Asm::RSI, x64::X64Asm::RBX);
+    size_t p1Loop = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, 0);
+    size_t p1Done = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, ' ');
+    size_t p1Sp = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '\t');
+    size_t p1Tab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRI(x64::X64Asm::R12, 1);
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p1NotQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.addRI(x64::X64Asm::RSI, 1);
+    size_t p1QLoop = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, 0);
+    size_t p1QEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p1QClose = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p1QLoop);
+    a.patchRel32(p1QClose, a.pos());
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p1Loop);
+    a.patchRel32(p1QEnd, a.pos());
+    a.jmpTo(p1Done);
+    a.patchRel32(p1NotQ, a.pos());
+    size_t p1WLoop = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, 0);
+    size_t p1WEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, ' ');
+    size_t p1WSp = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '\t');
+    size_t p1WTab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p1WLoop);
+    a.patchRel32(p1Sp, a.pos());
+    a.patchRel32(p1Tab, a.pos());
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p1Loop);
+    a.patchRel32(p1WEnd, a.pos());
+    a.patchRel32(p1WSp, a.pos());
+    a.patchRel32(p1WTab, a.pos());
+    a.jmpTo(p1Loop);
+    a.patchRel32(p1Done, a.pos());
+
+    // cap = max(r12, 4) -> r13
+    a.movRR(x64::X64Asm::R13, x64::X64Asm::R12);
+    a.cmpRI(x64::X64Asm::R13, 4);
+    size_t capOk = a.jccPlaceholder(x64::X64Asm::CC_GE);
+    a.movImm32(x64::X64Asm::R13, 4);
+    a.patchRel32(capOk, a.pos());
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::R13);
+    a.shlRI(x64::X64Asm::RCX, 3);
+    a.callTo(allocOff);
+    a.movRR(x64::X64Asm::R14, x64::X64Asm::RAX); // r14 = data array
+    a.xorRR(x64::X64Asm::R15, x64::X64Asm::R15); // r15 = idx
+    a.movRR(x64::X64Asm::RSI, x64::X64Asm::RBX);
+
+    // Pass 2: extract tokens
+    size_t p2Loop = a.pos();
+    a.cmpRR(x64::X64Asm::R15, x64::X64Asm::R12);
+    size_t p2Done = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    size_t p2Skip = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, ' ');
+    size_t p2Sp = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '\t');
+    size_t p2Tab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    size_t p2Tok = a.jmpPlaceholder();
+    a.patchRel32(p2Sp, a.pos());
+    a.patchRel32(p2Tab, a.pos());
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p2Skip);
+    a.patchRel32(p2Tok, a.pos());
+
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p2NotQ = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.movRR(x64::X64Asm::RDI, x64::X64Asm::RSI); // start
+    size_t p2QLoop = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, 0);
+    size_t p2QEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p2QEnd2 = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p2QLoop);
+    a.patchRel32(p2QEnd, a.pos());
+    a.patchRel32(p2QEnd2, a.pos());
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RSI);
+    a.subRR(x64::X64Asm::RBX, x64::X64Asm::RDI); // rbx = tokLen
+    a.cmpRI(x64::X64Asm::RAX, '"');
+    size_t p2QNoAdv = a.jccPlaceholder(x64::X64Asm::CC_NE);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.patchRel32(p2QNoAdv, a.pos());
+    size_t p2AllocTok = a.jmpPlaceholder();
+
+    a.patchRel32(p2NotQ, a.pos());
+    a.movRR(x64::X64Asm::RDI, x64::X64Asm::RSI);
+    size_t p2WLoop = a.pos();
+    a.movzxByte(x64::X64Asm::RAX, x64::X64Asm::RSI, 0);
+    a.cmpRI(x64::X64Asm::RAX, 0);
+    size_t p2WEnd = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, ' ');
+    size_t p2WSp = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.cmpRI(x64::X64Asm::RAX, '\t');
+    size_t p2WTab = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.addRI(x64::X64Asm::RSI, 1);
+    a.jmpTo(p2WLoop);
+    a.patchRel32(p2WEnd, a.pos());
+    a.patchRel32(p2WSp, a.pos());
+    a.patchRel32(p2WTab, a.pos());
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RSI);
+    a.subRR(x64::X64Asm::RBX, x64::X64Asm::RDI);
+
+    a.patchRel32(p2AllocTok, a.pos());
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RBX, 9);
+    a.callTo(allocOff);
+    a.movStore(x64::X64Asm::RAX, 0, x64::X64Asm::RBX);
+    a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
+    size_t cpTokLoop = a.pos();
+    a.cmpRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    size_t cpTokDone = a.jccPlaceholder(x64::X64Asm::CC_AE);
+    a.movRR(x64::X64Asm::RDX, x64::X64Asm::RDI);
+    a.addRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.movzxByte(x64::X64Asm::RDX, x64::X64Asm::RDX, 0);
+    a.leaMem(x64::X64Asm::R8, x64::X64Asm::RAX, 8);
+    a.addRR(x64::X64Asm::R8, x64::X64Asm::RCX);
+    a.movStoreByte(x64::X64Asm::R8, 0, x64::X64Asm::RDX);
+    a.addRI(x64::X64Asm::RCX, 1);
+    a.jmpTo(cpTokLoop);
+    a.patchRel32(cpTokDone, a.pos());
+    a.leaMem(x64::X64Asm::R8, x64::X64Asm::RAX, 8);
+    a.addRR(x64::X64Asm::R8, x64::X64Asm::RBX);
+    a.movStoreByteImm(x64::X64Asm::R8, 0, 0);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::R15);
+    a.shlRI(x64::X64Asm::RCX, 3);
+    a.addRR(x64::X64Asm::RCX, x64::X64Asm::R14);
+    a.movStore(x64::X64Asm::RCX, 0, x64::X64Asm::RAX);
+    a.addRI(x64::X64Asm::R15, 1);
+    a.jmpTo(p2Loop);
+    a.patchRel32(p2Done, a.pos());
+
+    // Allocate list header {data, len, cap}
+    a.movImm32(x64::X64Asm::RCX, 24);
+    a.callTo(allocOff);
+    a.movStore(x64::X64Asm::RAX, 0, x64::X64Asm::R14);
+    a.movStore(x64::X64Asm::RAX, 8, x64::X64Asm::R12);
+    a.movStore(x64::X64Asm::RAX, 16, x64::X64Asm::R13);
+    emitHelperEpilogue();
+
+    // 11. OS / Time / DLL / Virtual Memory / Env helpers (Windows KERNEL32)
+    // ulang_time_ms() -> rax (Unix epoch ms)
+    a.align16();
+    uint32_t timeMsOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RSP, 48);
+    a.callRipMem(iatMap["GetSystemTimeAsFileTime"]);
+    a.movLoad(x64::X64Asm::RAX, x64::X64Asm::RSP, 48);
+    a.movImm64(x64::X64Asm::RCX, 116444736000000000ULL);
+    a.subRR(x64::X64Asm::RAX, x64::X64Asm::RCX);
+    a.xorRR(x64::X64Asm::RDX, x64::X64Asm::RDX);
+    a.movImm32(x64::X64Asm::RCX, 10000);
+    a.divR(x64::X64Asm::RCX);
+    emitHelperEpilogue();
+
+    // ulang_sleep_ms(rcx = ms) -> 0
+    a.align16();
+    uint32_t sleepMsOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callRipMem(iatMap["Sleep"]);
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    emitHelperEpilogue();
+
+    // ulang_getpid() -> rax
+    a.align16();
+    uint32_t getPidOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callRipMem(iatMap["GetCurrentProcessId"]);
+    emitHelperEpilogue();
+
+    // ulang_dlopen(rcx = name) -> rax (HMODULE)
+    a.align16();
+    uint32_t dlopenOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["LoadLibraryA"]);
+    emitHelperEpilogue();
+
+    // ulang_dlsym(rcx = hModule, rdx = symName) -> rax (proc addr)
+    a.align16();
+    uint32_t dlsymOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RCX);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RDX);
+    a.callTo(strPtrOff);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["GetProcAddress"]);
+    emitHelperEpilogue();
+
+    // ulang_dlclose(rcx = hModule) -> rax (bool)
+    a.align16();
+    uint32_t dlcloseOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callRipMem(iatMap["FreeLibrary"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t dlcZero = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t dlcDone = a.jmpPlaceholder();
+    a.patchRel32(dlcZero, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(dlcDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_mmap_anon(rcx = size, rdx = prot) -> rax (ptr)
+    a.align16();
+    uint32_t mmapAnonOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.movImm32(x64::X64Asm::R9, 0x04); // PAGE_READWRITE
+    a.testImm32(x64::X64Asm::RDX, 4);
+    size_t mmNoExec = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::R9, 0x40); // PAGE_EXECUTE_READWRITE
+    a.patchRel32(mmNoExec, a.pos());
+    a.movRR(x64::X64Asm::RDX, x64::X64Asm::RCX);
+    a.xorRR(x64::X64Asm::RCX, x64::X64Asm::RCX);
+    a.movImm32(x64::X64Asm::R8, 0x3000); // MEM_COMMIT | MEM_RESERVE
+    a.callRipMem(iatMap["VirtualAlloc"]);
+    emitHelperEpilogue();
+
+    // ulang_munmap(rcx = addr, rdx = len) -> rax (bool)
+    a.align16();
+    uint32_t munmapOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.xorRR(x64::X64Asm::RDX, x64::X64Asm::RDX);
+    a.movImm32(x64::X64Asm::R8, 0x8000); // MEM_RELEASE
+    a.callRipMem(iatMap["VirtualFree"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t mumZero = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t mumDone = a.jmpPlaceholder();
+    a.patchRel32(mumZero, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(mumDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_delete_file(rcx = path) -> rax (bool)
+    a.align16();
+    uint32_t deleteFileOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["DeleteFileA"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t dfZero = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t dfDone = a.jmpPlaceholder();
+    a.patchRel32(dfZero, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(dfDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_make_dir(rcx = path) -> rax (bool)
+    a.align16();
+    uint32_t makeDirOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.xorRR(x64::X64Asm::RDX, x64::X64Asm::RDX);
+    a.callRipMem(iatMap["CreateDirectoryA"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t mdZero = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t mdDone = a.jmpPlaceholder();
+    a.patchRel32(mdZero, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(mdDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_chdir(rcx = path) -> rax (0 on success, -1 on fail)
+    a.align16();
+    uint32_t chdirOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["SetCurrentDirectoryA"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t cdFail = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t cdDone = a.jmpPlaceholder();
+    a.patchRel32(cdFail, a.pos());
+    a.movImm64(x64::X64Asm::RAX, static_cast<uint64_t>(-1));
+    a.patchRel32(cdDone, a.pos());
+    emitHelperEpilogue();
+
+    // ulang_getcwd() -> rax (string)
+    a.align16();
+    uint32_t getcwdOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.movImm32(x64::X64Asm::RCX, 528);
+    a.callTo(allocOff);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);
+    a.movImm32(x64::X64Asm::RCX, 512);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RBX, 8);
+    a.callRipMem(iatMap["GetCurrentDirectoryA"]);
+    a.movStore(x64::X64Asm::RBX, 0, x64::X64Asm::RAX);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RBX, 8);
+    a.addRR(x64::X64Asm::RCX, x64::X64Asm::RAX);
+    a.movStoreByteImm(x64::X64Asm::RCX, 0, 0);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::RBX);
+    emitHelperEpilogue();
+
+    // ulang_getenv(rcx = name) -> rax (string)
+    a.align16();
+    uint32_t getenvOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::R12, x64::X64Asm::RAX, 8);
+    a.movImm32(x64::X64Asm::RCX, 4112);
+    a.callTo(allocOff);
+    a.movRR(x64::X64Asm::RBX, x64::X64Asm::RAX);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::R12);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RBX, 8);
+    a.movImm32(x64::X64Asm::R8, 4096);
+    a.callRipMem(iatMap["GetEnvironmentVariableA"]);
+    a.movStore(x64::X64Asm::RBX, 0, x64::X64Asm::RAX);
+    a.leaMem(x64::X64Asm::RCX, x64::X64Asm::RBX, 8);
+    a.addRR(x64::X64Asm::RCX, x64::X64Asm::RAX);
+    a.movStoreByteImm(x64::X64Asm::RCX, 0, 0);
+    a.movRR(x64::X64Asm::RAX, x64::X64Asm::RBX);
+    emitHelperEpilogue();
+
+    // ulang_setenv(rcx = name, rdx = val) -> rax (bool)
+    a.align16();
+    uint32_t setenvOff = static_cast<uint32_t>(a.pos());
+    emitHelperPrologue();
+    a.movRR(x64::X64Asm::R12, x64::X64Asm::RDX);
+    a.callTo(strPtrOff);
+    a.leaMem(x64::X64Asm::RBX, x64::X64Asm::RAX, 8);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::R12);
+    a.callTo(strPtrOff);
+    a.movRR(x64::X64Asm::RCX, x64::X64Asm::RBX);
+    a.leaMem(x64::X64Asm::RDX, x64::X64Asm::RAX, 8);
+    a.callRipMem(iatMap["SetEnvironmentVariableA"]);
+    a.test32RR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    size_t seZero = a.jccPlaceholder(x64::X64Asm::CC_E);
+    a.movImm32(x64::X64Asm::RAX, 1);
+    size_t seDone = a.jmpPlaceholder();
+    a.patchRel32(seZero, a.pos());
+    a.xorRR(x64::X64Asm::RAX, x64::X64Asm::RAX);
+    a.patchRel32(seDone, a.pos());
+    emitHelperEpilogue();
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
     // 7. User code
     uint32_t userCodeStart = static_cast<uint32_t>(text.size());
 
-    // Patch _start call to main
-    uint32_t mainTarget = userCodeStart + art.entryOffset;
-    int32_t relMain = static_cast<int32_t>(mainTarget) - static_cast<int32_t>(callMainPatch + 4);
-    std::memcpy(&text[callMainPatch], &relMain, 4);
+    if (!isDll) {
+        // Patch _start call to main
+        uint32_t mainTarget = userCodeStart + art.entryOffset;
+        int32_t relMain = static_cast<int32_t>(mainTarget) - static_cast<int32_t>(callMainPatch + 4);
+        std::memcpy(&text[callMainPatch], &relMain, 4);
+    }
 
     std::vector<uint8_t> userCodeCopy = art.code;
+    // Emit 6-byte IAT jump thunks (jmp [rip + disp32]) after user code for imported DLL functions
+    std::unordered_map<std::string, uint32_t> dllThunkOffset;
     for (const auto& fix : art.callFixups) {
         uint32_t targetHelper = 0;
         if (fix.funcName == "ulang_print") targetHelper = printOff;
@@ -518,9 +1224,48 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
         else if (fix.funcName == "ulang_str_ptr") targetHelper = strPtrOff;
         else if (fix.funcName == "ulang_str_to_int") targetHelper = strToIntOff;
         else if (fix.funcName == "ulang_int_to_str") targetHelper = intToStrOff;
+        else if (fix.funcName == "ulang_file_exists") targetHelper = fileExistsOff;
+        else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
+        else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;
+        else if (fix.funcName == "ulang_write_file") targetHelper = writeFileOff;
+        else if (fix.funcName == "ulang_append_file") targetHelper = appendFileOff;
+        else if (fix.funcName == "ulang_get_args") targetHelper = getArgsOff;
+        else if (fix.funcName == "ulang_time_ms") targetHelper = timeMsOff;
+        else if (fix.funcName == "ulang_sleep_ms") targetHelper = sleepMsOff;
+        else if (fix.funcName == "ulang_getpid") targetHelper = getPidOff;
+        else if (fix.funcName == "ulang_dlopen") targetHelper = dlopenOff;
+        else if (fix.funcName == "ulang_dlsym") targetHelper = dlsymOff;
+        else if (fix.funcName == "ulang_dlclose") targetHelper = dlcloseOff;
+        else if (fix.funcName == "ulang_mmap_anon") targetHelper = mmapAnonOff;
+        else if (fix.funcName == "ulang_munmap") targetHelper = munmapOff;
+        else if (fix.funcName == "ulang_delete_file") targetHelper = deleteFileOff;
+        else if (fix.funcName == "ulang_make_dir") targetHelper = makeDirOff;
+        else if (fix.funcName == "ulang_chdir") targetHelper = chdirOff;
+        else if (fix.funcName == "ulang_getcwd") targetHelper = getcwdOff;
+        else if (fix.funcName == "ulang_getenv") targetHelper = getenvOff;
+        else if (fix.funcName == "ulang_setenv") targetHelper = setenvOff;
         else {
-            std::printf("linkPE: unknown fixup %s\n", fix.funcName.c_str());
-            return false;
+            auto itExt = extMap.find(fix.funcName);
+            if (itExt != extMap.end()) {
+                auto itT = dllThunkOffset.find(fix.funcName);
+                if (itT != dllThunkOffset.end()) {
+                    targetHelper = itT->second;
+                } else {
+                    std::string iatKey = itExt->second.dllName + ":" + itExt->second.exportName;
+                    uint32_t iatSlotRVA = extIatMap[iatKey];
+                    uint32_t thunkOffInText = userCodeStart + static_cast<uint32_t>(userCodeCopy.size());
+                    uint32_t thunkInsEndRVA = textRVA + thunkOffInText + 6;
+                    int32_t dispIat = static_cast<int32_t>(iatSlotRVA) - static_cast<int32_t>(thunkInsEndRVA);
+                    userCodeCopy.push_back(0xFF);
+                    userCodeCopy.push_back(0x25);
+                    put32(userCodeCopy, static_cast<uint32_t>(dispIat));
+                    dllThunkOffset[fix.funcName] = thunkOffInText;
+                    targetHelper = thunkOffInText;
+                }
+            } else {
+                std::printf("linkPE: unknown fixup %s\n", fix.funcName.c_str());
+                return false;
+            }
         }
 
         uint32_t absCallSite = userCodeStart + static_cast<uint32_t>(fix.insEnd);
@@ -533,55 +1278,111 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
                        static_cast<int32_t>(textRVA + userCodeStart + fix.insEnd);
         std::memcpy(&userCodeCopy[fix.patchOffset], &disp, 4);
     }
+    for (const auto& fix : art.rodataFixups) {
+        int32_t disp = static_cast<int32_t>(constRVA + 8u + static_cast<uint32_t>(fix.rodataOffset)) -
+                       static_cast<int32_t>(textRVA + userCodeStart + fix.insEnd);
+        std::memcpy(&userCodeCopy[fix.patchOffset], &disp, 4);
+    }
     text.insert(text.end(), userCodeCopy.begin(), userCodeCopy.end());
 
     // Finalize PE binary structure
     uint32_t textRawLen = alignUp(static_cast<uint32_t>(text.size()), peFileAlign);
-    // Keep .text virtually contiguous with .rdata. The reserved window is
-    // zero-filled by the loader past the raw bytes and avoids leaving a hole
-    // between the two sections.
     uint32_t textVirtLen = textVirtReserve;
     if (text.size() > textVirtReserve) {
         std::printf("linkPE: .text exceeds reserved virtual window\n");
         return false;
     }
 
+    // Fill Export Directory inside rdata if DLL
+    uint32_t exportDirRVA = 0;
+    if (isDll && !validExports.empty()) {
+        exportDirRVA = constRVA + exportDirOffsetInRdata;
+        uint32_t nExp = static_cast<uint32_t>(validExports.size());
+        uint32_t off = exportDirOffsetInRdata;
+        uint32_t addrFuncsOff = off + 40;
+        uint32_t addrNamesOff = addrFuncsOff + nExp * 4;
+        uint32_t addrOrdsOff = addrNamesOff + nExp * 4;
+        uint32_t dllNameOffInRdata = addrOrdsOff + nExp * 2;
+        uint32_t namesStrOff = dllNameOffInRdata + static_cast<uint32_t>(dllFileName.size() + 1);
+
+        auto wr32 = [&](uint32_t o, uint32_t v) { std::memcpy(&rdata[o], &v, 4); };
+        auto wr16 = [&](uint32_t o, uint16_t v) { std::memcpy(&rdata[o], &v, 2); };
+
+        wr16(off + 8, 1);  // MajorVersion
+        wr32(off + 12, constRVA + dllNameOffInRdata);
+        wr32(off + 16, 1); // Base
+        wr32(off + 20, nExp);
+        wr32(off + 24, nExp);
+        wr32(off + 28, constRVA + addrFuncsOff);
+        wr32(off + 32, constRVA + addrNamesOff);
+        wr32(off + 36, constRVA + addrOrdsOff);
+
+        std::memcpy(&rdata[dllNameOffInRdata], dllFileName.c_str(), dllFileName.size() + 1);
+        uint32_t curNameOff = namesStrOff;
+        for (uint32_t i = 0; i < nExp; ++i) {
+            uint32_t fnOff = art.functionRVAs.at(validExports[i].irFuncName);
+            wr32(addrFuncsOff + i * 4, textRVA + userCodeStart + fnOff);
+            wr32(addrNamesOff + i * 4, constRVA + curNameOff);
+            wr16(addrOrdsOff + i * 2, static_cast<uint16_t>(i));
+            const std::string& nm = validExports[i].exportName;
+            std::memcpy(&rdata[curNameOff], nm.c_str(), nm.size() + 1);
+            curNameOff += static_cast<uint32_t>(nm.size() + 1);
+        }
+    }
+
     // Build rdata contents
     std::vector<uint8_t> rdataSection(hdrArea + rdata.size(), 0);
-    // IAT
-    for (size_t i = 0; i < imports.size(); ++i) {
-        uint64_t v = rdataRVA + hintOffsets[i];
-        std::memcpy(&rdataSection[i * 8], &v, 8);
+    for (size_t g = 0; g < dllGroups.size(); ++g) {
+        const auto& grp = dllGroups[g];
+        uint32_t idtOff = idtOffset + static_cast<uint32_t>(g * 20);
+        uint32_t idtILT = rdataRVA + grp.iltOffset;
+        uint32_t idtName = rdataRVA + grp.nameOffset;
+        uint32_t idtIAT = rdataRVA + grp.iatOffset;
+        std::memcpy(&rdataSection[idtOff + 0], &idtILT, 4);
+        std::memcpy(&rdataSection[idtOff + 12], &idtName, 4);
+        std::memcpy(&rdataSection[idtOff + 16], &idtIAT, 4);
+        std::memcpy(&rdataSection[grp.nameOffset], grp.name.c_str(), grp.name.size() + 1);
+        for (size_t i = 0; i < grp.funcs.size(); ++i) {
+            uint64_t v = rdataRVA + grp.hintOffsets[i];
+            std::memcpy(&rdataSection[grp.iatOffset + i * 8], &v, 8);
+            std::memcpy(&rdataSection[grp.iltOffset + i * 8], &v, 8);
+            std::memcpy(&rdataSection[grp.hintOffsets[i] + 2], grp.funcs[i].c_str(), grp.funcs[i].size() + 1);
+        }
     }
-    // IDT (at idtOffset)
-    uint32_t idtILT = rdataRVA + iltOffset;
-    uint32_t idtName = rdataRVA + dllNameOffset;
-    uint32_t idtIAT = rdataRVA;
-    std::memcpy(&rdataSection[idtOffset + 0], &idtILT, 4);
-    std::memcpy(&rdataSection[idtOffset + 12], &idtName, 4);
-    std::memcpy(&rdataSection[idtOffset + 16], &idtIAT, 4);
-    // ILT
-    for (size_t i = 0; i < imports.size(); ++i) {
-        uint64_t v = rdataRVA + hintOffsets[i];
-        std::memcpy(&rdataSection[iltOffset + i * 8], &v, 8);
-    }
-    // DLL Name
-    std::memcpy(&rdataSection[dllNameOffset], dllName.c_str(), dllName.size() + 1);
-    // Hints
-    for (size_t i = 0; i < imports.size(); ++i) {
-        std::memcpy(&rdataSection[hintOffsets[i] + 2], imports[i].c_str(), imports[i].size() + 1);
-    }
-    // Constants
     std::memcpy(&rdataSection[hdrArea], rdata.data(), rdata.size());
 
     uint32_t rdataRawLen = alignUp(static_cast<uint32_t>(rdataSection.size()), peFileAlign);
     uint32_t rdataVirtLen = alignUp(static_cast<uint32_t>(rdataSection.size()), peSectAlign);
-    uint32_t bssVirtLen = 0x200000; // 2MB
+    uint32_t bssVirtLen = 0x1000000; // 16MB virtual heap
     uint32_t dataVirtLen = hasData ? alignUp(dataSize, peSectAlign) : 0;
     uint32_t dataRawLen = hasData ? alignUp(dataSize, peFileAlign) : 0;
+    uint32_t metaVirtLen = hasMeta ? alignUp(static_cast<uint32_t>(metadataText.size()), peSectAlign) : 0;
+    uint32_t metaRawLen = hasMeta ? alignUp(static_cast<uint32_t>(metadataText.size()), peFileAlign) : 0;
+    uint32_t relocVirtLen = isDll ? peSectAlign : 0;
+    uint32_t relocRawLen = isDll ? peFileAlign : 0;
 
-    // Full file assembly
+    uint16_t numSections = 3; // .text, .rdata, .bss
+    if (hasData) numSections++;
+    if (hasMeta) numSections++;
+    if (isDll) numSections++;
+
     std::vector<uint8_t> pe;
+    auto emitSectionHeader = [&](const char* name, uint32_t virtSize, uint32_t virtAddr,
+                                 uint32_t rawSize, uint32_t rawPtr, uint32_t characteristics) {
+        size_t nameLen = std::strlen(name);
+        for (size_t i = 0; i < 8; ++i) {
+            pe.push_back((i < nameLen) ? static_cast<uint8_t>(name[i]) : 0);
+        }
+        put32(pe, virtSize);
+        put32(pe, virtAddr);
+        put32(pe, rawSize);
+        put32(pe, rawPtr);
+        put32(pe, 0);
+        put32(pe, 0);
+        put16(pe, 0);
+        put16(pe, 0);
+        put32(pe, characteristics);
+    };
 
     // DOS Header (64 bytes)
     pe.insert(pe.end(), {'M', 'Z'});
@@ -593,20 +1394,20 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
 
     // COFF Header (20 bytes)
     put16(pe, 0x8664); // AMD64
-    put16(pe, hasData ? 4 : 3); // sections (.text, .rdata, optional .data, .bss)
+    put16(pe, numSections);
     put32(pe, 0);      // TimeDateStamp
     put32(pe, 0);      // PointerToSymbolTable
     put32(pe, 0);      // NumberOfSymbols
     put16(pe, 0xF0);   // SizeOfOptionalHeader
-    put16(pe, 0x0022); // Characteristics: EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    put16(pe, isDll ? 0x2022 : 0x0022); // IMAGE_FILE_DLL when DLL
 
     // Optional Header (PE32+, 240 bytes)
     put16(pe, 0x020B); // PE32+
     put16(pe, 0x0100); // LinkerVersion 1.0
     put32(pe, textRawLen);
-    put32(pe, rdataRawLen);
+    put32(pe, rdataRawLen + metaRawLen + relocRawLen);
     put32(pe, 0);      // SizeOfUninitializedData
-    put32(pe, 0x1000); // AddressOfEntryPoint (_start)
+    put32(pe, 0x1000); // AddressOfEntryPoint (_start / DllMain)
     put32(pe, 0x1000); // BaseOfCode
     put64(pe, imageBase);
     put32(pe, peSectAlign);
@@ -620,8 +1421,7 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
     put32(pe, 0x400);           // SizeOfHeaders
     put32(pe, 0);               // CheckSum
     put16(pe, noConsole ? 2 : 3); // Subsystem: 2=GUI, 3=CUI
-    // Absolute heap slot addresses require a fixed image base (no ASLR).
-    put16(pe, 0x0160);          // DllCharacteristics: NX_COMPAT | TERMINAL_SERVER_AWARE
+    put16(pe, 0x0160);          // DllCharacteristics
     put64(pe, 0x100000);        // SizeOfStackReserve (1MB)
     put64(pe, 0x10000);         // SizeOfStackCommit (64KB)
     put64(pe, 0x100000);        // SizeOfHeapReserve
@@ -631,9 +1431,15 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
 
     // 16 Data Directories
     for (int i = 0; i < 16; ++i) {
-        if (i == 1) { // Import Directory
+        if (i == 0 && exportDirRVA != 0) { // Export Directory
+            put32(pe, exportDirRVA);
+            put32(pe, exportDirSize);
+        } else if (i == 1) { // Import Directory
             put32(pe, rdataRVA + idtOffset);
             put32(pe, idtSize);
+        } else if (i == 5 && isDll) { // Base Relocation Table
+            put32(pe, relocRVA);
+            put32(pe, 8);
         } else if (i == 12) { // IAT Directory
             put32(pe, rdataRVA);
             put32(pe, iatSize);
@@ -643,64 +1449,54 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
         }
     }
 
-    // Section Headers (3 * 40 bytes)
-    // 1. .text
-    for (char c : ".text") pe.push_back(static_cast<uint8_t>(c));
-    while (pe.size() % 40 != (0x40 + 4 + 20 + 0xF0 + 8) % 40) pe.push_back(0); // name 8 bytes
-    put32(pe, textVirtLen);
-    put32(pe, 0x1000);
-    put32(pe, textRawLen);
-    put32(pe, 0x400); // Raw offset
-    put32(pe, 0); put32(pe, 0); put16(pe, 0); put16(pe, 0);
-    put32(pe, 0x60000020); // CNT_CODE | MEM_EXECUTE | MEM_READ
-
-    // 2. .rdata
-    for (char c : ".rdata") pe.push_back(static_cast<uint8_t>(c));
-    while (pe.size() % 40 != (0x40 + 4 + 20 + 0xF0 + 40 + 8) % 40) pe.push_back(0);
-    put32(pe, rdataVirtLen);
-    put32(pe, rdataRVA);
-    put32(pe, rdataRawLen);
-    put32(pe, 0x400 + textRawLen);
-    put32(pe, 0); put32(pe, 0); put16(pe, 0); put16(pe, 0);
-    put32(pe, 0x40000040); // CNT_INITIALIZED_DATA | MEM_READ
-
-    // 3. .data (initialized mutable globals) - must precede .bss by RVA
+    // Section Headers
+    uint32_t curRaw = 0x400;
+    emitSectionHeader(".text", textVirtLen, 0x1000, textRawLen, curRaw, 0x60000020);
+    curRaw += textRawLen;
+    emitSectionHeader(".rdata", rdataVirtLen, rdataRVA, rdataRawLen, curRaw, 0x40000040);
+    curRaw += rdataRawLen;
     if (hasData) {
-        for (char c : ".data") pe.push_back(static_cast<uint8_t>(c));
-        while (pe.size() % 40 != (0x40 + 4 + 20 + 0xF0 + 80 + 8) % 40) pe.push_back(0);
-        put32(pe, dataVirtLen);
-        put32(pe, dataRVA);
-        put32(pe, dataRawLen);
-        put32(pe, 0x400 + textRawLen + rdataRawLen);
-        put32(pe, 0); put32(pe, 0); put16(pe, 0); put16(pe, 0);
-        put32(pe, 0xC0000040); // CNT_INITIALIZED_DATA | MEM_READ | MEM_WRITE
+        emitSectionHeader(".data", dataVirtLen, dataRVA, dataRawLen, curRaw, 0xC0000040);
+        curRaw += dataRawLen;
     }
-
-    // 4. .bss
-    for (char c : ".bss") pe.push_back(static_cast<uint8_t>(c));
-    while (pe.size() % 40 != (0x40 + 4 + 20 + 0xF0 + 80 + 8) % 40) pe.push_back(0);
-    put32(pe, bssVirtLen);
-    put32(pe, bssRVA);
-    put32(pe, 0);
-    put32(pe, 0);
-    put32(pe, 0); put32(pe, 0); put16(pe, 0); put16(pe, 0);
-    put32(pe, 0xC0000080); // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE
+    if (hasMeta) {
+        emitSectionHeader(".ulmeta", metaVirtLen, metaRVA, metaRawLen, curRaw, 0x40000040);
+        curRaw += metaRawLen;
+    }
+    if (isDll) {
+        emitSectionHeader(".reloc", relocVirtLen, relocRVA, relocRawLen, curRaw, 0x42000040);
+        curRaw += relocRawLen;
+    }
+    emitSectionHeader(".bss", bssVirtLen, bssRVA, 0, 0, 0xC0000080);
 
     // Pad headers to 0x400
     while (pe.size() < 0x400) pe.push_back(0);
 
     // .text section
     pe.insert(pe.end(), text.begin(), text.end());
-    while (pe.size() < 0x400 + textRawLen) pe.push_back(0);
+    while (pe.size() % peFileAlign != 0) pe.push_back(0);
 
     // .rdata section
     pe.insert(pe.end(), rdataSection.begin(), rdataSection.end());
-    while (pe.size() < 0x400 + textRawLen + rdataRawLen) pe.push_back(0);
+    while (pe.size() % peFileAlign != 0) pe.push_back(0);
 
     // .data section
     if (hasData) {
         for (const auto& g : art.globals) put64(pe, g.initValue);
-        while (pe.size() < 0x400 + textRawLen + rdataRawLen + dataRawLen) pe.push_back(0);
+        while (pe.size() % peFileAlign != 0) pe.push_back(0);
+    }
+
+    // .ulmeta section
+    if (hasMeta) {
+        pe.insert(pe.end(), metadataText.begin(), metadataText.end());
+        while (pe.size() % peFileAlign != 0) pe.push_back(0);
+    }
+
+    // .reloc section (minimal valid 8-byte block: VirtualAddress=0x1000, SizeOfBlock=8)
+    if (isDll) {
+        put32(pe, 0x1000);
+        put32(pe, 8);
+        while (pe.size() % peFileAlign != 0) pe.push_back(0);
     }
 
     // Write file
@@ -711,6 +1507,20 @@ bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& output
     }
     out.write(reinterpret_cast<const char*>(pe.data()), pe.size());
     return true;
+}
+
+} // namespace
+
+bool linkPE(const codegen::x64::CompiledArtifact& art, const std::string& outputPath, bool noConsole) {
+    return linkPEImpl(art, outputPath, noConsole, false, "", {}, "");
+}
+
+bool linkPEDLL(const codegen::x64::CompiledArtifact& art,
+               const std::string& outputPath,
+               const std::string& dllFileName,
+               const std::vector<DLLExport>& exports,
+               const std::string& metadataText) {
+    return linkPEImpl(art, outputPath, false, true, dllFileName, exports, metadataText);
 }
 
 } // namespace ulang::link::pe

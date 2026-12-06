@@ -23,18 +23,25 @@
 #include "lexer/lexer.h"
 #include "link/elf/elf_writer.h"
 #include "link/pe/pe_writer.h"
+#include "link/pe/pe_arm64_writer.h"
 #include "link/pe/efi_writer.h"
+#include "link/pe/efi_arm64_writer.h"
 #include "codegen/x86/codegen.h"
+#include "codegen/arm64/codegen.h"
 #include "link/elf/elf32_writer.h"
+#include "link/elf/elf64_arm64_writer.h"
 #include "parser/parser.h"
 #include "token/token.h"
 #include "typecheck/typecheck.h"
 #include "mod/mod.h"
+#include "mod/dll_mod.h"
 #include "cli/colors.h"
+#include <filesystem>
+#include <cstdlib>
 
 namespace {
 
-constexpr std::string_view kVersion = "ULang++ 2.4";
+constexpr std::string_view kVersion = "ULang++ 2.4.4";
 static std::string gExeName = "ulang++";
 
 std::string extractProgramName(const char* argv0) {
@@ -57,7 +64,7 @@ int usage() {
         << "usage: " << gExeName << " <command> [options]\n"
         << "\n"
         << "commands:\n"
-        << "  build [-o <out>] [--target <t>] [--arch x86_64|x86_32] <file>  compile a .upp file\n"
+        << "  build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] <file>  compile a .upp file\n"
         << "  run <file>                            compile and run a .upp file\n"
         << "  lex [--dump] <file>                   tokenize a .upp file\n"
         << "  parse <file>                          parse and print AST of a .upp file\n"
@@ -87,19 +94,73 @@ std::string hexEncode(std::string_view s) {
     return out;
 }
 
-void loadImportedModules(std::shared_ptr<ulang::ast::Program> prog, const std::string& currentFilePath, std::unordered_set<std::string>& loaded) {
-    if (!prog) return;
-    std::vector<std::string> toLoad;
+bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
+                         const std::string& currentFilePath,
+                         std::unordered_set<std::string>& loaded,
+                         bool dllOnlyStd,
+                         std::string& errorOut) {
+    if (!prog) return true;
+    std::vector<std::pair<std::string, std::string>> uses;
     for (const auto& stmt : prog->statements) {
         if (auto* u = dynamic_cast<ulang::ast::UseStatement*>(stmt.get())) {
-            auto res = ulang::mod::resolve(u->path, currentFilePath);
-            if (res && loaded.find(res->sourcePath) == loaded.end()) {
-                toLoad.push_back(res->sourcePath);
-                loaded.insert(res->sourcePath);
+            std::string modBind = u->alias.empty() ? ulang::mod::bindingName(u->path) : u->alias;
+            uses.emplace_back(u->path, std::move(modBind));
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> toLoad;
+    for (const auto& [usePath, modBind] : uses) {
+        bool isStd = (usePath.rfind("std.", 0) == 0 || usePath.rfind("std/", 0) == 0);
+        if (isStd && dllOnlyStd) {
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+            if (dllPath) {
+                std::string key = *dllPath + "|" + modBind;
+                if (loaded.insert(key).second) {
+                    if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
+                        errorOut = "failed to load stdlib DLL '" + *dllPath + "'";
+                        return false;
+                    }
+                }
+                continue;
+            }
+            if (ulang::mod::isPureBuiltinStdModule(usePath)) {
+                continue;
+            }
+            errorOut = "stdlib module '" + usePath + "' requires DLL '" + modBind + ".dll' (not found in std/)";
+            return false;
+        }
+        if (usePath.size() >= 4 && usePath.compare(usePath.size() - 4, 4, ".dll") == 0) {
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+            if (!dllPath) {
+                errorOut = "cannot find DLL module '" + usePath + "'";
+                return false;
+            }
+            std::string key = *dllPath + "|" + modBind;
+            if (loaded.insert(key).second) {
+                if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
+                    errorOut = "failed to load DLL module '" + *dllPath + "'";
+                    return false;
+                }
+            }
+            continue;
+        }
+        auto res = ulang::mod::resolve(usePath, currentFilePath);
+        if (res && loaded.find(res->sourcePath) == loaded.end()) {
+            toLoad.emplace_back(res->sourcePath, modBind);
+            loaded.insert(res->sourcePath);
+        } else if (!res && !isStd) {
+            auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath);
+            if (dllPath) {
+                std::string key = *dllPath + "|" + modBind;
+                if (loaded.insert(key).second) {
+                    if (!ulang::mod::loadDllModule(prog, *dllPath, modBind)) {
+                        errorOut = "failed to load DLL module '" + *dllPath + "'";
+                        return false;
+                    }
+                }
             }
         }
     }
-    for (const auto& modFile : toLoad) {
+    for (const auto& [modFile, modBind] : toLoad) {
         std::ifstream f(modFile);
         if (!f.is_open()) continue;
         std::string modSrc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -107,12 +168,18 @@ void loadImportedModules(std::shared_ptr<ulang::ast::Program> prog, const std::s
         ulang::parser::Parser modP(std::move(modLex));
         auto modProg = modP.parseProgram();
         if (modProg && modP.syntaxErrors().empty()) {
-            loadImportedModules(modProg, modFile, loaded);
+            if (!loadImportedModules(modProg, modFile, loaded, dllOnlyStd, errorOut)) {
+                return false;
+            }
             for (auto& s : modProg->statements) {
+                if (auto* fn = dynamic_cast<ulang::ast::FuncDeclaration*>(s.get())) {
+                    if (fn->moduleName.empty()) fn->moduleName = modBind;
+                }
                 prog->statements.push_back(std::move(s));
             }
         }
     }
+    return true;
 }
 
 int handleLex(const std::vector<std::string>& args) {
@@ -222,7 +289,16 @@ int handleCheck(const std::vector<std::string>& args) {
 
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
-    loadImportedModules(prog, path, loadedFiles);
+    std::string modErr;
+#ifdef _WIN32
+    bool checkDllStd = ulang::mod::findStdDllDir(path).has_value();
+#else
+    bool checkDllStd = false;
+#endif
+    if (!loadImportedModules(prog, path, loadedFiles, checkDllStd, modErr)) {
+        std::cerr << "ulang++ check error: " << modErr << '\n';
+        return 1;
+    }
 
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
@@ -266,7 +342,11 @@ int handleIR(const std::vector<std::string>& args) {
 
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
-    loadImportedModules(prog, path, loadedFiles);
+    std::string modErr;
+    if (!loadImportedModules(prog, path, loadedFiles, false, modErr)) {
+        std::cerr << "ulang++ ir error: " << modErr << '\n';
+        return 1;
+    }
 
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
@@ -290,6 +370,8 @@ int handleBuild(const std::vector<std::string>& args) {
     std::string outPath;
     std::string target = "windows/amd64";
     std::string arch = "x86_64";
+    bool noConsole = false;
+    bool buildDll = false;
 #ifndef _WIN32
     target = "linux/amd64";
 #endif
@@ -304,6 +386,10 @@ int handleBuild(const std::vector<std::string>& args) {
             target = args[++i];
         } else if (args[i] == "--arch" && i + 1 < args.size()) {
             arch = args[++i];
+        } else if (args[i] == "--gui" || args[i] == "--no-console") {
+            noConsole = true;
+        } else if (args[i] == "--dll" || args[i] == "--shared") {
+            buildDll = true;
         } else if (!args[i].empty() && args[i][0] == '-' && args[i] != "-") {
             std::cerr << "ulang++ build: unknown option '" << args[i] << "'\n";
             return 2;
@@ -319,19 +405,25 @@ int handleBuild(const std::vector<std::string>& args) {
         return 2;
     }
 
+    if (target.find("dll") != std::string::npos || buildDll) {
+        buildDll = true;
+        if (target == "dll") target = "windows/amd64";
+    }
     if (outPath.empty()) {
         std::string base = path;
         size_t lastDot = base.rfind('.');
         if (lastDot != std::string::npos) {
             base = base.substr(0, lastDot);
         }
-        if (target.find("dll") != std::string::npos) {
+        if (buildDll) {
             outPath = base + ".dll";
         } else if (target.find("windows") != std::string::npos) {
             outPath = base + ".exe";
         } else {
             outPath = base;
         }
+    } else if (outPath.size() >= 4 && outPath.compare(outPath.size() - 4, 4, ".dll") == 0) {
+        buildDll = true;
     }
 
     std::string source;
@@ -348,9 +440,23 @@ int handleBuild(const std::vector<std::string>& args) {
         return 1;
     }
 
+    bool isEfi = (target.find("efi") != std::string::npos || target.find("uefi") != std::string::npos);
+    bool isWin = (target.find("windows") != std::string::npos || buildDll);
+    bool isDll = buildDll;
+    bool isFreestanding = (target.find("baremetal") != std::string::npos || target.find("freestanding") != std::string::npos || target.find("kernel") != std::string::npos);
+    bool isRawBin = (target.find("raw") != std::string::npos || target.find("bin") != std::string::npos);
+    bool isArm64 = (arch.find("arm64") != std::string::npos || arch.find("aarch64") != std::string::npos ||
+                    target.find("arm64") != std::string::npos || target.find("aarch64") != std::string::npos);
+
+    size_t rootStmtCount = prog->statements.size();
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
-    loadImportedModules(prog, path, loadedFiles);
+    std::string modErr;
+    bool dllOnlyStd = (isWin && !isFreestanding && !isEfi && !isArm64);
+    if (!loadImportedModules(prog, path, loadedFiles, dllOnlyStd, modErr)) {
+        std::cerr << "ulang++ build error: " << modErr << '\n';
+        return 1;
+    }
 
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
@@ -364,12 +470,36 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cerr << "ulang++ build error: " << irRes.error << '\n';
         return 1;
     }
-
-    bool isEfi = (target.find("efi") != std::string::npos || target.find("uefi") != std::string::npos);
-    bool isWin = (target.find("windows") != std::string::npos || target.find("dll") != std::string::npos);
-    bool isDll = (target.find("dll") != std::string::npos);
-    bool isFreestanding = (target.find("baremetal") != std::string::npos || target.find("freestanding") != std::string::npos || target.find("kernel") != std::string::npos);
-    bool isRawBin = (target.find("raw") != std::string::npos || target.find("bin") != std::string::npos);
+    if (isArm64) {
+        ulang::codegen::arm64::CodeGenerator cgArm;
+        auto artArm = cgArm.generate(*irRes.program);
+        bool armOk = false;
+        const char* armLabel = "arm64";
+        if (isEfi) {
+            armOk = ulang::link::efi_arm64::linkEFIApp_ARM64(artArm, outPath);
+            armLabel = "arm64 efi";
+        } else if (isFreestanding) {
+            if (isRawBin) {
+                armOk = ulang::link::elf_arm64::linkRawBinary_ARM64(artArm, outPath);
+                armLabel = "arm64 raw";
+            } else {
+                armOk = ulang::link::elf_arm64::linkFreestandingELF_ARM64(artArm, outPath);
+                armLabel = "arm64 freestanding elf";
+            }
+        } else if (isWin) {
+            armOk = ulang::link::pe_arm64::linkPE_ARM64(artArm, outPath, false);
+            armLabel = "arm64 pe";
+        } else {
+            armOk = ulang::link::elf_arm64::linkELF64_ARM64(artArm, outPath);
+            armLabel = "arm64 elf";
+        }
+        if (!armOk) {
+            std::cerr << "ulang++ build error: failed to write " << armLabel << " output '" << outPath << "'\n";
+            return 1;
+        }
+        std::cout << "[OK] compiled " << path << " -> " << outPath << " (" << armLabel << ")\n";
+        return 0;
+    }
 
     ulang::codegen::x64::ABI abi = (isWin || isEfi) ? ulang::codegen::x64::ABI::Win64 : ulang::codegen::x64::ABI::SysV;
     bool is32 = (arch.find("x86_32") != std::string::npos || arch.find("i386") != std::string::npos ||
@@ -386,7 +516,8 @@ int handleBuild(const std::vector<std::string>& args) {
         return 0;
     }
 
-    ulang::codegen::x64::CodeGenerator cg(abi);
+    bool picStrings = (isWin && !isEfi && !isFreestanding);
+    ulang::codegen::x64::CodeGenerator cg(abi, picStrings);
     auto art = cg.generate(*irRes.program);
 
     bool ok = false;
@@ -398,8 +529,13 @@ int handleBuild(const std::vector<std::string>& args) {
         } else {
             ok = ulang::link::elf::linkMultibootELF(art, outPath, arch);
         }
+    } else if (isDll && isWin) {
+        std::string dllFileName = std::filesystem::path(outPath).filename().string();
+        auto exports = ulang::mod::collectModuleExports(*prog, rootStmtCount);
+        auto meta = ulang::mod::serializeModuleMetadata(*prog, rootStmtCount, dllFileName);
+        ok = ulang::link::pe::linkPEDLL(art, outPath, dllFileName, exports, meta);
     } else if (isWin) {
-        ok = ulang::link::pe::linkPE(art, outPath, false);
+        ok = ulang::link::pe::linkPE(art, outPath, noConsole);
     } else {
         ok = ulang::link::elf::linkELF(art, outPath);
     }
@@ -429,6 +565,13 @@ int handleRun(const std::vector<std::string>& args) {
         return bRes;
     }
 
+#ifdef _WIN32
+    if (auto stdDir = ulang::mod::findStdDllDir(path)) {
+        const char* oldPath = std::getenv("PATH");
+        std::string newPath = *stdDir + (oldPath ? (std::string(";") + oldPath) : "");
+        _putenv_s("PATH", newPath.c_str());
+    }
+#endif
     int runCode = std::system(tmpExe.c_str());
     std::remove(tmpExe.c_str());
     return runCode;
@@ -449,7 +592,7 @@ ULANG_API int ulang_main(int argc, char** argv) {
     }
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cout << "ULang++ Compiler v2.4\n\n";
+        std::cout << "ULang++ Compiler v2.4.4\n\n";
         std::cerr << "FATAL: no input file\n";
         std::cerr << "use --help to see more\n";
         return 1;

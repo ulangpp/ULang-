@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 08: File I/O, appending log entries, reading content, and path manipulation.
 
 use std.io

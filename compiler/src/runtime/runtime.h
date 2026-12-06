@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
 // Native Runtime:
@@ -91,10 +91,10 @@ private:
 
 // C-ABI wrappers callable by native compiled binaries or runtime glue
 extern "C" {
-    void* pawl_gc_alloc(size_t size);
-    void  pawl_gc_collect();
-    void  pawl_async_spawn(void (*func)(void*), void* arg);
-    void  pawl_async_wait();
+    void* ulang_gc_alloc(size_t size);
+    void  ulang_gc_collect();
+    void  ulang_async_spawn(void (*func)(void*), void* arg);
+    void  ulang_async_wait();
 }
 
 } // namespace ulang::runtime

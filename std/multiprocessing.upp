@@ -1,9 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/multiprocessing.al - Multi-process execution and process management
+// std/multiprocessing.upp - Multi-process execution and process management
 
-use std.os
+use std.env
 
 struct Process {
     pid: int
@@ -24,7 +24,12 @@ pub func join_process(p: Process) -> int {
 }
 
 pub func cpu_count() -> int {
-    return 4
+    val := env.get_env("NUMBER_OF_PROCESSORS")
+    if val != "" {
+        n := int(val)
+        if n > 0 { return n }
+    }
+    return 1
 }
 
 pub func is_alive(p: Process) -> bool {
@@ -32,5 +37,5 @@ pub func is_alive(p: Process) -> bool {
 }
 
 pub func terminate(p: Process) {
-    // Terminate process
+    p.is_alive = false
 }

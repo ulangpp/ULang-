@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 72: Dynamic programming - memoization and DP examples.
 
 // 1. Memoized Fibonacci

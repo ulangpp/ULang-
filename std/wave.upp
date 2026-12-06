@@ -1,24 +1,88 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/wave.al - RIFF / WAVE PCM audio file reader & writer
+// std/wave.upp - RIFF / WAVE PCM Audio File Header Reader & Writer
 
 use std.mem
+use std.io
+use std.string
 
 struct WaveFile {
     channels: int
     sample_rate: int
     bits_per_sample: int
+    data_size: int
+    valid: bool
+}
+
+func read_le16_s(s: string, off: int) -> int {
+    return s[off] + (s[off + 1] * 256)
+}
+
+func read_le32_s(s: string, off: int) -> int {
+    return s[off] + (s[off + 1] * 256) + (s[off + 2] * 65536) + (s[off + 3] * 16777216)
+}
+
+func write_le16(dst: int, off: int, v: int) {
+    mem.write_u8(dst, v % 256, off)
+    mem.write_u8(dst, (v / 256) % 256, off + 1)
+}
+
+func write_le32(dst: int, off: int, v: int) {
+    mem.write_u8(dst, v % 256, off)
+    mem.write_u8(dst, (v / 256) % 256, off + 1)
+    mem.write_u8(dst, (v / 65536) % 256, off + 2)
+    mem.write_u8(dst, (v / 16777216) % 256, off + 3)
 }
 
 pub func open(path: string) -> WaveFile {
-    return WaveFile(2, 44100, 16)
+    raw := io.read_file(path)
+    if string.length(raw) < 44 {
+        return WaveFile(0, 0, 0, 0, false)
+    }
+    if raw[0] != 82 or raw[1] != 73 or raw[2] != 70 or raw[3] != 70 { // "RIFF"
+        return WaveFile(0, 0, 0, 0, false)
+    }
+    if raw[8] != 87 or raw[9] != 65 or raw[10] != 86 or raw[11] != 69 { // "WAVE"
+        return WaveFile(0, 0, 0, 0, false)
+    }
+    ch := read_le16_s(raw, 22)
+    sr := read_le32_s(raw, 24)
+    bps := read_le16_s(raw, 34)
+    dsz := read_le32_s(raw, 40)
+    return WaveFile(ch, sr, bps, dsz, true)
 }
 
-pub func write_header(dstAddr: int, sampleRate: int, channels: int) {
-    // Writes "RIFF" and "WAVE" fmt chunk
-    mem.write_u8(dstAddr, 82, 0) // 'R'
-    mem.write_u8(dstAddr, 73, 1) // 'I'
-    mem.write_u8(dstAddr, 70, 2) // 'F'
-    mem.write_u8(dstAddr, 70, 3) // 'F'
+pub func write_header(dstAddr: int, sampleRate: int, channels: int, bitsPerSample: int, dataSize: int) {
+    // "RIFF"
+    mem.write_u8(dstAddr, 82, 0)
+    mem.write_u8(dstAddr, 73, 1)
+    mem.write_u8(dstAddr, 70, 2)
+    mem.write_u8(dstAddr, 70, 3)
+    write_le32(dstAddr, 4, 36 + dataSize)
+    // "WAVE"
+    mem.write_u8(dstAddr, 87, 8)
+    mem.write_u8(dstAddr, 65, 9)
+    mem.write_u8(dstAddr, 86, 10)
+    mem.write_u8(dstAddr, 69, 11)
+    // "fmt "
+    mem.write_u8(dstAddr, 102, 12)
+    mem.write_u8(dstAddr, 109, 13)
+    mem.write_u8(dstAddr, 116, 14)
+    mem.write_u8(dstAddr, 32, 15)
+    write_le32(dstAddr, 16, 16) // PCM fmt chunk size
+    write_le16(dstAddr, 20, 1)  // AudioFormat = PCM
+    write_le16(dstAddr, 22, channels)
+    write_le32(dstAddr, 24, sampleRate)
+    byteRate := sampleRate * channels * (bitsPerSample / 8)
+    blockAlign := channels * (bitsPerSample / 8)
+    write_le32(dstAddr, 28, byteRate)
+    write_le16(dstAddr, 32, blockAlign)
+    write_le16(dstAddr, 34, bitsPerSample)
+    // "data"
+    mem.write_u8(dstAddr, 100, 36)
+    mem.write_u8(dstAddr, 97, 37)
+    mem.write_u8(dstAddr, 116, 38)
+    mem.write_u8(dstAddr, 97, 39)
+    write_le32(dstAddr, 40, dataSize)
 }

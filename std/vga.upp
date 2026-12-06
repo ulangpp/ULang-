@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/vga.al - Full VGA Text Mode (80x25) Driver with Hardware Cursor & Colors
+// std/vga.upp - Full VGA Text Mode (80x25) Driver with Hardware Cursor & Colors
 
 use std.cpu
 use std.mem

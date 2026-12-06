@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 16: Encoding operations - hex, base64, marshal serialization.
 
 use std.encoding
@@ -6,7 +6,7 @@ use std.marshal
 use std.crypto
 
 // 1. Hex encoding
-original := "Hello Pawl 2026!"
+original := "Hello ULang++ 2026!"
 hex_encoded := encoding.to_hex(original)
 assert len(hex_encoded) > 0
 // Hex should be twice the length of original (each byte = 2 hex chars)

@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Everyday Test 03: JSON handling, parsing, serialization, and JSONPath querying.
 
 use std.json
@@ -19,7 +19,7 @@ assert item["title"] == "Buy groceries"
 assert item["completed"] == false
 
 // 3. Serializing maps to JSON
-payload_map: map[string, string] = {"status": "active", "service": "pawl-auth"}
+payload_map: map[string, string] = {"status": "active", "service": "ulang++-auth"}
 encoded := json.encode(payload_map)
 assert json.validate(encoded)
 

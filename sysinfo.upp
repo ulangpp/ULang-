@@ -1,0 +1,30 @@
+use std.mem
+use std.string
+
+func main() {
+    println("==========================================")
+    println("       ULang++ System & Architecture      ")
+    println("==========================================")
+    
+    // 1. Проверка работы с памятью и кучей (std.mem)
+    ptr := mem.alloc(128)
+    mem.write_u64(ptr, 123456789)
+    val := mem.read_u64(ptr)
+    mem.free(ptr)
+    
+    if val == 123456789 {
+        println("[OK] std.mem: Heap allocator and memory access verified")
+    }
+    
+    // 2. Обработка строк и архитектурный баннер (std.string)
+    banner := "Target Architecture: ARM64 / Windows AMD64"
+    if string.contains(banner, "ARM64") {
+        println("[OK] std.string: Substring match verified")
+    }
+    
+    upper_banner := string.upper(banner)
+    println("[OK] std.string: " + upper_banner)
+    
+    println("==========================================")
+    println("Status: Native Execution Ready")
+}

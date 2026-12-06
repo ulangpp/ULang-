@@ -1,0 +1,1370 @@
+use std.mem
+use std.io
+use std.env
+use std.cli
+use std.list
+use std.string
+
+g_k32 := 0
+g_u32 := 0
+g_gdi32 := 0
+g_comctl := 0
+g_shell := 0
+g_adv := 0
+
+g_GetModuleHandleA := 0
+g_GetModuleFileNameA := 0
+g_FindFirstFileA := 0
+g_FindNextFileA := 0
+g_FindClose := 0
+g_CopyFileA := 0
+g_CreateDirectoryA := 0
+g_GetFileAttributesA := 0
+g_CreateFileA := 0
+g_ReadFile := 0
+g_WriteFile := 0
+g_CloseHandle := 0
+g_GetFileSizeEx := 0
+g_SetFilePointerEx := 0
+g_DeleteFileA := 0
+
+g_RegisterClassExA := 0
+g_CreateWindowExA := 0
+g_DefWindowProcA := 0
+g_ShowWindow := 0
+g_UpdateWindow := 0
+g_GetMessageA := 0
+g_TranslateMessage := 0
+g_DispatchMessageA := 0
+g_PostQuitMessage := 0
+g_SendMessageA := 0
+g_SendMessageTimeoutA := 0
+g_SetWindowTextA := 0
+g_GetWindowTextA := 0
+g_EnableWindow := 0
+g_LoadCursorA := 0
+g_LoadIconA := 0
+g_LoadImageA := 0
+g_GetSystemMetrics := 0
+g_MessageBoxA := 0
+g_PeekMessageA := 0
+
+g_CreateFontA := 0
+g_CreateSolidBrush := 0
+g_SetTextColor := 0
+g_SetBkColor := 0
+g_SetBkMode := 0
+
+g_InitCommonControlsEx := 0
+g_SHBrowseForFolderA := 0
+g_SHGetPathFromIDListA := 0
+g_SHChangeNotify := 0
+g_ShellExecuteA := 0
+g_CoTaskMemFree := 0
+
+g_RegCreateKeyExA := 0
+g_RegOpenKeyExA := 0
+g_RegQueryValueExA := 0
+g_RegSetValueExA := 0
+g_RegDeleteKeyA := 0
+g_RegDeleteValueA := 0
+g_RegEnumValueA := 0
+g_RegCloseKey := 0
+g_hwnd := 0
+g_hEditPath := 0
+g_hBtnBrowse := 0
+g_hBtnInstall := 0
+g_hBtnClose := 0
+g_hProgress := 0
+g_hStatus := 0
+g_hTitle := 0
+g_hSub := 0
+g_hDestLbl := 0
+g_hInfo := 0
+
+g_bgBrush := 0
+g_editBrush := 0
+g_fontTitle := 0
+g_fontBody := 0
+g_fontMono := 0
+g_installing := 0
+
+func cstr(s: string) -> int {
+    n := len(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func read_cstr(ptr: int) -> string {
+    if ptr == 0 {
+        return ""
+    }
+    out := ""
+    i := 0
+    loop {
+        b := mem.read_u8(ptr, i)
+        if b == 0 {
+            break
+        }
+        out = out + string.from_code_point(b)
+        i = i + 1
+    }
+    return out
+}
+
+func read_bytes_str(ptr: int, n: int) -> string {
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
+    }
+    return out
+}
+
+func ascii_lower(s: string) -> string {
+    out := ""
+    n := len(s)
+    for i in 0..n {
+        c := s[i]
+        if c >= 65 and c <= 90 {
+            c = c + 32
+        }
+        out = out + string.from_code_point(c)
+    }
+    return out
+}
+
+func strip_trailing_slashes(p: string) -> string {
+    res := p
+    loop {
+        n := len(res)
+        if n <= 3 {
+            break
+        }
+        last := res[n - 1]
+        if last == 92 or last == 47 {
+            res = string.substring(res, 0, n - 1)
+        } else {
+            break
+        }
+    }
+    return res
+}
+
+func parent_dir(p: string) -> string {
+    n := len(p)
+    i := n - 1
+    while i >= 0 {
+        c := p[i]
+        if c == 92 or c == 47 {
+            if i == 0 {
+                return string.substring(p, 0, 1)
+            }
+            return string.substring(p, 0, i)
+        }
+        i = i - 1
+    }
+    return "."
+}
+
+func join_path(a: string, b: string) -> string {
+    if a == "" {
+        return b
+    }
+    clean := strip_trailing_slashes(a)
+    n := len(clean)
+    if n > 0 and (clean[n - 1] == 92 or clean[n - 1] == 47) {
+        return clean + b
+    }
+    return clean + "\\" + b
+}
+
+func dir_exists(path: string) -> bool {
+    pfn := g_GetFileAttributesA
+    p := cstr(path)
+    attr := pfn(p)
+    mem.free(p)
+    if attr == -1 or attr == 4294967295 {
+        return false
+    }
+    return __bit_and(attr, 16) != 0
+}
+
+func ensure_dir(path: string) {
+    clean := strip_trailing_slashes(path)
+    if clean == "" or len(clean) <= 2 {
+        return
+    }
+    if dir_exists(clean) {
+        return
+    }
+    p := parent_dir(clean)
+    if p != clean and p != "." and p != "" {
+        ensure_dir(p)
+    }
+    pfn := g_CreateDirectoryA
+    cp := cstr(clean)
+    pfn(cp, 0)
+    mem.free(cp)
+}
+
+func can_write_dir(dirPath: string) -> bool {
+    ensure_dir(dirPath)
+    if not dir_exists(dirPath) {
+        return false
+    }
+    probe := join_path(dirPath, ".ulang_write_test")
+    cf := g_CreateFileA
+    ch := g_CloseHandle
+    df := g_DeleteFileA
+    cp := cstr(probe)
+    h := cf(cp, 1073741824, 0, 0, 2, 128, 0)
+    if h == -1 or h == 0 {
+        mem.free(cp)
+        return false
+    }
+    ch(h)
+    df(cp)
+    mem.free(cp)
+    return true
+}
+
+func copy_single_file(src: string, dst: string) -> bool {
+    pfn := g_CopyFileA
+    cs := cstr(src)
+    cd := cstr(dst)
+    ok := pfn(cs, cd, 0)
+    mem.free(cs)
+    mem.free(cd)
+    return ok != 0
+}
+
+func copy_dir_recursive(src: string, dst: string) -> int {
+    if not dir_exists(src) {
+        return 0
+    }
+    ensure_dir(dst)
+
+    findFirst := g_FindFirstFileA
+    findNext := g_FindNextFileA
+    findClose := g_FindClose
+
+    pattern := join_path(src, "*")
+    cpat := cstr(pattern)
+    fdata := mem.alloc(512)
+    mem.zero(fdata, 512)
+    hFind := findFirst(cpat, fdata)
+    mem.free(cpat)
+
+    if hFind == -1 or hFind == 0 {
+        mem.free(fdata)
+        return 0
+    }
+
+    copied := 0
+    loop {
+        attr := mem.read_u32(fdata, 0)
+        name := read_cstr(fdata + 44)
+        if name != "." and name != ".." {
+            sChild := join_path(src, name)
+            dChild := join_path(dst, name)
+            if __bit_and(attr, 16) != 0 {
+                copied = copied + copy_dir_recursive(sChild, dChild)
+            } else {
+                if copy_single_file(sChild, dChild) {
+                    copied = copied + 1
+                }
+            }
+        }
+        mem.zero(fdata, 512)
+        more := findNext(hFind, fdata)
+        if more == 0 {
+            break
+        }
+    }
+
+    findClose(hFind)
+    mem.free(fdata)
+    return copied
+}
+func reg_set_str(hRoot: int, subKey: string, valueName: string, data: string, regType: int) -> bool {
+    regCreate := g_RegCreateKeyExA
+    regSet := g_RegSetValueExA
+    regClose := g_RegCloseKey
+
+    hkBuf := mem.alloc(8)
+    mem.write_u64(hkBuf, 0, 0)
+    cSub := cstr(subKey)
+    rc := regCreate(hRoot, cSub, 0, 0, 0, 131103, 0, hkBuf, 0)
+    mem.free(cSub)
+    if rc != 0 {
+        mem.free(hkBuf)
+        return false
+    }
+
+    hKey := mem.read_u64(hkBuf, 0)
+    mem.free(hkBuf)
+
+    cVal := 0
+    if valueName != "" {
+        cVal = cstr(valueName)
+    }
+    cData := cstr(data)
+    rc2 := regSet(hKey, cVal, 0, regType, cData, len(data) + 1)
+    if cVal != 0 {
+        mem.free(cVal)
+    }
+    mem.free(cData)
+    regClose(hKey)
+    return rc2 == 0
+}
+
+func reg_query_str(hRoot: int, subKey: string, valueName: string, outTypePtr: int) -> string {
+    regOpen := g_RegOpenKeyExA
+    regQuery := g_RegQueryValueExA
+    regClose := g_RegCloseKey
+
+    hkBuf := mem.alloc(8)
+    mem.write_u64(hkBuf, 0, 0)
+    cSub := cstr(subKey)
+    rc := regOpen(hRoot, cSub, 0, 131097, hkBuf)
+    mem.free(cSub)
+    if rc != 0 {
+        mem.free(hkBuf)
+        return ""
+    }
+    hKey := mem.read_u64(hkBuf, 0)
+    mem.free(hkBuf)
+
+    bufCap := 32768
+    dataBuf := mem.alloc(bufCap)
+    mem.zero(dataBuf, bufCap)
+    szBuf := mem.alloc(8)
+    mem.write_u32(szBuf, bufCap - 1, 0)
+
+    cVal := cstr(valueName)
+    rc2 := regQuery(hKey, cVal, 0, outTypePtr, dataBuf, szBuf)
+    mem.free(cVal)
+    regClose(hKey)
+
+    res := ""
+    if rc2 == 0 {
+        res = read_cstr(dataBuf)
+    }
+    mem.free(szBuf)
+    mem.free(dataBuf)
+    return res
+}
+
+func reg_delete_key(hRoot: int, subKey: string) {
+    regDel := g_RegDeleteKeyA
+    cSub := cstr(subKey)
+    regDel(hRoot, cSub)
+    mem.free(cSub)
+}
+
+func reg_clear_values(hRoot: int, subKey: string) {
+    regOpen := g_RegOpenKeyExA
+    regEnum := g_RegEnumValueA
+    regDelVal := g_RegDeleteValueA
+    regClose := g_RegCloseKey
+
+    hkBuf := mem.alloc(8)
+    mem.write_u64(hkBuf, 0, 0)
+    cSub := cstr(subKey)
+    rc := regOpen(hRoot, cSub, 0, 131103, hkBuf)
+    mem.free(cSub)
+    if rc != 0 {
+        mem.free(hkBuf)
+        return
+    }
+    hKey := mem.read_u64(hkBuf, 0)
+    mem.free(hkBuf)
+
+    nameBuf := mem.alloc(512)
+    szBuf := mem.alloc(8)
+    loop {
+        mem.zero(nameBuf, 512)
+        mem.write_u32(szBuf, 511, 0)
+        rcE := regEnum(hKey, 0, nameBuf, szBuf, 0, 0, 0, 0)
+        if rcE != 0 {
+            break
+        }
+        rcD := regDelVal(hKey, nameBuf)
+        if rcD != 0 {
+            break
+        }
+    }
+    mem.free(szBuf)
+    mem.free(nameBuf)
+    regClose(hKey)
+}
+
+func append_path_if_missing(existing: string, target: string) -> string {
+    cleanTarget := ascii_lower(strip_trailing_slashes(target))
+    parts := string.split(existing, ";")
+    rebuilt := ""
+    found := false
+    for i in 0..len(parts) {
+        part := string.trim(parts[i])
+        if part != "" {
+            norm := ascii_lower(strip_trailing_slashes(part))
+            if norm == cleanTarget {
+                found = true
+            }
+            if rebuilt == "" {
+                rebuilt = part
+            } else {
+                rebuilt = rebuilt + ";" + part
+            }
+        }
+    }
+    if found {
+        return ""
+    }
+    if rebuilt == "" {
+        return target
+    }
+    return rebuilt + ";" + target
+}
+
+func update_path_key(hRoot: int, subKey: string, target: string) -> bool {
+    typePtr := mem.alloc(8)
+    mem.write_u32(typePtr, 2, 0) // REG_EXPAND_SZ = 2
+    cur := reg_query_str(hRoot, subKey, "Path", typePtr)
+    valType := mem.read_u32(typePtr, 0)
+    mem.free(typePtr)
+    if valType != 1 and valType != 2 {
+        valType = 2
+    }
+
+    updated := append_path_if_missing(cur, target)
+    if updated == "" {
+        return true
+    }
+    return reg_set_str(hRoot, subKey, "Path", updated, valType)
+}
+
+func add_to_path(target: string) {
+    HKCU := -2147483647
+    HKLM := -2147483646
+    cleanTarget := strip_trailing_slashes(target)
+    stdDir := join_path(cleanTarget, "std")
+
+    okM1 := update_path_key(HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", cleanTarget)
+    okM2 := update_path_key(HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", stdDir)
+    okU1 := update_path_key(HKCU, "Environment", cleanTarget)
+    okU2 := update_path_key(HKCU, "Environment", stdDir)
+
+    if okM1 or okM2 or okU1 or okU2 {
+        sendTimeout := g_SendMessageTimeoutA
+        cEnv := cstr("Environment")
+        resBuf := mem.alloc(8)
+        mem.write_u64(resBuf, 0, 0)
+        sendTimeout(65535, 26, 0, cEnv, 2, 3000, resBuf)
+        mem.free(resBuf)
+        mem.free(cEnv)
+    }
+}
+
+// ============================================================================
+// Editor Discovery, VS Code Extension Targets & .upp Association
+// ============================================================================
+
+func collect_vscode_dest_dirs() -> list[string] {
+    dests: list[string] = []
+    seen: list[string] = []
+    extFolder := "ulangpp.ulangpp-2.4.4"
+
+    userProfile := env.get_env("USERPROFILE")
+    if userProfile != "" {
+        d1 := join_path(userProfile, ".vscode\\extensions\\" + extFolder)
+        list.push(dests, d1)
+        list.push(seen, ascii_lower(d1))
+
+        cRoot := join_path(userProfile, ".cursor")
+        if dir_exists(cRoot) {
+            d2 := join_path(cRoot, "extensions\\" + extFolder)
+            list.push(dests, d2)
+            list.push(seen, ascii_lower(d2))
+        }
+    }
+
+    // Also scan C:\Users\* in case installer runs elevated under a different Admin profile
+    findFirst := g_FindFirstFileA
+    findNext := g_FindNextFileA
+    findClose := g_FindClose
+    cpat := cstr("C:\\Users\\*")
+    fdata := mem.alloc(512)
+    mem.zero(fdata, 512)
+    hFind := findFirst(cpat, fdata)
+    mem.free(cpat)
+
+    if hFind != -1 and hFind != 0 {
+        loop {
+            attr := mem.read_u32(fdata, 0)
+            name := read_cstr(fdata + 44)
+            lname := ascii_lower(name)
+            if __bit_and(attr, 16) != 0 and name != "." and name != ".." and lname != "public" and lname != "default" and lname != "default user" and lname != "all users" {
+                uDir := join_path("C:\\Users", name)
+                vscDir := join_path(uDir, ".vscode")
+                curDir := join_path(uDir, ".cursor")
+                if dir_exists(vscDir) {
+                    cand := join_path(vscDir, "extensions\\" + extFolder)
+                    lcand := ascii_lower(cand)
+                    already := false
+                    for j in 0..len(seen) {
+                        if seen[j] == lcand { already = true }
+                    }
+                    if not already {
+                        list.push(dests, cand)
+                        list.push(seen, lcand)
+                    }
+                }
+                if dir_exists(curDir) {
+                    cand2 := join_path(curDir, "extensions\\" + extFolder)
+                    lcand2 := ascii_lower(cand2)
+                    already2 := false
+                    for j in 0..len(seen) {
+                        if seen[j] == lcand2 { already2 = true }
+                    }
+                    if not already2 {
+                        list.push(dests, cand2)
+                        list.push(seen, lcand2)
+                    }
+                }
+            }
+            mem.zero(fdata, 512)
+            if findNext(hFind, fdata) == 0 {
+                break
+            }
+        }
+        findClose(hFind)
+    }
+    mem.free(fdata)
+    return dests
+}
+
+func find_vscode_exe() -> string {
+    localApp := env.get_env("LOCALAPPDATA")
+    if localApp != "" {
+        p1 := join_path(localApp, "Programs\\Microsoft VS Code\\Code.exe")
+        if io.file_exists(p1) { return p1 }
+    }
+    if io.file_exists("C:\\Program Files\\Microsoft VS Code\\Code.exe") {
+        return "C:\\Program Files\\Microsoft VS Code\\Code.exe"
+    }
+    if io.file_exists("C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe") {
+        return "C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe"
+    }
+    // Check C:\Users\*\AppData\Local\Programs\Microsoft VS Code\Code.exe
+    findFirst := g_FindFirstFileA
+    findNext := g_FindNextFileA
+    findClose := g_FindClose
+    cpat := cstr("C:\\Users\\*")
+    fdata := mem.alloc(512)
+    mem.zero(fdata, 512)
+    hFind := findFirst(cpat, fdata)
+    mem.free(cpat)
+    found := ""
+    if hFind != -1 and hFind != 0 {
+        loop {
+            attr := mem.read_u32(fdata, 0)
+            name := read_cstr(fdata + 44)
+            if __bit_and(attr, 16) != 0 and name != "." and name != ".." {
+                cand := join_path("C:\\Users", name) + "\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+                if io.file_exists(cand) {
+                    found = cand
+                    break
+                }
+            }
+            mem.zero(fdata, 512)
+            if findNext(hFind, fdata) == 0 { break }
+        }
+        findClose(hFind)
+    }
+    mem.free(fdata)
+    return found
+}
+
+func detect_upp_editor_cmd() -> string {
+    vsc := find_vscode_exe()
+    if vsc != "" {
+        return "\"" + vsc + "\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files\\Sublime Text\\sublime_text.exe") {
+        return "\"C:\\Program Files\\Sublime Text\\sublime_text.exe\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files\\Sublime Text 3\\sublime_text.exe") {
+        return "\"C:\\Program Files\\Sublime Text 3\\sublime_text.exe\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files (x86)\\Sublime Text\\sublime_text.exe") {
+        return "\"C:\\Program Files (x86)\\Sublime Text\\sublime_text.exe\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files (x86)\\Sublime Text 3\\sublime_text.exe") {
+        return "\"C:\\Program Files (x86)\\Sublime Text 3\\sublime_text.exe\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files\\Notepad++\\notepad++.exe") {
+        return "\"C:\\Program Files\\Notepad++\\notepad++.exe\" \"%1\""
+    }
+    if io.file_exists("C:\\Program Files (x86)\\Notepad++\\notepad++.exe") {
+        return "\"C:\\Program Files (x86)\\Notepad++\\notepad++.exe\" \"%1\""
+    }
+    return "\"C:\\Windows\\System32\\notepad.exe\" \"%1\""
+}
+
+func detect_upp_editor_name() -> string {
+    if find_vscode_exe() != "" { return "VS Code" }
+    if io.file_exists("C:\\Program Files\\Sublime Text\\sublime_text.exe") or io.file_exists("C:\\Program Files\\Sublime Text 3\\sublime_text.exe") or io.file_exists("C:\\Program Files (x86)\\Sublime Text\\sublime_text.exe") or io.file_exists("C:\\Program Files (x86)\\Sublime Text 3\\sublime_text.exe") {
+        return "Sublime Text"
+    }
+    if io.file_exists("C:\\Program Files\\Notepad++\\notepad++.exe") or io.file_exists("C:\\Program Files (x86)\\Notepad++\\notepad++.exe") {
+        return "Notepad++"
+    }
+    return "Notepad"
+}
+
+func register_upp_association(target: string, icoPath: string) -> string {
+    HKCU := -2147483647
+    HKLM := -2147483646
+    REG_SZ := 1
+
+    editorCmd := detect_upp_editor_cmd()
+    editorName := detect_upp_editor_name()
+    exePath := join_path(target, "u++.exe")
+    iconVal := "\"" + icoPath + "\",0"
+    checkCmd := "\"" + exePath + "\" check \"%1\""
+
+    roots := [HKCU, HKLM]
+    for i in 0..len(roots) {
+        r := roots[i]
+        reg_set_str(r, "Software\\Classes\\.upp", "", "ULang++.Source", REG_SZ)
+        reg_set_str(r, "Software\\Classes\\.upp", "Content Type", "text/plain", REG_SZ)
+        reg_set_str(r, "Software\\Classes\\.upp\\DefaultIcon", "", iconVal, REG_SZ)
+        reg_set_str(r, "Software\\Classes\\.upp\\shell\\open\\command", "", editorCmd, REG_SZ)
+        reg_set_str(r, "Software\\Classes\\.upp\\shell\\check\\command", "", checkCmd, REG_SZ)
+
+        reg_set_str(r, "Software\\Classes\\ULang++.Source", "", "ULang++ source file", REG_SZ)
+        reg_set_str(r, "Software\\Classes\\ULang++.Source\\DefaultIcon", "", iconVal, REG_SZ)
+        reg_set_str(r, "Software\\Classes\\ULang++.Source\\shell\\open\\command", "", editorCmd, REG_SZ)
+        reg_set_str(r, "Software\\Classes\\ULang++.Source\\shell\\check\\command", "", checkCmd, REG_SZ)
+    }
+
+    reg_delete_key(HKCU, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.upp\\UserChoice")
+    reg_clear_values(HKCU, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.upp\\OpenWithProgids")
+
+    shNotify := g_SHChangeNotify
+    shNotify(134217728, 0, 0, 0)
+    return editorName
+}
+
+// ============================================================================
+// Self-Extracting Embedded Payload (ULANGPK1) + External Fallback
+// ============================================================================
+
+func get_exe_path() -> string {
+    pfn := g_GetModuleFileNameA
+    buf := mem.alloc(512)
+    mem.zero(buf, 512)
+    pfn(0, buf, 511)
+    full := read_cstr(buf)
+    mem.free(buf)
+    return full
+}
+
+func get_exe_dir() -> string {
+    return parent_dir(get_exe_path())
+}
+
+func read_exact(hFile: int, buf: int, count: int) -> bool {
+    rf := g_ReadFile
+    rdBuf := mem.alloc(8)
+    total := 0
+    while total < count {
+        mem.write_u32(rdBuf, 0, 0)
+        ok := rf(hFile, buf + total, count - total, rdBuf, 0)
+        got := mem.read_u32(rdBuf, 0)
+        if ok == 0 or got <= 0 {
+            mem.free(rdBuf)
+            return false
+        }
+        total = total + got
+    }
+    mem.free(rdBuf)
+    return true
+}
+
+func write_exact(hFile: int, buf: int, count: int) -> bool {
+    wf := g_WriteFile
+    wrBuf := mem.alloc(8)
+    total := 0
+    while total < count {
+        mem.write_u32(wrBuf, 0, 0)
+        ok := wf(hFile, buf + total, count - total, wrBuf, 0)
+        put := mem.read_u32(wrBuf, 0)
+        if ok == 0 or put <= 0 {
+            mem.free(wrBuf)
+            return false
+        }
+        total = total + put
+    }
+    mem.free(wrBuf)
+    return true
+}
+
+func write_stream_to_file(hSrc: int, dstPath: string, fileSize: int, ioBuf: int, ioCap: int) -> bool {
+    ensure_dir(parent_dir(dstPath))
+    cf := g_CreateFileA
+    ch := g_CloseHandle
+    cd := cstr(dstPath)
+    hDst := cf(cd, 1073741824, 0, 0, 2, 128, 0)
+    mem.free(cd)
+    if hDst == -1 or hDst == 0 {
+        return false
+    }
+
+    rem := fileSize
+    okAll := true
+    while rem > 0 {
+        chunk := rem
+        if chunk > ioCap {
+            chunk = ioCap
+        }
+        if not read_exact(hSrc, ioBuf, chunk) {
+            okAll = false
+            break
+        }
+        if not write_exact(hDst, ioBuf, chunk) {
+            okAll = false
+            break
+        }
+        rem = rem - chunk
+    }
+    ch(hDst)
+    return okAll
+}
+
+func extract_embedded_payload(target: string, vscDests: list[string]) -> int {
+    exePath := get_exe_path()
+    cf := g_CreateFileA
+    gs := g_GetFileSizeEx
+    sp := g_SetFilePointerEx
+    ch := g_CloseHandle
+
+    cExe := cstr(exePath)
+    // GENERIC_READ = 2147483648, FILE_SHARE_READ = 1, OPEN_EXISTING = 3
+    hFile := cf(cExe, 2147483648, 1, 0, 3, 128, 0)
+    mem.free(cExe)
+    if hFile == -1 or hFile == 0 {
+        return -1
+    }
+
+    szBuf := mem.alloc(8)
+    mem.write_u64(szBuf, 0, 0)
+    if gs(hFile, szBuf) == 0 {
+        mem.free(szBuf)
+        ch(hFile)
+        return -1
+    }
+    totalSize := mem.read_u64(szBuf, 0)
+    mem.free(szBuf)
+    if totalSize < 32 {
+        ch(hFile)
+        return -1
+    }
+
+    footer := mem.alloc(24)
+    sp(hFile, totalSize - 24, 0, 0)
+    if not read_exact(hFile, footer, 24) {
+        mem.free(footer)
+        ch(hFile)
+        return -1
+    }
+
+    // Check magic "ULANGPK1"
+    isPack := mem.read_u8(footer, 0) == 85 and mem.read_u8(footer, 1) == 76 and mem.read_u8(footer, 2) == 65 and mem.read_u8(footer, 3) == 78 and mem.read_u8(footer, 4) == 71 and mem.read_u8(footer, 5) == 80 and mem.read_u8(footer, 6) == 75 and mem.read_u8(footer, 7) == 49
+    if not isPack {
+        mem.free(footer)
+        ch(hFile)
+        return -1
+    }
+
+    payloadOff := mem.read_u64(footer, 8)
+    fileCount := mem.read_u64(footer, 16)
+    mem.free(footer)
+
+    sp(hFile, payloadOff, 0, 0)
+
+    hdrBuf := mem.alloc(16)
+    pathBuf := mem.alloc(1024)
+    ioCap := 65536
+    ioBuf := mem.alloc(ioCap)
+    extracted := 0
+    vscCopied := 0
+
+    for i in 0..fileCount {
+        if not read_exact(hFile, hdrBuf, 4) { break }
+        pLen := mem.read_u32(hdrBuf, 0)
+        if pLen <= 0 or pLen >= 1020 { break }
+        if not read_exact(hFile, pathBuf, pLen) { break }
+        relPath := read_bytes_str(pathBuf, pLen)
+
+        if not read_exact(hFile, hdrBuf, 8) { break }
+        fSize := mem.read_u64(hdrBuf, 0)
+
+        if string.starts_with(relPath, "vscode\\") {
+            subRel := string.substring(relPath, 7)
+            if len(vscDests) > 0 {
+                firstDst := join_path(vscDests[0], subRel)
+                if write_stream_to_file(hFile, firstDst, fSize, ioBuf, ioCap) {
+                    vscCopied = vscCopied + 1
+                    extracted = extracted + 1
+                }
+                for j in 1..len(vscDests) {
+                    extraDst := join_path(vscDests[j], subRel)
+                    ensure_dir(parent_dir(extraDst))
+                    copy_single_file(firstDst, extraDst)
+                }
+            } else {
+                // Skip file bytes if no destination
+                curPos := mem.alloc(8)
+                sp(hFile, fSize, curPos, 1)
+                mem.free(curPos)
+            }
+        } else {
+            outFile := join_path(target, relPath)
+            if write_stream_to_file(hFile, outFile, fSize, ioBuf, ioCap) {
+                extracted = extracted + 1
+            }
+        }
+    }
+
+    mem.free(ioBuf)
+    mem.free(pathBuf)
+    mem.free(hdrBuf)
+    ch(hFile)
+    if vscCopied > 0 {
+        return 1000000 + extracted
+    }
+    return extracted
+}
+
+func set_ui_status(percent: int, msg: string) {
+    sendMsg := g_SendMessageA
+    setText := g_SetWindowTextA
+    peekMsg := g_PeekMessageA
+    transMsg := g_TranslateMessage
+    dispMsg := g_DispatchMessageA
+
+    if g_hProgress != 0 {
+        sendMsg(g_hProgress, 1026, percent, 0)
+    }
+    if g_hStatus != 0 {
+        cm := cstr(msg)
+        setText(g_hStatus, cm)
+        mem.free(cm)
+    }
+    if g_hwnd != 0 {
+        m := mem.alloc(64)
+        for k in 0..16 {
+            mem.zero(m, 64)
+            has := peekMsg(m, 0, 0, 0, 1)
+            if has == 0 {
+                break
+            }
+            transMsg(m)
+            dispMsg(m)
+        }
+        mem.free(m)
+    }
+}
+
+func perform_install(target: string) -> string {
+    cleanTarget := strip_trailing_slashes(target)
+    if not can_write_dir(cleanTarget) {
+        return "NEED_ADMIN"
+    }
+
+    vscDests := collect_vscode_dest_dirs()
+    set_ui_status(15, "Extracting ULang++ 2.4.4 & VS Code extension...")
+
+    embRes := extract_embedded_payload(cleanTarget, vscDests)
+    vscOk := false
+
+    if embRes >= 0 {
+        if embRes >= 1000000 {
+            vscOk = true
+        }
+    } else {
+        // Fallback to external payload folder next to ULangSetup.exe
+        exeDir := get_exe_dir()
+        payloadDir := ""
+        vscodeSrc := ""
+        mode := 0
+        p1 := join_path(exeDir, "installer\\payload")
+        p2 := join_path(exeDir, "payload")
+        if io.file_exists(join_path(p1, "u++.exe")) {
+            payloadDir = p1
+            vscodeSrc = join_path(p1, "vscode")
+            mode = 1
+        } elif io.file_exists(join_path(p2, "u++.exe")) {
+            payloadDir = p2
+            vscodeSrc = join_path(p2, "vscode")
+            mode = 1
+        } elif io.file_exists(join_path(exeDir, "result\\u++.exe")) {
+            payloadDir = join_path(exeDir, "result")
+            vscodeSrc = join_path(exeDir, "installer\\vscode")
+            mode = 2
+        }
+
+        if mode == 0 {
+            return "ERROR: embedded payload missing and no payload folder found."
+        }
+
+        set_ui_status(35, "Copying compiler and standard library...")
+        if mode == 1 {
+            copy_dir_recursive(payloadDir, cleanTarget)
+        } else {
+            copy_single_file(join_path(payloadDir, "ulang++.exe"), join_path(cleanTarget, "ulang++.exe"))
+            copy_single_file(join_path(payloadDir, "u++.exe"), join_path(cleanTarget, "u++.exe"))
+            copy_single_file(join_path(payloadDir, "upp.exe"), join_path(cleanTarget, "upp.exe"))
+            copy_dir_recursive(join_path(payloadDir, "std"), join_path(cleanTarget, "std"))
+            copy_single_file(join_path(exeDir, "ULang++_FILE-ICO.ico"), join_path(cleanTarget, "ULang++_FILE-ICO.ico"))
+            copy_single_file(join_path(exeDir, "LICENSE"), join_path(cleanTarget, "LICENSE"))
+            copy_single_file(join_path(exeDir, "NOTICE"), join_path(cleanTarget, "NOTICE"))
+            copy_single_file(join_path(exeDir, "README.md"), join_path(cleanTarget, "README.md"))
+            copy_single_file(join_path(exeDir, "CHANGELOG.md"), join_path(cleanTarget, "CHANGELOG.md"))
+        }
+
+        set_ui_status(55, "Installing VS Code extension...")
+        if dir_exists(vscodeSrc) {
+            for j in 0..len(vscDests) {
+                if copy_dir_recursive(vscodeSrc, vscDests[j]) > 0 {
+                    vscOk = true
+                }
+            }
+        }
+    }
+
+    set_ui_status(75, "Updating system and user PATH...")
+    add_to_path(cleanTarget)
+
+    set_ui_status(90, "Registering .upp icon and editor association...")
+    icoPath := join_path(cleanTarget, "ULang++_FILE-ICO.ico")
+    editorName := register_upp_association(cleanTarget, icoPath)
+
+    vscLabel := "skipped"
+    if vscOk {
+        vscLabel = "installed"
+    }
+    summary := "Done! .upp -> " + editorName + " | VS Code ext: " + vscLabel + " | PATH updated."
+    set_ui_status(100, summary)
+    return summary
+}
+
+// ============================================================================
+// Win32 GUI Window & Event Loop
+// ============================================================================
+
+func set_ctrl_font(hCtrl: int, hFont: int) {
+    sendMsg := g_SendMessageA
+    sendMsg(hCtrl, 48, hFont, 1)
+}
+
+func make_child(cls: string, text: string, style: int, exStyle: int, x: int, y: int, w: int, h: int, id: int, hInst: int) -> int {
+    cw := g_CreateWindowExA
+    cCls := cstr(cls)
+    cTxt := cstr(text)
+    hwnd := cw(exStyle, cCls, cTxt, 1073741824 + 268435456 + style, x, y, w, h, g_hwnd, id, hInst, 0)
+    mem.free(cCls)
+    mem.free(cTxt)
+    return hwnd
+}
+
+func browse_folder() {
+    shBrowse := g_SHBrowseForFolderA
+    shPath := g_SHGetPathFromIDListA
+    coFree := g_CoTaskMemFree
+    setText := g_SetWindowTextA
+
+    bi := mem.alloc(64)
+    mem.zero(bi, 64)
+    disp := mem.alloc(264)
+    mem.zero(disp, 264)
+    title := cstr("Select ULang++ installation folder")
+
+    mem.write_u64(bi, g_hwnd, 0)
+    mem.write_u64(bi, disp, 16)
+    mem.write_u64(bi, title, 24)
+    mem.write_u32(bi, 65, 32)
+
+    pidl := shBrowse(bi)
+    if pidl != 0 {
+        outPath := mem.alloc(512)
+        mem.zero(outPath, 512)
+        if shPath(pidl, outPath) != 0 {
+            sel := read_cstr(outPath)
+            if sel != "" {
+                cSel := cstr(sel)
+                setText(g_hEditPath, cSel)
+                mem.free(cSel)
+            }
+        }
+        mem.free(outPath)
+        coFree(pidl)
+    }
+
+    mem.free(title)
+    mem.free(disp)
+    mem.free(bi)
+}
+
+func on_install_clicked() {
+    if g_installing != 0 {
+        return
+    }
+    getTxt := g_GetWindowTextA
+    enableWin := g_EnableWindow
+    msgBox := g_MessageBoxA
+
+    buf := mem.alloc(512)
+    mem.zero(buf, 512)
+    getTxt(g_hEditPath, buf, 511)
+    target := string.trim(read_cstr(buf))
+    mem.free(buf)
+
+    if target == "" {
+        cMsg := cstr("Choose an installation folder.")
+        cCap := cstr("ULang++ 2.4.4 Setup")
+        msgBox(g_hwnd, cMsg, cCap, 48)
+        mem.free(cMsg)
+        mem.free(cCap)
+        return
+    }
+
+    g_installing = 1
+    enableWin(g_hBtnInstall, 0)
+    enableWin(g_hBtnBrowse, 0)
+    enableWin(g_hEditPath, 0)
+
+    res := perform_install(target)
+    g_installing = 0
+
+    if res == "NEED_ADMIN" {
+        if g_ShellExecuteA != 0 {
+            shExec := g_ShellExecuteA
+            cVerb := cstr("runas")
+            cExe := cstr(get_exe_path())
+            rc := shExec(g_hwnd, cVerb, cExe, 0, 0, 1)
+            mem.free(cVerb)
+            mem.free(cExe)
+            if rc > 32 {
+                pq := g_PostQuitMessage
+                pq(0)
+                return
+            }
+        }
+        enableWin(g_hBtnInstall, 1)
+        enableWin(g_hBtnBrowse, 1)
+        enableWin(g_hEditPath, 1)
+        cAdm := cstr("Administrator privileges required for this folder.\nRun ULangSetup.exe as Administrator or pick a user folder.")
+        cCap := cstr("ULang++ 2.4.4 Setup")
+        msgBox(g_hwnd, cAdm, cCap, 48)
+        mem.free(cAdm)
+        mem.free(cCap)
+        return
+    }
+
+    if string.starts_with(res, "ERROR:") {
+        enableWin(g_hBtnInstall, 1)
+        enableWin(g_hBtnBrowse, 1)
+        enableWin(g_hEditPath, 1)
+        cErr := cstr(res)
+        cCap := cstr("ULang++ 2.4.4 Setup")
+        msgBox(g_hwnd, cErr, cCap, 16)
+        mem.free(cErr)
+        mem.free(cCap)
+    } else {
+        cOk := cstr(res + "\n\nOpen a new terminal and run: u++ version")
+        cCap := cstr("ULang++ 2.4.4 Setup Complete")
+        msgBox(g_hwnd, cOk, cCap, 64)
+        mem.free(cOk)
+        mem.free(cCap)
+    }
+}
+
+func wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int {
+    if msg == 2 {
+        pq := g_PostQuitMessage
+        pq(0)
+        return 0
+    }
+    if msg == 312 {
+        setTxtCol := g_SetTextColor
+        setBkCol := g_SetBkColor
+        setBkMode := g_SetBkMode
+        setTxtCol(wparam, 16777215)
+        setBkCol(wparam, 1184274)
+        setBkMode(wparam, 1)
+        return g_bgBrush
+    }
+    if msg == 307 {
+        setTxtCol := g_SetTextColor
+        setBkCol := g_SetBkColor
+        setTxtCol(wparam, 16777215)
+        setBkCol(wparam, 2105376)
+        return g_editBrush
+    }
+    if msg == 273 {
+        ctrlId := __bit_and(wparam, 65535)
+        if ctrlId == 102 {
+            browse_folder()
+            return 0
+        }
+        if ctrlId == 103 {
+            on_install_clicked()
+            return 0
+        }
+        if ctrlId == 104 {
+            pq := g_PostQuitMessage
+            pq(0)
+            return 0
+        }
+    }
+    defProc := g_DefWindowProcA
+    return defProc(hwnd, msg, wparam, lparam)
+}
+
+func init_win32() -> bool {
+    g_k32 = __native_dlopen("kernel32.dll")
+    g_u32 = __native_dlopen("user32.dll")
+    g_gdi32 = __native_dlopen("gdi32.dll")
+    g_comctl = __native_dlopen("comctl32.dll")
+    g_shell = __native_dlopen("shell32.dll")
+    g_adv = __native_dlopen("advapi32.dll")
+
+    if g_k32 == 0 or g_u32 == 0 or g_gdi32 == 0 or g_shell == 0 or g_adv == 0 {
+        return false
+    }
+
+    g_GetModuleHandleA = __native_dlsym(g_k32, "GetModuleHandleA")
+    g_GetModuleFileNameA = __native_dlsym(g_k32, "GetModuleFileNameA")
+    g_FindFirstFileA = __native_dlsym(g_k32, "FindFirstFileA")
+    g_FindNextFileA = __native_dlsym(g_k32, "FindNextFileA")
+    g_FindClose = __native_dlsym(g_k32, "FindClose")
+    g_CopyFileA = __native_dlsym(g_k32, "CopyFileA")
+    g_CreateDirectoryA = __native_dlsym(g_k32, "CreateDirectoryA")
+    g_GetFileAttributesA = __native_dlsym(g_k32, "GetFileAttributesA")
+    g_CreateFileA = __native_dlsym(g_k32, "CreateFileA")
+    g_ReadFile = __native_dlsym(g_k32, "ReadFile")
+    g_WriteFile = __native_dlsym(g_k32, "WriteFile")
+    g_CloseHandle = __native_dlsym(g_k32, "CloseHandle")
+    g_GetFileSizeEx = __native_dlsym(g_k32, "GetFileSizeEx")
+    g_SetFilePointerEx = __native_dlsym(g_k32, "SetFilePointerEx")
+    g_DeleteFileA = __native_dlsym(g_k32, "DeleteFileA")
+
+    g_RegisterClassExA = __native_dlsym(g_u32, "RegisterClassExA")
+    g_CreateWindowExA = __native_dlsym(g_u32, "CreateWindowExA")
+    g_DefWindowProcA = __native_dlsym(g_u32, "DefWindowProcA")
+    g_ShowWindow = __native_dlsym(g_u32, "ShowWindow")
+    g_UpdateWindow = __native_dlsym(g_u32, "UpdateWindow")
+    g_GetMessageA = __native_dlsym(g_u32, "GetMessageA")
+    g_TranslateMessage = __native_dlsym(g_u32, "TranslateMessage")
+    g_DispatchMessageA = __native_dlsym(g_u32, "DispatchMessageA")
+    g_PostQuitMessage = __native_dlsym(g_u32, "PostQuitMessage")
+    g_SendMessageA = __native_dlsym(g_u32, "SendMessageA")
+    g_SendMessageTimeoutA = __native_dlsym(g_u32, "SendMessageTimeoutA")
+    g_SetWindowTextA = __native_dlsym(g_u32, "SetWindowTextA")
+    g_GetWindowTextA = __native_dlsym(g_u32, "GetWindowTextA")
+    g_EnableWindow = __native_dlsym(g_u32, "EnableWindow")
+    g_LoadCursorA = __native_dlsym(g_u32, "LoadCursorA")
+    g_LoadIconA = __native_dlsym(g_u32, "LoadIconA")
+    g_LoadImageA = __native_dlsym(g_u32, "LoadImageA")
+    g_GetSystemMetrics = __native_dlsym(g_u32, "GetSystemMetrics")
+    g_MessageBoxA = __native_dlsym(g_u32, "MessageBoxA")
+    g_PeekMessageA = __native_dlsym(g_u32, "PeekMessageA")
+
+    g_CreateFontA = __native_dlsym(g_gdi32, "CreateFontA")
+    g_CreateSolidBrush = __native_dlsym(g_gdi32, "CreateSolidBrush")
+    g_SetTextColor = __native_dlsym(g_gdi32, "SetTextColor")
+    g_SetBkColor = __native_dlsym(g_gdi32, "SetBkColor")
+    g_SetBkMode = __native_dlsym(g_gdi32, "SetBkMode")
+
+    if g_comctl != 0 {
+        g_InitCommonControlsEx = __native_dlsym(g_comctl, "InitCommonControlsEx")
+    }
+    g_SHBrowseForFolderA = __native_dlsym(g_shell, "SHBrowseForFolderA")
+    g_SHGetPathFromIDListA = __native_dlsym(g_shell, "SHGetPathFromIDListA")
+    g_SHChangeNotify = __native_dlsym(g_shell, "SHChangeNotify")
+    g_ShellExecuteA = __native_dlsym(g_shell, "ShellExecuteA")
+    ole := __native_dlopen("ole32.dll")
+    if ole != 0 {
+        g_CoTaskMemFree = __native_dlsym(ole, "CoTaskMemFree")
+    }
+
+    g_RegCreateKeyExA = __native_dlsym(g_adv, "RegCreateKeyExA")
+    g_RegOpenKeyExA = __native_dlsym(g_adv, "RegOpenKeyExA")
+    g_RegQueryValueExA = __native_dlsym(g_adv, "RegQueryValueExA")
+    g_RegSetValueExA = __native_dlsym(g_adv, "RegSetValueExA")
+    g_RegDeleteKeyA = __native_dlsym(g_adv, "RegDeleteKeyA")
+    g_RegDeleteValueA = __native_dlsym(g_adv, "RegDeleteValueA")
+    g_RegEnumValueA = __native_dlsym(g_adv, "RegEnumValueA")
+    g_RegCloseKey = __native_dlsym(g_adv, "RegCloseKey")
+    return true
+}
+
+func main() -> int {
+    if not init_win32() {
+        return 1
+    }
+
+    args := cli.args()
+    for i in 1..len(args) {
+        a := args[i]
+        if string.starts_with(a, "/DIR:") {
+            dir := string.substring(a, 5)
+            perform_install(dir)
+            return 0
+        }
+    }
+
+    if g_InitCommonControlsEx != 0 {
+        initCC := g_InitCommonControlsEx
+        icc := mem.alloc(8)
+        mem.write_u32(icc, 8, 0)
+        mem.write_u32(icc, 65535, 4)
+        initCC(icc)
+        mem.free(icc)
+    }
+
+    getMod := g_GetModuleHandleA
+    hInst := getMod(0)
+
+    createBrush := g_CreateSolidBrush
+    g_bgBrush = createBrush(1184274)
+    g_editBrush = createBrush(2105376)
+
+    createFont := g_CreateFontA
+    fSegoe := cstr("Segoe UI")
+    fMono := cstr("Consolas")
+    g_fontTitle = createFont(-24, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontBody = createFont(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fSegoe)
+    g_fontMono = createFont(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fMono)
+    mem.free(fSegoe)
+    mem.free(fMono)
+
+    loadCur := g_LoadCursorA
+    loadIcon := g_LoadIconA
+    hCursor := loadCur(0, 32512)
+    hIcon := loadIcon(0, 32512)
+
+    exeDir := get_exe_dir()
+    icoCand := join_path(exeDir, "installer\\payload\\ULang++_FILE-ICO.ico")
+    if not io.file_exists(icoCand) {
+        icoCand = join_path(exeDir, "payload\\ULang++_FILE-ICO.ico")
+    }
+    if io.file_exists(icoCand) and g_LoadImageA != 0 {
+        loadImg := g_LoadImageA
+        cIco := cstr(icoCand)
+        loaded := loadImg(0, cIco, 1, 32, 32, 16)
+        mem.free(cIco)
+        if loaded != 0 {
+            hIcon = loaded
+        }
+    }
+
+    clsName := cstr("ULangSetupWndClass")
+    wc := mem.alloc(80)
+    mem.zero(wc, 80)
+    wp := wndproc
+    mem.write_u32(wc, 80, 0)
+    mem.write_u32(wc, 3, 4)
+    mem.write_u64(wc, wp, 8)
+    mem.write_u64(wc, hInst, 24)
+    mem.write_u64(wc, hIcon, 32)
+    mem.write_u64(wc, hCursor, 40)
+    mem.write_u64(wc, g_bgBrush, 48)
+    mem.write_u64(wc, clsName, 64)
+    mem.write_u64(wc, hIcon, 72)
+
+    regCls := g_RegisterClassExA
+    if regCls(wc) == 0 {
+        mem.free(wc)
+        mem.free(clsName)
+        return 1
+    }
+    mem.free(wc)
+
+    getMetrics := g_GetSystemMetrics
+    scrW := getMetrics(0)
+    scrH := getMetrics(1)
+    winW := 580
+    winH := 355
+    posX := (scrW - winW) / 2
+    posY := (scrH - winH) / 2
+    if posX < 40 { posX = 40 }
+    if posY < 40 { posY = 40 }
+
+    cw := g_CreateWindowExA
+    cTitle := cstr("ULang++ 2.4.4 Setup")
+    g_hwnd = cw(0, clsName, cTitle, 13238272, posX, posY, winW, winH, 0, 0, hInst, 0)
+    mem.free(cTitle)
+    mem.free(clsName)
+
+    if g_hwnd == 0 {
+        return 1
+    }
+
+    g_hTitle = make_child("STATIC", "U++ 2.4.4", 0, 0, 24, 18, 520, 32, 100, hInst)
+    set_ctrl_font(g_hTitle, g_fontTitle)
+
+    g_hSub = make_child("STATIC", "Compiler (u++, upp, ulang++), stdlib, PATH, VS Code extension & .upp icon", 0, 0, 24, 54, 520, 22, 107, hInst)
+    set_ctrl_font(g_hSub, g_fontBody)
+
+    g_hDestLbl = make_child("STATIC", "Install folder:", 0, 0, 24, 92, 520, 20, 108, hInst)
+    set_ctrl_font(g_hDestLbl, g_fontBody)
+
+    g_hEditPath = make_child("EDIT", "C:\\Program Files\\ULang++ 2.4.4", 8388608 + 65536 + 128, 0, 24, 116, 412, 28, 101, hInst)
+    set_ctrl_font(g_hEditPath, g_fontMono)
+
+    g_hBtnBrowse = make_child("BUTTON", "Browse...", 65536, 0, 446, 115, 98, 30, 102, hInst)
+    set_ctrl_font(g_hBtnBrowse, g_fontBody)
+
+    g_hInfo = make_child("STATIC", "All done!", 0, 0, 24, 158, 520, 20, 109, hInst)
+    set_ctrl_font(g_hInfo, g_fontBody)
+
+    g_hStatus = make_child("STATIC", "Ready to install.", 0, 0, 24, 192, 520, 22, 106, hInst)
+    set_ctrl_font(g_hStatus, g_fontBody)
+
+    g_hProgress = make_child("msctls_progress32", "", 0, 0, 24, 220, 520, 18, 105, hInst)
+
+    g_hBtnInstall = make_child("BUTTON", "Install ULang++ 2.4.4", 65536 + 1, 0, 24, 256, 412, 38, 103, hInst)
+    set_ctrl_font(g_hBtnInstall, g_fontBody)
+
+    g_hBtnClose = make_child("BUTTON", "Close", 65536, 0, 446, 256, 98, 38, 104, hInst)
+    set_ctrl_font(g_hBtnClose, g_fontBody)
+
+    showWin := g_ShowWindow
+    updWin := g_UpdateWindow
+    showWin(g_hwnd, 5)
+    updWin(g_hwnd)
+
+    getMsg := g_GetMessageA
+    transMsg := g_TranslateMessage
+    dispMsg := g_DispatchMessageA
+    msgBuf := mem.alloc(64)
+    loop {
+        mem.zero(msgBuf, 64)
+        ret := getMsg(msgBuf, 0, 0, 0)
+        if ret <= 0 {
+            break
+        }
+        transMsg(msgBuf)
+        dispMsg(msgBuf)
+    }
+    mem.free(msgBuf)
+    return 0
+}

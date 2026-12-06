@@ -1,15 +1,15 @@
 # Cross-compilation
 
-Pawl builds standalone executables without requiring a target toolchain at
-build time. The build machine only needs the prebuilt Pawl runtime stubs.
+ULang++ builds standalone executables without requiring a target toolchain at
+build time. The build machine only needs the prebuilt ULang++ runtime stubs.
 
 ## How the output is assembled
 
 ```text
-[target runtime stub] + [Pawl payload] + [uint64 payload length] + [PAWL_EXEC_V2 magic]
+[target runtime stub] + [ULang++ payload] + [uint64 payload length] + [ULANG++_EXEC_V2 magic]
 ```
 
-The runtime stub is `cmd/pawl` compiled for the target OS/architecture. It
+The runtime stub is `compiler/src/cli` compiled for the target OS/architecture. It
 contains the VM, interpreter, and standard library. The payload is:
 
 - VM bytecode by default (source text is not shipped); or
@@ -27,19 +27,19 @@ rejected with a diagnostic instead of executing partially.
 From the repository root, with the Go toolchain installed:
 
 ```text
-go run ./cmd/pawl build-runtimes --out runtimes
+go run ./compiler/src/cli build-runtimes --out runtimes
 ```
 
 This builds:
 
 | Target | Runtime file |
 | --- | --- |
-| `linux/amd64` | `runtimes/pawl-linux-amd64` |
-| `linux/arm64` | `runtimes/pawl-linux-arm64` |
-| `darwin/amd64` | `runtimes/pawl-darwin-amd64` |
-| `darwin/arm64` | `runtimes/pawl-darwin-arm64` |
-| `windows/amd64` | `runtimes/pawl-windows-amd64.exe` |
-| `windows/arm64` | `runtimes/pawl-windows-arm64.exe` |
+| `linux/amd64` | `runtimes/ulang++-linux-amd64` |
+| `linux/arm64` | `runtimes/ulang++-linux-arm64` |
+| `darwin/amd64` | `runtimes/ulang++-darwin-amd64` |
+| `darwin/arm64` | `runtimes/ulang++-darwin-arm64` |
+| `windows/amd64` | `runtimes/ulang++-windows-amd64.exe` |
+| `windows/arm64` | `runtimes/ulang++-windows-arm64.exe` |
 
 The stubs are generated artifacts and are excluded by `.gitignore`. Rebuild
 them after changing payload format, standard library, or runtime security
@@ -56,35 +56,35 @@ Useful options:
 ## Building an application
 
 ```text
-pawl build app.al --target linux/amd64 -o app
-pawl build app.al --target windows/arm64 -o app
+ulang++ build app.al --target linux/amd64 -o app
+ulang++ build app.al --target windows/arm64 -o app
 ```
 
 If `runtimes/` is present, discovery finds it automatically. Explicit lookup
 order for non-host targets:
 
 1. `--runtime <file>`
-2. `$PAWL_RUNTIMES`
-3. `<directory of pawl>/runtimes`
-4. `<directory of pawl>`
-5. `~/.pawl/runtimes`
+2. `$ULANG++_RUNTIMES`
+3. `<directory of ulang++>/runtimes`
+4. `<directory of ulang++>`
+5. `~/.ulang++/runtimes`
 6. `./runtimes`
 
-The host target always uses the currently running `pawl` executable, even if a
+The host target always uses the currently running `ulang++` executable, even if a
 different stub exists in a runtime directory. This guarantees that host builds
 match the CLI's payload format and security policy.
 
-`pawl targets` shows which target runtimes are available.
+`ulang++ targets` shows which target runtimes are available.
 
 ## Verification
 
-The integration test `cmd/pawl/build_test.go`:
+The integration test `compiler/src/cli/build_test.go`:
 
 - builds a deterministic program for all six targets through `cmdBuild`;
 - checks the target executable header (ELF, PE, or Mach-O);
 - extracts and decodes each embedded payload and verifies the program string;
 - runs every decoded bytecode payload on the host VM and compares its stdout
-  with `pawl run` on both engines;
+  with `ulang++ run` on both engines;
 - executes the host artifact and compares its stdout with both engines.
 
 A separate test builds a host application and verifies that it denies reads and
@@ -96,7 +96,7 @@ emulator.
 
 ## Security of built applications
 
-Standalone applications enforce the same capability policy as `pawl run`:
+Standalone applications enforce the same capability policy as `ulang++ run`:
 file and network access are denied unless flags are passed to the application:
 
 ```text

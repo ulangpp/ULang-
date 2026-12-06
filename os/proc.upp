@@ -1,0 +1,321 @@
+// Process Manager, Tracked Allocator, OOM-Killer & Live Monitor
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use console
+
+g_proc_table := 0
+g_proc_max := 16
+g_proc_next_pid := 4
+g_proc_ram_kb := 131072
+g_proc_oom_limit := 67108864 // 64 MiB default OOM threshold
+g_proc_oom_kills := 0
+
+func proc_detect_ram_kb() -> int {
+    // CMOS 0x30/0x31: KiB between 1M and 16M
+    lo16 := hw_rtc_read(48) + (hw_rtc_read(49) << 8)
+    // CMOS 0x34/0x35: 64 KiB blocks above 16M
+    hi64 := hw_rtc_read(52) + (hw_rtc_read(53) << 8)
+    total_kb := 1024 + lo16 + hi64 * 64
+    if total_kb < 16384 { total_kb = 131072 }
+    return total_kb
+}
+
+func proc_slot(idx: int) -> int {
+    return g_proc_table + idx * 128
+}
+
+func proc_set_entry(idx: int, pid: int, ppid: int, state: int, oom_adj: int, name: string) {
+    e := proc_slot(idx)
+    bits_mem_zero(e, 128)
+    mem.write_u32(e, pid, 0)
+    mem.write_u32(e, ppid, 4)
+    mem.write_u32(e, state, 8)
+    mem.write_u32(e, oom_adj, 12)
+    mem.write_u64(e, hw_uptime_ms(), 32)
+    mem.write_u64(e, 0, 40)
+    bits_write_str(e, 48, name, 64)
+}
+
+func proc_set_mem(idx: int, mem_b: int, ptr: int) {
+    e := proc_slot(idx)
+    mem.write_u64(e, mem_b, 16)
+    mem.write_u64(e, ptr, 24)
+}
+
+func proc_init() {
+    g_proc_max = 16
+    g_proc_table = mem.alloc(16 * 128)
+    bits_mem_zero(g_proc_table, 16 * 128)
+    g_proc_next_pid = 4
+    g_proc_oom_kills = 0
+    g_proc_ram_kb = proc_detect_ram_kb()
+    // Default OOM soft limit: half of physical RAM (or 32 MiB min)
+    g_proc_oom_limit = (g_proc_ram_kb * 1024) / 2
+    if g_proc_oom_limit < 33554432 { g_proc_oom_limit = 33554432 }
+
+    // Core system processes
+    proc_set_entry(0, 0, 0, 1, 0, "kernel")
+    proc_set_mem(0, 2097152, 0)
+    proc_set_entry(1, 1, 0, 1, 0, "shell")
+    proc_set_mem(1, 524288, 0)
+    proc_set_entry(2, 2, 0, 3, 50, "netd")
+    proc_set_mem(2, 131072, 0)
+    proc_set_entry(3, 3, 0, 3, 50, "fsd")
+    proc_set_mem(3, 524288, 0)
+}
+
+func proc_ram_mb() -> int { return g_proc_ram_kb / 1024 }
+func proc_oom_limit_mb() -> int { return g_proc_oom_limit / 1048576 }
+func proc_oom_kills() -> int { return g_proc_oom_kills }
+
+func proc_set_oom_limit_mb(mb: int) {
+    if mb < 4 { mb = 4 }
+    g_proc_oom_limit = mb * 1048576
+}
+
+func proc_total_used_bytes() -> int {
+    tot := 0
+    i := 0
+    while i < g_proc_max {
+        e := proc_slot(i)
+        st := mem.read_u32(e, 8)
+        if st >= 1 and st <= 3 {
+            tot = tot + mem.read_u64(e, 16)
+        }
+        i = i + 1
+    }
+    return tot
+}
+
+func proc_active_count() -> int {
+    cnt := 0
+    i := 0
+    while i < g_proc_max {
+        st := mem.read_u32(proc_slot(i), 8)
+        if st >= 1 and st <= 3 { cnt = cnt + 1 }
+        i = i + 1
+    }
+    return cnt
+}
+
+func proc_oom_score(idx: int) -> int {
+    e := proc_slot(idx)
+    pid := mem.read_u32(e, 0)
+    st := mem.read_u32(e, 8)
+    adj := mem.read_u32(e, 12)
+    if st < 1 or st > 3 or pid < 2 or adj == 0 { return 0 }
+    mem_kb := mem.read_u64(e, 16) / 1024
+    return mem_kb + adj * 10
+}
+
+func proc_kill_slot(idx: int, reason_oom: int) -> int {
+    e := proc_slot(idx)
+    pid := mem.read_u32(e, 0)
+    st := mem.read_u32(e, 8)
+    if st < 1 or st > 3 { return -1 }
+    if pid < 2 { return -2 } // protected
+    mem_b := mem.read_u64(e, 16)
+    ptr := mem.read_u64(e, 24)
+    name := bits_read_cstr(e, 48, 64)
+    score := proc_oom_score(idx)
+
+    if ptr != 0 {
+        mem.free(ptr)
+    }
+    mem.write_u32(e, 4, 8)  // KILLED
+    mem.write_u64(e, 0, 16)
+    mem.write_u64(e, 0, 24)
+
+    if reason_oom != 0 {
+        g_proc_oom_kills = g_proc_oom_kills + 1
+        con_println_err("[OOM] Out of memory! Killed pid=" + string(pid) + " (" + name + ") score=" + string(score) + " freed=" + string(mem_b / 1024) + " KiB")
+    }
+    return 0
+}
+
+func proc_reclaim_oom(needed_bytes: int) -> int {
+    while proc_total_used_bytes() + needed_bytes > g_proc_oom_limit {
+        best_idx := -1
+        best_score := 0
+        i := 0
+        while i < g_proc_max {
+            sc := proc_oom_score(i)
+            if sc > best_score {
+                best_score = sc
+                best_idx = i
+            }
+            i = i + 1
+        }
+        if best_idx < 0 {
+            return -1
+        }
+        proc_kill_slot(best_idx, 1)
+    }
+    return 0
+}
+
+func proc_find_free_slot() -> int {
+    i := 0
+    while i < g_proc_max {
+        st := mem.read_u32(proc_slot(i), 8)
+        if st == 0 { return i }
+        i = i + 1
+    }
+    // Reuse a KILLED slot
+    i = 0
+    while i < g_proc_max {
+        st := mem.read_u32(proc_slot(i), 8)
+        if st == 4 { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+func proc_spawn(name: string, mem_kb: int, oom_adj: int) -> int {
+    if mem_kb < 4 { mem_kb = 4 }
+    bytes := mem_kb * 1024
+    if proc_reclaim_oom(bytes) != 0 {
+        con_println_err("[OOM] Cannot allocate " + string(mem_kb) + " KiB for '" + name + "': no killable victims.")
+        return -1
+    }
+    slot := proc_find_free_slot()
+    if slot < 0 {
+        con_println_err("proc: process table full (max 16).")
+        return -1
+    }
+    buf := mem.alloc(bytes)
+    if buf == 0 {
+        con_println_err("proc: heap alloc failed.")
+        return -1
+    }
+    // Touch first and last page
+    mem.write_u64(buf, 305419896, 0)
+    if bytes >= 16 { mem.write_u64(buf, 305419896, bytes - 8) }
+
+    pid := g_proc_next_pid
+    g_proc_next_pid = g_proc_next_pid + 1
+    proc_set_entry(slot, pid, 1, 2, oom_adj, name)
+    proc_set_mem(slot, bytes, buf)
+    return pid
+}
+
+func proc_register_exe(name: string, mem_bytes: int) -> int {
+    slot := proc_find_free_slot()
+    if slot < 0 { return -1 }
+    pid := g_proc_next_pid
+    g_proc_next_pid = g_proc_next_pid + 1
+    proc_set_entry(slot, pid, 1, 1, 200, name)
+    proc_set_mem(slot, mem_bytes, 0)
+    return pid
+}
+
+func proc_finish_exe(pid: int) {
+    if pid < 2 { return }
+    i := 0
+    while i < g_proc_max {
+        e := proc_slot(i)
+        if mem.read_u32(e, 0) == pid {
+            mem.write_u32(e, 0, 8)
+            mem.write_u64(e, 0, 16)
+            return
+        }
+        i = i + 1
+    }
+}
+
+func proc_kill_pid(pid: int) -> int {
+    i := 0
+    while i < g_proc_max {
+        e := proc_slot(i)
+        st := mem.read_u32(e, 8)
+        if st >= 1 and st <= 3 and mem.read_u32(e, 0) == pid {
+            return proc_kill_slot(i, 0)
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+func proc_state_str(st: int) -> string {
+    if st == 1 { return "RUN  " }
+    if st == 2 { return "READY" }
+    if st == 3 { return "SLEEP" }
+    if st == 4 { return "KILLD" }
+    return "FREE "
+}
+
+func proc_list() {
+    used_kb := proc_total_used_bytes() / 1024
+    lim_kb := g_proc_oom_limit / 1024
+    con_println_accent("PID  PPID STATE  MEM(KiB)   OOM_SCORE  TIME(ms)  NAME")
+    now := hw_uptime_ms()
+    i := 0
+    while i < g_proc_max {
+        e := proc_slot(i)
+        st := mem.read_u32(e, 8)
+        if st >= 1 and st <= 4 {
+            pid := mem.read_u32(e, 0)
+            ppid := mem.read_u32(e, 4)
+            mkb := mem.read_u64(e, 16) / 1024
+            sc := proc_oom_score(i)
+            t0 := mem.read_u64(e, 32)
+            el := now - t0
+            if st == 4 { el = 0 }
+            nm := bits_read_cstr(e, 48, 64)
+            line := bits_pad_right(string(pid), 4) + " " +
+                    bits_pad_right(string(ppid), 4) + " " +
+                    proc_state_str(st) + "  " +
+                    bits_pad_left(string(mkb), 8) + "   " +
+                    bits_pad_left(string(sc), 9) + "  " +
+                    bits_pad_left(string(el), 8) + "  " + nm
+            con_println(line)
+        }
+        i = i + 1
+    }
+    con_println("Memory: " + string(used_kb) + " KiB / OOM Limit " + string(lim_kb) + " KiB  (Physical RAM: " + string(proc_ram_mb()) + " MiB, OOM kills: " + string(g_proc_oom_kills) + ")")
+}
+
+func proc_oom_test() {
+    old_lim := g_proc_oom_limit
+    // Temporarily set OOM limit to 8 MiB so OOM-killer fires safely & quickly
+    g_proc_oom_limit = 8388608
+    con_println_accent("OOM Test: setting OOM threshold to 8 MiB and spawning memory consumers...")
+    p1 := proc_spawn("worker_small", 512, 100)
+    con_println("  Spawned pid=" + string(p1) + " worker_small (512 KiB, adj=100)")
+    p2 := proc_spawn("memhog_alpha", 3072, 400)
+    con_println("  Spawned pid=" + string(p2) + " memhog_alpha (3072 KiB, adj=400)")
+    p3 := proc_spawn("memhog_beta", 3072, 300)
+    con_println("  Now spawning big_alloc (4096 KiB) -> exceeds 8 MiB...")
+    p4 := proc_spawn("big_alloc", 4096, 200)
+    if p4 > 0 {
+        con_println_ok("  big_alloc pid=" + string(p4) + " succeeded after OOM-killer freed memory!")
+    }
+    proc_list()
+    // Clean up test processes and restore limit
+    if p1 > 0 { proc_kill_pid(p1) }
+    if p2 > 0 { proc_kill_pid(p2) }
+    if p3 > 0 { proc_kill_pid(p3) }
+    if p4 > 0 { proc_kill_pid(p4) }
+    g_proc_oom_limit = old_lim
+}
+
+func proc_top(cwd: string, fsl: string, ipl: string) {
+    while 1 == 1 {
+        con_clear_screen(cwd, fsl, ipl)
+        con_println_accent("ULangOS Live Process & Memory Monitor (q / Esc / Ctrl+C to exit)")
+        con_println("Uptime: " + string(hw_uptime_ms() / 1000) + "s   Date: " + hw_rtc_datetime_str())
+        con_newline()
+        proc_list()
+        t0 := hw_uptime_ms()
+        while hw_uptime_ms() - t0 < 500 {
+            k := hw_poll_key()
+            if k == 27 or k == 303 or k == 113 or k == 81 {
+                return
+            }
+            cpu.pause()
+        }
+    }
+}

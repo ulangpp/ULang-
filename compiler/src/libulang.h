@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-// Returns the full compiler version string: "ULang++ 2.1"
+// Returns the full compiler version string: "ULang++ 2.4.4"
 ULANG_API const char* ulang_version();
 
 // Runs the CLI command pipeline directly: e.g. ulang_main(3, ["ulang++", "build", "main.al"])

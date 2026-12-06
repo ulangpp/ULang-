@@ -1,11 +1,11 @@
 # Architecture
 
-Pawl features a multi-tiered execution architecture fed by a single front end:
+ULang++ features a multi-tiered execution architecture fed by a single front end:
 
 1. **Bytecode VM (`pkg/vm`)**: The primary high-performance stack-based virtual machine with lexical upvalues, inline caching, and superinstructions.
 2. **Interpreter (`pkg/interpreter`)**: The tree-walking reference semantic engine and fallback evaluator.
 3. **JIT Compiler (`pkg/jit`)**: Tiered compilation specializing hot function templates into native code.
-4. **Native Standalone Compiler (`cmd/pawl/native_build.go`)**: Pure Go standalone Windows PE executable and DLL generator.
+4. **Native Standalone Compiler (`compiler/src/cli/native_build.go`)**: Pure Go standalone Windows PE executable and DLL generator.
 
 ## Pipeline
 
@@ -49,7 +49,7 @@ All engines share runtime builtins and types:
 
 ## Concurrency & Async/Await
 
-Pawl provides two levels of concurrency:
+ULang++ provides two levels of concurrency:
 
 1. **Production Concurrency (`@ba` and `@threads`)**:
    - `@ba { ... }` executes isolated background asynchronous tasks with optional timeout and memory limit guards.
@@ -64,13 +64,13 @@ Pawl provides two levels of concurrency:
 `pkg/vm` compiles the AST to bytecode instructions and runs a fast stack machine:
 - Closures use upvalues (`OpClosure`, `OpGetFree`, `OpSetFree`) to capture lexical environments by reference.
 - Any construct not yet supported by the bytecode compiler explicitly returns `*vm.UnsupportedError`. It never silently skips statements or alters semantics.
-- `pawl run` automatically falls back to the reference interpreter if the VM encounters an unsupported construct; `pawl run --vm` explicitly reports the error.
+- `ulang++ run` automatically falls back to the reference interpreter if the VM encounters an unsupported construct; `ulang++ run --vm` explicitly reports the error.
 
 ### 2. JIT Engine
 The JIT compiler (`pkg/jit`) compiles closures and function templates once into native machine code. It shares compiled artifacts across instances of the same function template while keeping captured closure values instance-specific. Artifact counts are strictly bounded by `jit.Config.MaxArtifacts`.
 
 ### 3. Native AOT & Standalone Bundles
-`cmd/pawl/native_build.go` and `pkg/compiler` produce standalone binaries:
+`compiler/src/cli/native_build.go` and `pkg/compiler` produce standalone binaries:
 - Generates valid Windows Portable Executable (PE) 32/64-bit binaries and dynamic-link libraries (.dll) directly from Go without external C compilers.
 - Embedded runtime payloads are compressed with gzip and verified with SHA-256.
 
@@ -88,11 +88,11 @@ The JIT compiler (`pkg/jit`) compiles closures and function templates once into 
 
 ### Threat Model & Limitations
 - The capability sandbox strictly gates calls into standard library facilities (filesystem, network, subprocesses, environment variables, FFI).
-- While Pawl's managed runtime is memory-safe (preventing buffer overflows and dangling pointers within Pawl code), granting `--allow-ffi` allows loading arbitrary C libraries and manipulating raw native pointers, which operates outside Go's memory-safety guarantees.
+- While ULang++'s managed runtime is memory-safe (preventing buffer overflows and dangling pointers within ULang++ code), granting `--allow-ffi` allows loading arbitrary C libraries and manipulating raw native pointers, which operates outside Go's memory-safety guarantees.
 - Subprocess execution (`--allow-run`) delegates control to host shell binaries.
 
 ## Engine Parity & Testing
 
 Engine parity is the top development priority:
-- `cmd/pawl/engine_test.go`: Runs an extensive corpus against both the Bytecode VM and Interpreter, asserting identical stdout, evaluation results, and exit codes.
-- `cmd/pawl/examples_test.go`: Statically checks all shipped examples and verifies determinism across engines.
+- `compiler/src/cli/engine_test.go`: Runs an extensive corpus against both the Bytecode VM and Interpreter, asserting identical stdout, evaluation results, and exit codes.
+- `compiler/src/cli/examples_test.go`: Statically checks all shipped examples and verifies determinism across engines.

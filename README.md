@@ -1,5 +1,7 @@
 # ULang++ Programming Language
 
+> **Repository:** https://github.com/ulangpp/ULang-
+>
 > **ULang++** is a modern, high-performance systems programming language designed for bare-metal OS development, high-throughput network services, and general systems programming with a native AOT C++ toolchain (**no external linker or libc required**).
 
 ---
@@ -14,7 +16,7 @@
   - `use mylib.upp`
   - `use "./../../mylib.upp" as custom_name`
   - Global packages in `ProgramData/ULangLibs/libs` (Windows) / `/var/lib/ULangLibs/libs` (Linux).
-- **Dynamic Linking (DLL/SO)**: consuming DLLs is supported on Windows. Generating a DLL with a Win64 export directory is **not implemented** yet.
+- **Dynamic Linking (DLL)**: Win64 PE32+ DLL compilation (`--dll` / `-o *.dll`) emits real exports (`IMAGE_EXPORT_DIRECTORY`), `.reloc`, `DllMain`, and `.ulmeta` module signatures; hosted Windows `std.*` modules import strictly from `std/*.dll`.
 
 ---
 
@@ -29,7 +31,7 @@ powershell -ExecutionPolicy Bypass -File installer/build.ps1
 Start-Process .\ULangSetup.exe -Verb RunAs
 ```
 
-It installs into `C:\Program Files\ULang++ 2.4`, registers the `.upp` file icon
+It installs into `C:\Program Files\ULang++ 2.4.4`, registers the `.upp` file icon
 from `ULang++_FILE-ICO.png`, and adds the folder to your PATH. After setup, open
 a **new** terminal and type `u++` or `upp` — that is the compiler.
 

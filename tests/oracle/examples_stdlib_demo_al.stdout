@@ -1,13 +1,13 @@
 EXITCODE: 0
 --- STDOUT ---
-=== Pawl Extended Standard Library ===
+=== ULang++ Extended Standard Library ===
 Current Timestamp: 1795571042
 Formatted Time: 2026-11-25 03:44:02
 Year: 2026, Weekday: Wednesday
 
 --- Path Module ---
-Joined Path: projects\pawl\main.al
-Directory: projects\pawl
+Joined Path: projects\ulang++\main.al
+Directory: projects\ulang++
 Filename: main.al
 Stem (no ext): main
 Extension: .al

@@ -1,0 +1,1225 @@
+// Interactive OS Shell, Built-in Text Editor, System & Network Utilities
+use std.mem
+use std.cpu
+use std.string
+use bits
+use hw
+use console
+use ata
+use fs
+use net
+use installer
+use pe_exec
+use upp
+use video
+use proc
+use wifi
+
+func sh_parse_drive(name: string) -> int {
+    t := string.lower(string.trim(name))
+    if t == "hd0" { return 0 }
+    if t == "hd1" { return 1 }
+    if t == "hd2" { return 2 }
+    if t == "hd3" { return 3 }
+    return -1
+}
+
+func sh_cmd_help() {
+    con_println_accent("ULang++ OS v3.0 Shell Commands:")
+    con_println("  System : help, clear, sysinfo, uname, uptime, date, cpuinfo, meminfo,")
+    con_println("           lspci, lsblk, ioports, kbdtest, hexdump <dev> <lba>, beep,")
+    con_println("           theme <0|1|2>, calc <a> <op> <b>, reboot, shutdown (F6: Cursor)")
+    con_println("  Locale : locale [en_US|ru_RU|uk_UA], keymap [us|ru|ua], tz [EET|MSK|UTC+H]")
+    con_println("  Video  : res [WxH[x16|32]|text|scale 1/2/auto|vsync on/off], vinfo, vbench, gfxdemo, gui")
+    con_println("  Procs  : ps, spawn <name> [kb], kill <pid>, top, oomtest, oomlimit <MiB>")
+    con_println("  Files  : ls, cd, pwd, mkdir, touch, cat, write, append, edit, rm, cp, mv,")
+    con_println("           stat, df, mount <ram0|hd0>, format <ram0|hd0>, install [hd0]")
+    con_println("  U++/.exe: u++ build <f.upp> [-o f.exe], u++ run <f.upp>, u++ check <f.upp>,")
+    con_println("           u++ version, exec <f.exe> [args]")
+    con_println("  Network: ifconfig, dhcp, arp, arping <ip>, ping [-c N|-t] <host>, dns <host>,")
+    con_println("           ports, portscan <host> <p1> <p2>, tcp <host> <port> [msg],")
+    con_println("           nc <host> <port>, tcplisten <port>, curl [-iIv] [-o f] <url>,")
+    con_println("           web <url>, wifi <scan|connect|disconnect|status>")
+}
+
+func sh_cmd_sysinfo() {
+    con_println_accent("=== ULang++ OS v3.0 Full System Information ===")
+    media := "Direct / Multiboot"
+    bm := inst_boot_media()
+    if bm == 1 { media = "El Torito CD-ROM (ISO)" }
+    if bm == 2 { media = "ATA Hard Disk (MBR)" }
+    con_println("OS / Kernel : ULang++ OS v3.1 x86_64 Long Mode (Boot: " + media + ")")
+    con_println("Uptime/Date : " + string(hw_uptime_ms() / 1000) + "s | " + i18n_local_datetime() + " (" + hw_rtc_datetime_str() + ")")
+    con_println("Locale/Kbd  : " + i18n_tr("lang_name") + " | Keymap=" + hw_keymap_name())
+
+    // CPUID details
+    f1_edx := cpu.cpuid_edx(1, 0)
+    f1_ecx := cpu.cpuid_ecx(1, 0)
+    feats := ""
+    if bits_test(f1_edx, 25) != 0 { feats = feats + "SSE " }
+    if bits_test(f1_edx, 26) != 0 { feats = feats + "SSE2 " }
+    if bits_test(f1_ecx, 0) != 0 { feats = feats + "SSE3 " }
+    if bits_test(f1_ecx, 28) != 0 { feats = feats + "AVX " }
+    if bits_test(f1_edx, 9) != 0 { feats = feats + "APIC " }
+    tsc_mhz := g_hw_tsc_per_ms / 1000
+    con_println("CPU         : " + hw_cpu_brand() + " (~" + string(tsc_mhz) + " MHz)")
+    con_println("CPU Features: " + feats + "x86_64")
+
+    // Memory & OOM
+    used_kb := proc_total_used_bytes() / 1024
+    kbytes := inst_kernel_bytes()
+    con_println("Memory      : " + string(proc_ram_mb()) + " MiB RAM | Kernel " + string(kbytes / 1024) + " KiB | Tracked " + string(used_kb) + " KiB")
+    con_println("OOM-Killer  : Limit " + string(proc_oom_limit_mb()) + " MiB | Kills=" + string(proc_oom_kills()) + " | Procs=" + string(proc_active_count()))
+
+    // Video
+    if video_is_present() != 0 {
+        vstate := "VGA Text 80x25"
+        if video_is_gfx() != 0 {
+            vstate = "LFB " + string(video_width()) + "x" + string(video_height()) + "x" + string(video_bpp()) + "bpp Double-Buffered (" + string(video_cols()) + "x" + string(video_rows()) + ")"
+        }
+        con_println("Video       : " + video_adapter_name() + " (" + string(video_vram_mb()) + " MiB, 0x" + bits_hex32(video_lfb_addr()) + ") | " + vstate)
+    } else {
+        con_println("Video       : Standard VGA 80x25 Text")
+    }
+
+    // Filesystem & Storage
+    free_kib := (fs_free_blocks_count() * 512) / 1024
+    hdd := ata_first_hdd()
+    disk_s := "none"
+    if hdd >= 0 { disk_s = "hd" + string(hdd) + " (" + ata_drive_model(hdd) + ", " + string(ata_drive_sectors(hdd) / 2048) + " MiB)" }
+    con_println("Filesystem  : " + fs_device_name() + " (" + fs_label() + ") " + string(free_kib) + " KiB free | Disk: " + disk_s)
+
+    // Network & Wi-Fi
+    if g_net_present != 0 {
+        con_println("Network eth0: e1000 MAC=" + net_mac_string() + " IP=" + bits_ip_str(g_net_ip) + " GW=" + bits_ip_str(g_net_gw))
+    } else {
+        con_println("Network eth0: not present")
+    }
+    con_println("Wi-Fi wlan0 : " + wifi_ssid())
+}
+
+func sh_cmd_ioports() {
+    con_println_accent("Hardware I/O Port Map & Live Status:")
+    con_println("  0x0020-0x0021  PIC1 Master       0x0040-0x0043  PIT Timer")
+    con_println("  0x0060/0x0064  PS/2 Kbd/Mouse    st=0x" + bits_hex8(cpu.in8(100)))
+    con_println("  0x0070-0x0071  CMOS RTC          0x01CE-0x01CF  Bochs VBE DISPI")
+    con_println("  0x0170-0x0177  IDE Secondary     0x01F0-0x01F7  IDE Primary st=0x" + bits_hex8(cpu.in8(496 + 7)))
+    con_println("  0x03D4-0x03D5  VGA CRTC          0x03F8-0x03FF  COM1 Serial lsr=0x" + bits_hex8(cpu.in8(1016 + 5)))
+    con_println("  0x0CF8-0x0CFC  PCI Config        0x0604/0xB004  ACPI Poweroff")
+}
+
+func sh_cmd_vinfo() {
+    con_println_accent("=== Video Subsystem & Multi-GPU Display Driver ===")
+    con_println("Adapter     : " + video_adapter_name() + " (PCI " + video_pci_bdf_str() + ", Backend #" + string(video_backend_id()) + ")")
+    con_println("Monitor EDID: " + video_edid_str())
+    if video_is_present() == 0 {
+        con_println("Hardware LFB: Not active (Legacy VGA 80x25 Text)")
+        return
+    }
+    wc_s := "Uncached"
+    if video_wc_enabled() != 0 { wc_s = "CPU PAT Write-Combining (WC)" }
+    con_println("VBE / Caps  : ID 0x" + bits_hex16(video_vbe_version()) + "  VRAM=" + string(video_vram_mb()) + " MiB  Max=" + string(video_max_w()) + "x" + string(video_max_h()) + "x" + string(video_max_bpp()) + "bpp")
+    con_println("LFB / MMIO  : LFB=0x" + bits_hex32(video_lfb_addr()) + "  MMIO=0x" + bits_hex32(video_mmio_addr()) + "  Backbuf=0x" + bits_hex32(video_backbuf_addr()))
+    con_println("Pipeline    : Native x86_64 rep movsq/stosq  |  Cache: " + wc_s)
+    vs := "OFF"
+    if video_vsync_enabled() != 0 { vs = "ON (VGA 0x03DA)" }
+    if video_is_gfx() != 0 {
+        con_println_ok("Active Mode : " + string(video_width()) + "x" + string(video_height()) + "x" + string(video_bpp()) + "bpp Pitch=" + string(video_pitch()) + "B (" + string(video_cols()) + "x" + string(video_rows()) + " chars, cell " + string(video_cell_w()) + "x" + string(video_cell_h()) + "px) | VSync=" + vs)
+    } else {
+        con_println("Active Mode : VGA 80x25 Text (LFB inactive) | VSync=" + vs)
+    }
+    mc := video_vbe_modes_count()
+    if mc > 0 {
+        ms := ""
+        i := 0
+        lim := mc
+        if lim > 8 { lim = 8 }
+        while i < lim {
+            if i > 0 { ms = ms + " " }
+            ms = ms + video_vbe_mode_desc(i)
+            i = i + 1
+        }
+        con_println("VBE Modes(" + string(mc) + "): " + ms)
+    }
+    con_println("Commands    : res <WxH|WxHx16|text|scale 1/2/auto|vsync on/off>, vbench, gfxdemo, gui")
+}
+
+func sh_cmd_res(spec: string, opt: string) {
+    if string.length(spec) == 0 {
+        sh_cmd_vinfo()
+        return
+    }
+    s := string.lower(string.trim(spec))
+    if s == "scale" or s == "fontscale" {
+        o := string.lower(string.trim(opt))
+        m := 0
+        if o == "1" or o == "1x" { m = 1 }
+        if o == "2" or o == "2x" { m = 2 }
+        video_set_font_scale(m)
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_println_ok("Font scale set (cell " + string(video_cell_w()) + "x" + string(video_cell_h()) + "px, " + string(video_cols()) + "x" + string(video_rows()) + " chars).")
+        return
+    }
+    if s == "vsync" {
+        o := string.lower(string.trim(opt))
+        if o == "on" or o == "1" {
+            video_set_vsync(1)
+            con_println_ok("VSync enabled (0x03DA vertical retrace).")
+        } else {
+            video_set_vsync(0)
+            con_println_ok("VSync disabled (uncapped blit).")
+        }
+        return
+    }
+    if s == "text" or s == "vga" or s == "80x25" {
+        video_set_mode(0, 0)
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_println_ok("Switched to VGA 80x25 Text mode.")
+        return
+    }
+    parts := string.split(s, "x")
+    if len(parts) < 2 or len(parts) > 3 {
+        con_println_err("usage: res <WxH|WxHxBPP|text|vsync on|off> (e.g. res 1024x768)")
+        return
+    }
+    w := int("" + parts[0])
+    h := int("" + parts[1])
+    bpp := 32
+    if len(parts) == 3 { bpp = int("" + parts[2]) }
+    if video_set_mode_bpp(w, h, bpp) != 0 {
+        con_println_err("Failed to set video mode " + spec + " (max " + string(video_max_w()) + "x" + string(video_max_h()) + ")")
+        return
+    }
+    con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+    con_println_ok("Video mode set to " + string(w) + "x" + string(h) + "x" + string(bpp) + "bpp Double-Buffered LFB (" + string(video_cols()) + "x" + string(video_rows()) + " chars).")
+}
+
+func sh_cmd_uname() {
+    media := "Unknown/Direct"
+    bm := inst_boot_media()
+    if bm == 1 { media = "El Torito CD-ROM (ISO)" }
+    if bm == 2 { media = "ATA Hard Disk (MBR)" }
+    con_println("OS      : ULang++ OS v2.0 (x86_64 Bare-Metal)")
+    con_println("Kernel  : ULangOS 64-bit Long Mode + ULangFS v1 + e1000 TCP/IP")
+    con_println("Booted  : " + media)
+    con_println("Root FS : " + fs_device_name() + " (" + fs_label() + ")")
+}
+
+func sh_cmd_uptime() {
+    ms := hw_uptime_ms()
+    sec := ms / 1000
+    rem := ms % 1000
+    rem_s := string(rem)
+    if rem < 10 { rem_s = "00" + rem_s } else { if rem < 100 { rem_s = "0" + rem_s } }
+    con_println("Uptime: " + string(sec) + "." + rem_s + " s (" + string(ms) + " ms)")
+}
+
+func sh_cmd_meminfo() {
+    con_println("Paging   : 4-level x86_64 identity map (0..4 GiB, 2 MiB pages)")
+    con_println("Load Base: 0x00100000  Stack Top: 0x00200000  Heap Base: 0x00200000+")
+    kbytes := inst_kernel_bytes()
+    if kbytes > 0 {
+        con_println("Payload  : " + string(kbytes) + " bytes (" + string((kbytes + 1023) / 1024) + " KiB)")
+    }
+    p := mem.alloc(64)
+    con_println("Heap Ptr : 0x" + bits_hex32(p))
+    mem.free(p)
+}
+
+func sh_cmd_lspci() {
+    con_println_accent("Bus:Sl.Fn  Vend:Dev   Class                  BAR0")
+    bus := 0
+    while bus < 8 {
+        slot := 0
+        while slot < 32 {
+            vd := hw_pci_read32(bus, slot, 0, 0)
+            v := vd % 65536
+            if v != 65535 {
+                hdr := (hw_pci_read32(bus, slot, 0, 12) >> 16) % 256
+                max_fn := 1
+                if bits_test(hdr, 7) != 0 { max_fn = 8 }
+                pfn := 0
+                while pfn < max_fn {
+                    vd_f := hw_pci_read32(bus, slot, pfn, 0)
+                    vf := vd_f % 65536
+                    if vf != 65535 {
+                        df := (vd_f >> 16) % 65536
+                        cc := hw_pci_read32(bus, slot, pfn, 8)
+                        cls := (cc >> 24) % 256
+                        sub := (cc >> 16) % 256
+                        bar0 := hw_pci_read32(bus, slot, pfn, 16)
+                        cname := bits_pad_right(hw_pci_class_name(cls, sub), 22)
+                        line := " " + bits_hex8(bus) + ":" + bits_hex8(slot) + "." + string(pfn) +
+                                "   " + bits_hex16(vf) + ":" + bits_hex16(df) + "  " +
+                                cname + " 0x" + bits_hex32(bar0)
+                        con_println(line)
+                    }
+                    pfn = pfn + 1
+                }
+            }
+            slot = slot + 1
+        }
+        bus = bus + 1
+    }
+}
+
+func sh_cmd_lsblk() {
+    con_println_accent("Dev   Type        Sectors    Size     FS         Model")
+    con_println("ram0  RAM Disk    1024       512 KiB  ULangFS1   In-Memory Block Device")
+    d := 0
+    while d < 4 {
+        t := ata_drive_type(d)
+        if t != 0 {
+            tname := "ATAPI CD  "
+            secs := ata_drive_sectors(d)
+            sz_str := "---     "
+            fs_str := "ISO9660   "
+            if t == 1 {
+                tname = "ATA HDD   "
+                kib := secs / 2
+                if kib >= 1024 {
+                    sz_str = bits_pad_right(string(kib / 1024) + " MiB", 8)
+                } else {
+                    sz_str = bits_pad_right(string(kib) + " KiB", 8)
+                }
+                if fs_probe_ata(d) != 0 {
+                    fs_str = "ULangFS1  "
+                } else {
+                    fs_str = "unfmt     "
+                }
+            }
+            line := "hd" + string(d) + "   " + tname + "  " +
+                    bits_pad_right(string(secs), 10) + " " + sz_str + " " +
+                    fs_str + " " + ata_drive_model(d)
+            con_println(line)
+        }
+        d = d + 1
+    }
+}
+
+func sh_cmd_hexdump(dev: string, lba: int) {
+    buf := mem.alloc(512)
+    rc := -1
+    if dev == "ram0" {
+        if lba >= 0 and lba < 1024 {
+            bits_mem_copy(buf, g_fs_ram_buf + lba * 512, 512)
+            rc = 0
+        }
+    } else {
+        drv := sh_parse_drive(dev)
+        if drv >= 0 {
+            rc = ata_read_one(drv, lba, buf)
+        }
+    }
+    if rc != 0 {
+        mem.free(buf)
+        con_println_err("hexdump: failed to read " + dev + " LBA " + string(lba))
+        return
+    }
+    con_println_accent("Hexdump " + dev + " LBA " + string(lba) + " (first 256 bytes):")
+    row := 0
+    while row < 16 {
+        off := row * 16
+        line := bits_hex16(off) + ": "
+        asc := ""
+        c := 0
+        while c < 16 {
+            b := mem.read_u8(buf, off + c)
+            line = line + bits_hex8(b) + " "
+            if b >= 32 and b < 127 {
+                asc = asc + string.from_code_point(b)
+            } else {
+                asc = asc + "."
+            }
+            c = c + 1
+        }
+        con_println(line + " |" + asc + "|")
+        row = row + 1
+    }
+    mem.free(buf)
+}
+
+func sh_cmd_ls(path: string) {
+    target := g_fs_cwd
+    if string.length(path) > 0 {
+        target = fs_resolve(path)
+        if target < 0 {
+            con_println_err("ls: path not found: " + path)
+            return
+        }
+    }
+    buf := mem.alloc(64)
+    if fs_read_inode(target, buf) != 0 {
+        mem.free(buf)
+        return
+    }
+    if fs_inode_type(buf) == 1 {
+        con_println("  <FILE>  " + bits_pad_left(string(fs_inode_size(buf)), 7) + " B  " + fs_inode_name(buf))
+        mem.free(buf)
+        return
+    }
+
+    cnt := 0
+    ino := 1
+    while ino < g_fs_max_inodes {
+        if fs_read_inode(ino, buf) == 0 {
+            t := fs_inode_type(buf)
+            if t != 0 and fs_inode_parent(buf) == target {
+                if t == 2 {
+                    con_println_accent("  <DIR>           " + fs_inode_name(buf) + "/")
+                } else {
+                    sz := fs_inode_size(buf)
+                    con_println("  <FILE>  " + bits_pad_left(string(sz), 6) + " B  " + fs_inode_name(buf))
+                }
+                cnt = cnt + 1
+            }
+        }
+        ino = ino + 1
+    }
+    mem.free(buf)
+    if cnt == 0 {
+        con_println("  (empty directory)")
+    }
+}
+
+func sh_cmd_cd(path: string) {
+    if string.length(path) == 0 {
+        g_fs_cwd = 0
+        return
+    }
+    ino := fs_resolve(path)
+    if ino < 0 {
+        con_println_err("cd: no such directory: " + path)
+        return
+    }
+    buf := mem.alloc(64)
+    fs_read_inode(ino, buf)
+    t := fs_inode_type(buf)
+    mem.free(buf)
+    if t != 2 {
+        con_println_err("cd: not a directory: " + path)
+        return
+    }
+    g_fs_cwd = ino
+}
+
+func sh_cmd_stat(path: string) {
+    ino := fs_resolve(path)
+    if ino < 0 {
+        con_println_err("stat: not found: " + path)
+        return
+    }
+    buf := mem.alloc(64)
+    fs_read_inode(ino, buf)
+    t := fs_inode_type(buf)
+    tname := "FILE"
+    if t == 2 { tname = "DIR" }
+    con_println("Inode  : " + string(ino))
+    con_println("Name   : " + fs_inode_name(buf))
+    con_println("Type   : " + tname)
+    con_println("Parent : " + string(fs_inode_parent(buf)))
+    con_println("Size   : " + string(fs_inode_size(buf)) + " bytes")
+    con_println("Block0 : " + string(fs_inode_first(buf)))
+    mem.free(buf)
+}
+
+func sh_cmd_df() {
+    free_b := fs_free_blocks_count()
+    total_b := g_fs_total_blocks
+    used_b := total_b - free_b
+    used_i := fs_used_inodes_count()
+    con_println("Device : " + fs_device_name() + " (Label: " + fs_label() + ")")
+    con_println("Blocks : " + string(used_b) + " used / " + string(total_b) + " total (" + string(free_b * 512 / 1024) + " KiB free)")
+    con_println("Inodes : " + string(used_i) + " / " + string(g_fs_max_inodes) + " used")
+}
+
+func sh_unescape_newlines(s: string) -> string {
+    return string.replace(s, "\\n", "\n")
+}
+
+func sh_cmd_edit(path: string, cwd: string, fs_label_s: string, ip_label: string) {
+    if string.length(path) == 0 {
+        con_println_err("usage: edit <file>")
+        return
+    }
+    buf := fs_read_file(path)
+    con_println_accent("=== ULangOS Line Editor: " + path + " ===")
+    con_println("Commands: .show (view), .clear (wipe), .save (write & exit), .quit (abort)")
+    if string.length(buf) > 0 {
+        con_println("--- Current content ---")
+        con_puts(buf)
+        if !string.ends_with(buf, "\n") { con_newline() }
+        con_println("-----------------------")
+    }
+    while 1 == 1 {
+        ln := con_readline("edit> ", cwd, fs_label_s, ip_label)
+        if ln == ".quit" {
+            con_println("Cancelled.")
+            return
+        }
+        if ln == ".save" {
+            if fs_write_file(path, buf) == 0 {
+                con_println_ok("Saved " + string(string.length(buf)) + " bytes to " + path)
+            } else {
+                con_println_err("Error saving " + path)
+            }
+            return
+        }
+        if ln == ".clear" {
+            buf = ""
+            con_println("(buffer cleared)")
+        } else {
+            if ln == ".show" {
+                con_println("--- Buffer (" + string(string.length(buf)) + " B) ---")
+                con_puts(buf)
+                if string.length(buf) > 0 and !string.ends_with(buf, "\n") { con_newline() }
+                con_println("--------------")
+            } else {
+                buf = buf + ln + "\n"
+            }
+        }
+    }
+}
+
+func sh_cmd_ifconfig() {
+    if g_net_present == 0 {
+        con_println_err("eth0: no Intel e1000 NIC detected on PCI bus.")
+        return
+    }
+    link_s := "DOWN"
+    if net_link_up() != 0 { link_s = "UP" }
+    con_println("eth0: Intel 82540EM (e1000) MMIO=0x" + bits_hex32(g_net_mmio) + " Link=" + link_s)
+    con_println("      MAC     : " + net_mac_string())
+    con_println("      IPv4    : " + bits_ip_str(g_net_ip))
+    con_println("      Netmask : " + bits_ip_str(g_net_mask))
+    con_println("      Gateway : " + bits_ip_str(g_net_gw))
+    con_println("      DNS     : " + bits_ip_str(g_net_dns))
+    con_println("      Stats   : TX=" + string(g_net_tx_cnt) + " pkts, RX=" + string(g_net_rx_cnt) + " pkts")
+}
+
+func sh_cmd_arp() {
+    con_println_accent("IPv4 Address     MAC Address")
+    cnt := 0
+    i := 0
+    while i < 16 {
+        e := g_net_arp + i * 16
+        if mem.read_u8(e, 4) != 0 {
+            ip := mem.read_u32(e, 0)
+            con_println(bits_pad_right(bits_ip_str(ip), 16) + " " + bits_mac_str(e, 6))
+            cnt = cnt + 1
+        }
+        i = i + 1
+    }
+    if cnt == 0 {
+        con_println("  (ARP cache empty)")
+    }
+}
+
+func sh_cmd_netpoll() {
+    if g_net_present == 0 {
+        con_println_err("No e1000 NIC detected.")
+        return
+    }
+    con_println("Listening for ARP/ICMP packets (press Esc or Ctrl+C to stop)...")
+    while 1 == 1 {
+        n := net_poll_raw(g_net_frame_rx)
+        if n > 0 {
+            eth := bits_read_u16_be(g_net_frame_rx, 12)
+            con_println("  RX frame len=" + string(n) + " type=0x" + bits_hex16(eth))
+            net_handle_background(g_net_frame_rx, n)
+        }
+        k := hw_poll_key()
+        if k == 27 or k == 303 {
+            break
+        }
+        cpu.pause()
+    }
+    con_println("Stopped netpoll.")
+}
+
+func sh_cmd_calc(a_s: string, op: string, b_s: string) {
+    a := int(a_s)
+    b := int(b_s)
+    if op == "+" { con_println(string(a + b))
+    return }
+    if op == "-" { con_println(string(a - b))
+    return }
+    if op == "*" { con_println(string(a * b))
+    return }
+    if op == "/" {
+        if b == 0 { con_println_err("division by zero")
+        return }
+        con_println(string(a / b))
+        return
+    }
+    if op == "%" {
+        if b == 0 { con_println_err("division by zero")
+        return }
+        con_println(string(a % b))
+        return
+    }
+    if op == "&" { con_println(string(bits_and(a, b)))
+    return }
+    if op == "|" { con_println(string(bits_or(a, b)))
+    return }
+    if op == "^" { con_println(string(bits_xor(a, b)))
+    return }
+    if op == "<<" { con_println(string(a << b))
+    return }
+    if op == ">>" { con_println(string(a >> b))
+    return }
+    con_println_err("Unknown operator: " + op)
+}
+
+func sh_rest_after_two(line: string) -> string {
+    // Returns substring after command and first argument
+    t := string.trim(line)
+    sp1 := string.index_of(t, " ")
+    if sp1 < 0 { return "" }
+    after1 := string.trim(string.substring(t, sp1 + 1, string.length(t) - sp1 - 1))
+    sp2 := string.index_of(after1, " ")
+    if sp2 < 0 { return "" }
+    return string.substring(after1, sp2 + 1, string.length(after1) - sp2 - 1)
+}
+
+func sh_exec(raw_line: string) {
+    line := string.trim(raw_line)
+    if string.length(line) == 0 {
+        return
+    }
+
+    // Tokenize skipping empty spaces
+    raw_parts := string.split(line, " ")
+    args := []
+    i := 0
+    rn := len(raw_parts)
+    while i < rn {
+        tok := string.trim(raw_parts[i])
+        if string.length(tok) > 0 {
+            args = args + [tok]
+        }
+        i = i + 1
+    }
+    argc := len(args)
+    if argc == 0 { return }
+    cmd := string.lower(args[0])
+
+    if cmd == "help" or cmd == "?" { sh_cmd_help()
+    return }
+    if cmd == "sysinfo" or cmd == "neofetch" { sh_cmd_sysinfo()
+    return }
+    if cmd == "ioports" { sh_cmd_ioports()
+    return }
+    if cmd == "kbdtest" or cmd == "keys" {
+        con_println_accent("Keyboard & Arrow Key Tester (press Esc or Ctrl+C to exit):")
+        while 1 == 1 {
+            k := hw_poll_key()
+            if k != 0 {
+                if k == 27 or k == 303 { break }
+                nm := ""
+                if k >= 32 and k <= 126 { nm = "'" + string.from_code_point(k) + "'" }
+                if k == 8 { nm = "Backspace" }
+                if k == 9 { nm = "Tab" }
+                if k == 13 { nm = "Enter" }
+                if k == 256 { nm = "ArrowUp" }
+                if k == 257 { nm = "ArrowDown" }
+                if k == 258 { nm = "ArrowLeft" }
+                if k == 259 { nm = "ArrowRight" }
+                if k == 260 { nm = "Home" }
+                if k == 261 { nm = "End" }
+                if k == 262 { nm = "Delete" }
+                if k == 263 { nm = "PageUp" }
+                if k == 264 { nm = "PageDown" }
+                if k >= 265 and k <= 276 { nm = "F" + string(k - 264) }
+                if k == 277 { nm = "Insert" }
+                if k >= 301 and k <= 326 { nm = "Ctrl+" + string.from_code_point(k - 300 + 64) }
+                con_println("  KEY code=" + string(k) + "  name=" + nm)
+            }
+            cpu.pause()
+        }
+        con_println("Exited kbdtest.")
+        return
+    }
+    if cmd == "res" or cmd == "vmode" {
+        sp := ""
+        op := ""
+        if argc >= 2 { sp = "" + args[1] }
+        if argc >= 3 { op = "" + args[2] }
+        sh_cmd_res(sp, op)
+        return
+    }
+    if cmd == "vinfo" or cmd == "fbinfo" or cmd == "videoinfo" {
+        sh_cmd_vinfo()
+        return
+    }
+    if cmd == "vbench" {
+        con_println("Running double-buffered LFB benchmark...")
+        res_s := video_benchmark()
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_println_ok(res_s)
+        return
+    }
+    if cmd == "gui" or cmd == "desktop" {
+        if gui_desktop_run() != 0 {
+            con_println_err("gui: requires LFB display adapter.")
+            return
+        }
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_println_ok("Exited GUI desktop.")
+        return
+    }
+    if cmd == "locale" or cmd == "lang" {
+        if argc < 2 {
+            con_println("Locale: " + i18n_locale_code() + " (" + i18n_tr("lang_name") + ")")
+            con_println("Available: en_US, ru_RU, uk_UA")
+            return
+        }
+        if i18n_set_locale_str("" + args[1]) != 0 {
+            con_println_err("Unknown locale. Use: en_US, ru_RU, uk_UA")
+            return
+        }
+        con_println_ok("Locale set to " + i18n_locale_code() + " (" + i18n_tr("lang_name") + ")")
+        return
+    }
+    if cmd == "keymap" or cmd == "kbd" {
+        if argc < 2 {
+            con_println("Keymap: " + hw_keymap_name() + " (Available: us, ru, ua; Hotkey: Alt+Shift / F7)")
+            return
+        }
+        if i18n_set_keymap_str("" + args[1]) != 0 {
+            con_println_err("Unknown keymap. Use: us, ru, ua")
+            return
+        }
+        con_println_ok("Keyboard layout set to [" + hw_keymap_name() + "]")
+        return
+    }
+    if cmd == "tz" or cmd == "timezone" {
+        if argc < 2 {
+            con_println("Timezone: " + i18n_tz_name() + " -> " + i18n_local_datetime())
+            con_println("Presets : UTC, CET, EET, MSK, GST, IST, JST, EST, PST, or UTC+H / UTC-H")
+            return
+        }
+        if i18n_set_tz_str("" + args[1]) != 0 {
+            con_println_err("Invalid timezone: " + args[1])
+            return
+        }
+        con_println_ok("Timezone set to " + i18n_tz_name() + " -> " + i18n_local_datetime())
+        return
+    }
+    if cmd == "web" or cmd == "browser" {
+        url := "about:home"
+        if argc >= 2 { url = "" + args[1] }
+        web_cli_view(url)
+        return
+    }
+    if cmd == "gfxdemo" or cmd == "vdemo" {
+        video_demo()
+        con_draw_bars(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_println_ok("Double-buffered LFB compositor demo rendered! Run 'gui' for live mouse desktop or 'res text' to reset.")
+        return
+    }
+    if cmd == "ps" { proc_list()
+    return }
+    if cmd == "spawn" {
+        if argc < 2 { con_println_err("usage: spawn <name> [mem_kb] [oom_adj]")
+        return }
+        kb := 256
+        adj := 200
+        if argc >= 3 { kb = int("" + args[2]) }
+        if argc >= 4 { adj = int("" + args[3]) }
+        pid := proc_spawn("" + args[1], kb, adj)
+        if pid > 0 { con_println_ok("Spawned pid=" + string(pid) + " (" + args[1] + ", " + string(kb) + " KiB)") }
+        return
+    }
+    if cmd == "kill" {
+        if argc < 2 { con_println_err("usage: kill <pid>")
+        return }
+        rc := proc_kill_pid(int("" + args[1]))
+        if rc == -2 { con_println_err("kill: cannot kill protected system process.") }
+        else { if rc != 0 { con_println_err("kill: pid not found") } else { con_println_ok("Killed pid " + args[1]) } }
+        return
+    }
+    if cmd == "top" {
+        proc_top(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        return
+    }
+    if cmd == "oomtest" { proc_oom_test()
+    return }
+    if cmd == "oomlimit" {
+        if argc < 2 { con_println("OOM limit: " + string(proc_oom_limit_mb()) + " MiB")
+        return }
+        proc_set_oom_limit_mb(int("" + args[1]))
+        con_println_ok("OOM limit set to " + string(proc_oom_limit_mb()) + " MiB")
+        return
+    }
+    if cmd == "clear" or cmd == "cls" {
+        con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        return
+    }
+    if cmd == "uname" { sh_cmd_uname()
+    return }
+    if cmd == "uptime" { sh_cmd_uptime()
+    return }
+    if cmd == "date" { con_println(i18n_local_datetime() + " (" + hw_rtc_datetime_str() + ")")
+    return }
+    if cmd == "cpuinfo" {
+        con_println("Vendor : " + hw_cpu_vendor())
+        con_println("Model  : " + hw_cpu_brand())
+        return
+    }
+    if cmd == "meminfo" { sh_cmd_meminfo()
+    return }
+    if cmd == "lspci" { sh_cmd_lspci()
+    return }
+    if cmd == "lsblk" { sh_cmd_lsblk()
+    return }
+    if cmd == "hexdump" {
+        if argc < 3 { con_println_err("usage: hexdump <ram0|hd0> <lba>")
+        return }
+        sh_cmd_hexdump("" + args[1], int("" + args[2]))
+        return
+    }
+    if cmd == "beep" {
+        hz := 880
+        ms := 120
+        if argc >= 2 { hz = int("" + args[1]) }
+        if argc >= 3 { ms = int("" + args[2]) }
+        hw_beep(hz, ms)
+        return
+    }
+    if cmd == "theme" {
+        if argc < 2 { con_println_err("usage: theme <0|1|2>")
+        return }
+        g_con_theme = int("" + args[1]) % 3
+        con_redraw_theme(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        return
+    }
+    if cmd == "calc" {
+        if argc < 4 { con_println_err("usage: calc <a> <op> <b>")
+        return }
+        sh_cmd_calc(args[1], args[2], args[3])
+        return
+    }
+    if cmd == "reboot" {
+        con_println("Rebooting...")
+        hw_reboot()
+        return
+    }
+    if cmd == "shutdown" or cmd == "poweroff" {
+        con_println("Shutting down...")
+        hw_shutdown()
+        return
+    }
+
+    // Filesystem commands
+    if cmd == "pwd" { con_println(fs_cwd_path())
+    return }
+    if cmd == "ls" {
+        p := ""
+        if argc >= 2 { p = args[1] }
+        sh_cmd_ls(p)
+        return
+    }
+    if cmd == "cd" {
+        p := "/"
+        if argc >= 2 { p = args[1] }
+        sh_cmd_cd(p)
+        return
+    }
+    if cmd == "mkdir" {
+        if argc < 2 { con_println_err("usage: mkdir <dir>")
+        return }
+        if fs_mkdir(args[1]) < 0 { con_println_err("mkdir failed: " + args[1]) }
+        return
+    }
+    if cmd == "touch" {
+        if argc < 2 { con_println_err("usage: touch <file>")
+        return }
+        if fs_resolve(args[1]) < 0 {
+            if fs_write_file(args[1], "") != 0 { con_println_err("touch failed") }
+        }
+        return
+    }
+    if cmd == "cat" {
+        if argc < 2 { con_println_err("usage: cat <file>")
+        return }
+        if fs_resolve(args[1]) < 0 {
+            con_println_err("cat: not found: " + args[1])
+            return
+        }
+        txt := fs_read_file(args[1])
+        con_puts(txt)
+        if string.length(txt) > 0 and !string.ends_with(txt, "\n") {
+            con_newline()
+        }
+        return
+    }
+    if cmd == "write" {
+        if argc < 3 { con_println_err("usage: write <file> <text>")
+        return }
+        body := sh_unescape_newlines(sh_rest_after_two(line))
+        if !string.ends_with(body, "\n") { body = body + "\n" }
+        if fs_write_file(args[1], body) != 0 {
+            con_println_err("write failed: " + args[1])
+        } else {
+            con_println_ok("Wrote " + string(string.length(body)) + " bytes to " + args[1])
+        }
+        return
+    }
+    if cmd == "append" {
+        if argc < 3 { con_println_err("usage: append <file> <text>")
+        return }
+        body := sh_unescape_newlines(sh_rest_after_two(line))
+        if !string.ends_with(body, "\n") { body = body + "\n" }
+        if fs_append_file(args[1], body) != 0 {
+            con_println_err("append failed: " + args[1])
+        } else {
+            con_println_ok("Appended " + string(string.length(body)) + " bytes to " + args[1])
+        }
+        return
+    }
+    if cmd == "edit" {
+        if argc < 2 { con_println_err("usage: edit <file>")
+        return }
+        sh_cmd_edit(args[1], fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+        return
+    }
+    if cmd == "rm" {
+        if argc < 2 { con_println_err("usage: rm <path>")
+        return }
+        rc := fs_rm(args[1])
+        if rc == -2 { con_println_err("rm: directory not empty") }
+        else { if rc != 0 { con_println_err("rm: failed: " + args[1]) } }
+        return
+    }
+    if cmd == "cp" {
+        if argc < 3 { con_println_err("usage: cp <src> <dst>")
+        return }
+        if fs_cp(args[1], args[2]) != 0 { con_println_err("cp failed") }
+        return
+    }
+    if cmd == "mv" {
+        if argc < 3 { con_println_err("usage: mv <src> <dst>")
+        return }
+        if fs_mv(args[1], args[2]) != 0 { con_println_err("mv failed") }
+        return
+    }
+    if cmd == "stat" {
+        if argc < 2 { con_println_err("usage: stat <path>")
+        return }
+        sh_cmd_stat(args[1])
+        return
+    }
+    if cmd == "df" { sh_cmd_df()
+    return }
+    if cmd == "mount" {
+        if argc < 2 { con_println_err("usage: mount <ram0|hd0..hd3>")
+        return }
+        if string.lower(args[1]) == "ram0" {
+            fs_mount_ram()
+            con_println_ok("Mounted ram0 at '/'")
+            return
+        }
+        drv := sh_parse_drive(args[1])
+        if drv < 0 { con_println_err("Unknown device: " + args[1])
+        return }
+        if fs_mount_ata(drv) == 0 {
+            con_println_ok("Mounted hd" + string(drv) + " at '/'")
+        } else {
+            con_println_err("No valid ULangFS found on hd" + string(drv) + " (try 'format' or 'install').")
+        }
+        return
+    }
+    if cmd == "format" {
+        if argc < 2 { con_println_err("usage: format <ram0|hd0..hd3>")
+        return }
+        if string.lower(args[1]) == "ram0" {
+            fs_format(0, 0, "ULangOS-RAM")
+            con_println_ok("Formatted ram0 with ULangFS1.")
+            return
+        }
+        drv := sh_parse_drive(args[1])
+        if drv < 0 or ata_drive_type(drv) != 1 {
+            con_println_err("Invalid ATA HDD: " + args[1])
+            return
+        }
+        if fs_format(1, drv, "ULangOS-HDD") == 0 {
+            con_println_ok("Formatted hd" + string(drv) + " with ULangFS1.")
+        } else {
+            con_println_err("Format failed on hd" + string(drv))
+        }
+        return
+    }
+
+    // Installer
+    if cmd == "install" {
+        drv := ata_first_hdd()
+        if argc >= 2 { drv = sh_parse_drive(args[1]) }
+        if drv < 0 {
+            con_println_err("No ATA hard disk found (attach one with -hda disk.img).")
+            return
+        }
+        inst_install_to_disk(drv)
+        return
+    }
+
+    // Network commands
+    if cmd == "ifconfig" {
+        if argc >= 4 {
+            ip := bits_parse_ip(args[1])
+            mask := bits_parse_ip(args[2])
+            gw := bits_parse_ip(args[3])
+            if ip < 0 or mask < 0 or gw < 0 {
+                con_println_err("Invalid IPv4 address.")
+                return
+            }
+            g_net_ip = ip
+            g_net_mask = mask
+            g_net_gw = gw
+            con_println_ok("Configured IP=" + bits_ip_str(g_net_ip) + " Mask=" + bits_ip_str(g_net_mask) + " GW=" + bits_ip_str(g_net_gw))
+            return
+        }
+        sh_cmd_ifconfig()
+        return
+    }
+    if cmd == "dhcp" {
+        net_dhcp(0)
+        return
+    }
+    if cmd == "arp" {
+        sh_cmd_arp()
+        return
+    }
+    if cmd == "ping" {
+        if argc < 2 {
+            con_println_err("usage: ping [-c N | -t] <ip|host> [count]")
+            return
+        }
+        cnt := 4
+        target := "" + args[1]
+        if target == "-t" {
+            if argc < 3 { con_println_err("usage: ping -t <ip|host>")
+            return }
+            cnt = 0
+            target = "" + args[2]
+        } else {
+            if target == "-c" {
+                if argc < 4 { con_println_err("usage: ping -c <count> <ip|host>")
+                return }
+                cnt = int("" + args[2])
+                target = "" + args[3]
+                if cnt < 1 { cnt = 1 }
+            } else {
+                if argc >= 3 {
+                    cnt = int("" + args[2])
+                    if cnt < 1 { cnt = 1 }
+                }
+            }
+        }
+        if cnt > 20 { cnt = 20 }
+        tip := net_dns_resolve(target)
+        if tip < 0 {
+            con_println_err("ping: cannot resolve " + target)
+            return
+        }
+        net_ping(tip, cnt)
+        return
+    }
+    if cmd == "arping" {
+        if argc < 2 { con_println_err("usage: arping <ip>")
+        return }
+        tip := bits_parse_ip("" + args[1])
+        if tip < 0 { con_println_err("arping: invalid IPv4 address")
+        return }
+        net_arping(tip)
+        return
+    }
+    if cmd == "tcp" or cmd == "tcptest" {
+        if argc < 3 { con_println_err("usage: tcp <host> <port> [message]")
+        return }
+        port := int("" + args[2])
+        msg := "HELLO ULangOS"
+        if argc >= 4 { msg = sh_rest_after_two(line) }
+        net_tcp_test("" + args[1], port, msg)
+        return
+    }
+    if cmd == "nc" or cmd == "tcpconnect" {
+        if argc < 3 { con_println_err("usage: nc <host> <port>")
+        return }
+        net_tcp_chat("" + args[1], int("" + args[2]))
+        return
+    }
+    if cmd == "tcplisten" {
+        if argc < 2 { con_println_err("usage: tcplisten <port>")
+        return }
+        net_tcp_listen(int("" + args[1]))
+        return
+    }
+    if cmd == "dns" or cmd == "nslookup" {
+        if argc < 2 { con_println_err("usage: dns <hostname>")
+        return }
+        rip := net_dns_resolve(args[1])
+        if rip < 0 {
+            con_println_err("DNS lookup failed for " + args[1])
+        } else {
+            con_println_ok(args[1] + " -> " + bits_ip_str(rip))
+        }
+        return
+    }
+    if cmd == "http" or cmd == "wget" {
+        if argc < 2 { con_println_err("usage: http <host> [port] [path]")
+        return }
+        port := 80
+        path := "/"
+        if argc >= 3 { port = int("" + args[2]) }
+        if argc >= 4 { path = args[3] }
+        net_http_get(args[1], port, path)
+        return
+    }
+    if cmd == "ports" or cmd == "netstat" {
+        net_ports_list()
+        return
+    }
+    if cmd == "portscan" {
+        if argc < 4 { con_println_err("usage: portscan <host> <start_port> <end_port>")
+        return }
+        net_portscan("" + args[1], int("" + args[2]), int("" + args[3]))
+        return
+    }
+    if cmd == "wifi" {
+        if argc < 2 { wifi_status()
+        return }
+        wsub := string.lower("" + args[1])
+        if wsub == "scan" { wifi_scan()
+        return }
+        if wsub == "status" { wifi_status()
+        return }
+        if wsub == "disconnect" { wifi_disconnect()
+        return }
+        if wsub == "connect" {
+            if argc < 3 { con_println_err("usage: wifi connect <ssid> [passphrase]")
+            return }
+            wp := ""
+            if argc >= 4 { wp = "" + args[3] }
+            wifi_connect("" + args[2], wp)
+            return
+        }
+        con_println_err("usage: wifi <scan|connect|disconnect|status>")
+        return
+    }
+    if cmd == "curl" {
+        if argc < 2 {
+            con_println_err("usage: curl [-i] [-I] [-v] [-X METHOD] [-d DATA] [-o FILE] <url>")
+            return
+        }
+        cflags := 0
+        cmeth := "GET"
+        cdata := ""
+        cout := ""
+        curl_u := ""
+        ci := 1
+        while ci < argc {
+            tok := "" + args[ci]
+            if tok == "-i" { cflags = bits_set(cflags, 0)
+            ci = ci + 1 }
+            else { if tok == "-I" { cflags = bits_set(cflags, 1)
+            ci = ci + 1 }
+            else { if tok == "-v" { cflags = bits_set(cflags, 2)
+            ci = ci + 1 }
+            else { if tok == "-X" and ci + 1 < argc { cmeth = "" + args[ci + 1]
+            ci = ci + 2 }
+            else { if tok == "-d" and ci + 1 < argc { cdata = "" + args[ci + 1]
+            if cmeth == "GET" { cmeth = "POST" }
+            ci = ci + 2 }
+            else { if tok == "-o" and ci + 1 < argc { cout = "" + args[ci + 1]
+            ci = ci + 2 }
+            else { curl_u = tok
+            ci = ci + 1 }}}}}}
+        }
+        if string.length(curl_u) == 0 {
+            con_println_err("curl: missing URL")
+            return
+        }
+        net_curl(curl_u, cmeth, cdata, cflags, cout)
+        return
+    }
+    if cmd == "netpoll" {
+        sh_cmd_netpoll()
+        return
+    }
+
+    // Embedded u++ compiler
+    if cmd == "u++" or cmd == "upp" or cmd == "ulang++" {
+        upp_cli_line(line)
+        return
+    }
+
+    // PE32+ .exe execution
+    if cmd == "exec" {
+        if argc < 2 { con_println_err("usage: exec <file.exe> [args...]")
+        return }
+        epath := "" + args[1]
+        rc := pe_exec_file(epath, line)
+        con_println_accent("[PE] exited with code " + string(rc))
+        return
+    }
+    if string.ends_with(cmd, ".exe") {
+        orig := "" + args[0]
+        if fs_get_size(orig) >= 0 {
+            rc := pe_exec_file(orig, line)
+            con_println_accent("[PE] exited with code " + string(rc))
+            return
+        }
+        bin_p := "/bin/" + orig
+        if fs_get_size(bin_p) >= 0 {
+            rc := pe_exec_file(bin_p, line)
+            con_println_accent("[PE] exited with code " + string(rc))
+            return
+        }
+    }
+
+    con_println_err("Unknown command: '" + cmd + "'. Type 'help' for commands.")
+}
+
+func sh_exec_from_ptr(ptr: int) {
+    if ptr == 0 { return }
+    sh_exec(bits_read_cstr(ptr, 0, 256))
+}
+
+func sh_run_loop() {
+    fn_sh := sh_exec_from_ptr
+    gui_set_exec_cb(fn_sh)
+    con_clear_screen(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+    con_enable_cursor()
+
+    motd := fs_read_file("/etc/motd")
+    if string.length(motd) > 0 {
+        con_puts_attr(motd, con_theme_accent())
+        if !string.ends_with(motd, "\n") { con_newline() }
+    }
+    con_println("Hardware: CPU=" + hw_cpu_brand())
+    if g_net_present != 0 {
+        con_println("Network : e1000 MAC=" + net_mac_string() + " IP=" + bits_ip_str(g_net_ip))
+    } else {
+        con_println("Network : none (run QEMU with -nic user,model=e1000)")
+    }
+    hdd := ata_first_hdd()
+    if hdd >= 0 {
+        con_println("Disk    : hd" + string(hdd) + " (" + ata_drive_model(hdd) + ", " + string(ata_drive_sectors(hdd) / 2048) + " MiB)")
+    } else {
+        con_println("Disk    : none (attach -hda disk.img to install)")
+    }
+    con_newline()
+
+    while 1 == 1 {
+        cwd := fs_cwd_path()
+        fsl := fs_device_name()
+        ipl := bits_ip_str(g_net_ip)
+        con_draw_bars(cwd, fsl, ipl)
+        prompt := "ulang@os:" + cwd + "# "
+        line := con_readline(prompt, cwd, fsl, ipl)
+        sh_exec(line)
+        con_draw_bars(fs_cwd_path(), fs_device_name(), bits_ip_str(g_net_ip))
+    }
+}

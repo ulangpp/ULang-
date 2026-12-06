@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 74: Async streams - asynchronous stream processing.
 
 // 1. Async stream processing simulation

@@ -1,8 +1,10 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "codegen/x64/codegen.h"
+#include <algorithm>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 namespace ulang::codegen::x64 {
@@ -14,17 +16,21 @@ enum Reg {
     R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15
 };
 
+static constexpr Reg kCalleeSavedPool[] = {RBX, R12, R13, R14, R15};
+
 struct FuncContext {
     const ir::Function& irFn;
     std::unordered_map<const ir::Block*, size_t> blockOffsets;
     std::vector<std::pair<size_t, const ir::Block*>> blockJumps; // patch offset -> target block
     std::unordered_map<int, int32_t> slotOffsets; // vreg id -> [rbp - disp]
+    std::vector<int> vregReg;                     // physical Reg or -1
+    std::vector<Reg> usedSaved;
     int32_t frameSize{0};
 };
 
 } // namespace
 
-CodeGenerator::CodeGenerator(ABI abi) : abi_(abi) {}
+CodeGenerator::CodeGenerator(ABI abi, bool picStrings) : abi_(abi), picStrings_(picStrings) {}
 
 int32_t CodeGenerator::internString(const std::string& s) {
     auto it = stringPool_.find(s);
@@ -54,6 +60,7 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
     funcCalls_.clear();
     globalIndex_.clear();
     dataFixups_.clear();
+    rodataFixups_.clear();
     entryOffset_ = 0;
 
     // The exception slot must survive calls, so it lives in the data section
@@ -80,6 +87,7 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
 
     for (const auto& fn : prog.functions) {
         if (fn.get() == prog.entryFn) continue;
+        if (fn->isExtern) continue;
         compileFunction(*fn);
     }
 
@@ -111,6 +119,8 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
     art.callFixups = std::move(unpatched);
     art.globals = std::move(globals);
     art.dataFixups = std::move(dataFixups_);
+    art.rodataFixups = std::move(rodataFixups_);
+    art.externImports = prog.externImports;
     return art;
 }
 
@@ -120,15 +130,206 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
     }
     funcOffsets_[fn.name] = codeLen();
 
-    FuncContext ctx{fn, {}, {}, {}, 0};
+    FuncContext ctx{fn, {}, {}, {}, {}, {}, 0};
 
     int totalVRegs = fn.nextVRegId;
     if (totalVRegs < static_cast<int>(fn.params.size())) {
         totalVRegs = static_cast<int>(fn.params.size());
     }
 
+    // --- Fast analysis: single-def ConstInt tracking, register allocation, const immediate inlining ---
+    std::vector<int> defCount(static_cast<size_t>(totalVRegs) + 1, 0);
+    std::vector<const ir::Instruction*> singleDefInst(static_cast<size_t>(totalVRegs) + 1, nullptr);
+    std::vector<uint8_t> ineligible(static_cast<size_t>(totalVRegs) + 1, 0);
+    for (const auto& p : fn.params) {
+        if (p.id >= 0 && p.id < totalVRegs) {
+            defCount[p.id]++;
+            if (p.type == ir::Type::F64) ineligible[p.id] = 1;
+        }
+    }
+    bool hasBareMetalStub = false;
+    auto markIneligible = [&](const ir::VReg& r) {
+        if (r.id >= 0 && r.id < totalVRegs) ineligible[r.id] = 1;
+    };
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->dst.id >= 0 && inst->dst.id < totalVRegs) {
+                defCount[inst->dst.id]++;
+                singleDefInst[inst->dst.id] = inst.get();
+                if (inst->dst.type == ir::Type::F64) ineligible[inst->dst.id] = 1;
+            }
+            if (inst->src1.id >= 0 && inst->src1.type == ir::Type::F64) markIneligible(inst->src1);
+            if (inst->src2.id >= 0 && inst->src2.type == ir::Type::F64) markIneligible(inst->src2);
+            switch (inst->op) {
+            case ir::Op::CpuIsrStub:
+            case ir::Op::CpuSyscallStub:
+            case ir::Op::CpuEnterUser:
+            case ir::Op::CpuIret:
+                hasBareMetalStub = true;
+                break;
+            case ir::Op::IntToFloat:
+            case ir::Op::FloatToInt:
+            case ir::Op::MathUnary:
+            case ir::Op::MathBinary:
+            case ir::Op::SetErr:
+            case ir::Op::GetErr:
+            case ir::Op::GetErrValue:
+            case ir::Op::GetErrType:
+            case ir::Op::CpuIn:
+            case ir::Op::CpuOut:
+            case ir::Op::CpuReadCr:
+            case ir::Op::CpuWriteCr:
+            case ir::Op::CpuInvlpg:
+            case ir::Op::CpuRdmsr:
+            case ir::Op::CpuWrmsr:
+            case ir::Op::CpuCpuid:
+            case ir::Op::CpuLidt:
+            case ir::Op::CpuSysReg:
+            case ir::Op::CpuAtomic:
+            case ir::Op::CpuSyscall:
+            case ir::Op::CpuLgdt:
+            case ir::Op::CpuLtr:
+                markIneligible(inst->dst);
+                markIneligible(inst->src1);
+                markIneligible(inst->src2);
+                for (const auto& a : inst->args) markIneligible(a);
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    std::vector<uint8_t> isConstVReg(static_cast<size_t>(totalVRegs) + 1, 0);
+    std::vector<int64_t> constValOf(static_cast<size_t>(totalVRegs) + 1, 0);
     for (int id = 0; id < totalVRegs; ++id) {
-        ctx.slotOffsets[id] = (id + 1) * 8;
+        if (defCount[id] == 1 && singleDefInst[id] && singleDefInst[id]->op == ir::Op::ConstInt) {
+            isConstVReg[id] = 1;
+            constValOf[id] = singleDefInst[id]->intVal;
+            ineligible[id] = 1;
+        }
+    }
+
+    auto fitsImm32 = [](int64_t v) -> bool {
+        return v >= std::numeric_limits<int32_t>::min() && v <= std::numeric_limits<int32_t>::max();
+    };
+    auto pow2Shift = [](int64_t v) -> int {
+        if (v <= 0) return -1;
+        uint64_t u = static_cast<uint64_t>(v);
+        if ((u & (u - 1)) != 0) return -1;
+        int k = 0;
+        while ((u >> k) > 1) ++k;
+        return (k >= 1 && k <= 62) ? k : -1;
+    };
+
+    // Detect loop back-edges for weighting VReg hotness
+    std::unordered_map<const ir::Block*, size_t> blockIdx;
+    for (size_t i = 0; i < fn.blocks.size(); ++i) blockIdx[fn.blocks[i].get()] = i;
+    std::vector<int64_t> blockWeight(fn.blocks.size(), 1);
+    for (size_t i = 0; i < fn.blocks.size(); ++i) {
+        for (const auto& inst : fn.blocks[i]->instructions) {
+            auto checkBack = [&](const ir::Block* tgt) {
+                if (!tgt) return;
+                auto it = blockIdx.find(tgt);
+                if (it != blockIdx.end() && it->second <= i) {
+                    for (size_t k = it->second; k <= i; ++k) blockWeight[k] += 16;
+                }
+            };
+            checkBack(inst->target);
+            checkBack(inst->elseTgt);
+        }
+    }
+
+    ctx.vregReg.assign(static_cast<size_t>(totalVRegs) + 1, -1);
+    if (!hasBareMetalStub) {
+        std::vector<int64_t> score(static_cast<size_t>(totalVRegs) + 1, 0);
+        for (const auto& p : fn.params) {
+            if (p.id >= 0 && p.id < totalVRegs) score[p.id] += 1;
+        }
+        for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+            int64_t w = blockWeight[bi];
+            for (const auto& inst : fn.blocks[bi]->instructions) {
+                if (inst->dst.id >= 0 && inst->dst.id < totalVRegs) score[inst->dst.id] += w;
+                if (inst->src1.id >= 0 && inst->src1.id < totalVRegs) score[inst->src1.id] += w;
+                if (inst->src2.id >= 0 && inst->src2.id < totalVRegs) score[inst->src2.id] += w;
+                for (const auto& a : inst->args) {
+                    if (a.id >= 0 && a.id < totalVRegs) score[a.id] += w;
+                }
+            }
+        }
+        std::vector<int> cands;
+        for (int id = 0; id < totalVRegs; ++id) {
+            if (!ineligible[id] && score[id] > 0) cands.push_back(id);
+        }
+        std::sort(cands.begin(), cands.end(), [&](int a, int b) {
+            if (score[a] != score[b]) return score[a] > score[b];
+            return a < b;
+        });
+        size_t nAlloc = std::min<size_t>(cands.size(), sizeof(kCalleeSavedPool) / sizeof(kCalleeSavedPool[0]));
+        for (size_t i = 0; i < nAlloc; ++i) {
+            ctx.vregReg[cands[i]] = kCalleeSavedPool[i];
+            ctx.usedSaved.push_back(kCalleeSavedPool[i]);
+        }
+    }
+
+    // Track whether a single-def ConstInt can be completely skipped because all its reads fold into imm32/imm8
+    std::vector<int> nonInlineConstUse(static_cast<size_t>(totalVRegs) + 1, 0);
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            auto countNonInline = [&](const ir::VReg& r) {
+                if (r.id >= 0 && r.id < totalVRegs && isConstVReg[r.id]) {
+                    nonInlineConstUse[r.id]++;
+                }
+            };
+            bool s2Const = inst->src2.id >= 0 && inst->src2.id < totalVRegs && isConstVReg[inst->src2.id];
+            bool s2Inlined = false;
+            if (s2Const) {
+                int64_t cv = constValOf[inst->src2.id];
+                switch (inst->op) {
+                case ir::Op::Add:
+                case ir::Op::Sub:
+                case ir::Op::BitAnd:
+                case ir::Op::BitOr:
+                case ir::Op::BitXor:
+                case ir::Op::Eq:
+                case ir::Op::Ne:
+                case ir::Op::Lt:
+                case ir::Op::Le:
+                case ir::Op::Gt:
+                case ir::Op::Ge:
+                    if (inst->src1.type != ir::Type::F64 && inst->src2.type != ir::Type::F64 && fitsImm32(cv)) {
+                        s2Inlined = true;
+                    }
+                    break;
+                case ir::Op::Mul:
+                    if (inst->dst.type != ir::Type::F64 && inst->src1.type != ir::Type::F64 &&
+                        (fitsImm32(cv) || pow2Shift(cv) > 0)) {
+                        s2Inlined = true;
+                    }
+                    break;
+                case ir::Op::Div:
+                case ir::Op::Mod:
+                    if (inst->dst.type != ir::Type::F64 && inst->src1.type != ir::Type::F64 && pow2Shift(cv) > 0) {
+                        s2Inlined = true;
+                    }
+                    break;
+                case ir::Op::Shl:
+                case ir::Op::Shr:
+                    if (cv >= 0 && cv < 64) s2Inlined = true;
+                    break;
+                default:
+                    break;
+                }
+            }
+            countNonInline(inst->src1);
+            if (!s2Inlined) countNonInline(inst->src2);
+            for (const auto& a : inst->args) countNonInline(a);
+        }
+    }
+
+    int32_t savedBytes = static_cast<int32_t>(ctx.usedSaved.size()) * 8;
+    for (int id = 0; id < totalVRegs; ++id) {
+        ctx.slotOffsets[id] = savedBytes + (id + 1) * 8;
     }
 
     int32_t localBytes = totalVRegs * 8;
@@ -136,79 +337,246 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         localBytes += 32; // shadow store
     }
     ctx.frameSize = localBytes;
-    if ((ctx.frameSize + 8) % 16 != 0) {
-        ctx.frameSize += 16 - ((ctx.frameSize + 8) % 16);
+    if ((savedBytes + ctx.frameSize + 8) % 16 != 0) {
+        ctx.frameSize += 8;
     }
 
-    // Prologue: push rbp; mov rbp, rsp; sub rsp, frameSize
+    // Prologue: push rbp; mov rbp, rsp; push savedRegs...; sub rsp, frameSize
     emitBytes({0x55}); // push rbp
     emitBytes({0x48, 0x89, 0xE5}); // mov rbp, rsp
+    for (Reg r : ctx.usedSaved) {
+        if (r >= 8) emitBytes({0x41, static_cast<uint8_t>(0x50 | (r & 7))});
+        else emitByte(static_cast<uint8_t>(0x50 | r));
+    }
     if (ctx.frameSize > 0) {
-        emitBytes({0x48, 0x81, 0xEC}); // sub rsp, imm32
-        emitUint32(static_cast<uint32_t>(ctx.frameSize));
+        if (ctx.frameSize <= 127) {
+            emitBytes({0x48, 0x83, 0xEC, static_cast<uint8_t>(ctx.frameSize)});
+        } else {
+            emitBytes({0x48, 0x81, 0xEC});
+            emitUint32(static_cast<uint32_t>(ctx.frameSize));
+        }
     }
 
-    // Store parameters into stack slots
+    auto emitMovRR = [&](Reg dst, Reg src) {
+        if (dst == src) return;
+        uint8_t rex = 0x48 | ((src >= 8) ? 0x04 : 0) | ((dst >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | ((src & 7) << 3) | (dst & 7);
+        emitBytes({rex, 0x89, modrm});
+    };
+    auto emitMovImm64 = [&](Reg dst, int64_t val) {
+        if (val == 0) {
+            uint8_t modrm = 0xC0 | ((dst & 7) << 3) | (dst & 7);
+            if (dst >= 8) emitBytes({0x45, 0x31, modrm});
+            else emitBytes({0x31, modrm});
+        } else if (val > 0 && static_cast<uint64_t>(val) <= 0xFFFFFFFFULL) {
+            if (dst >= 8) emitBytes({0x41, static_cast<uint8_t>(0xB8 | (dst & 7))});
+            else emitByte(static_cast<uint8_t>(0xB8 | dst));
+            emitUint32(static_cast<uint32_t>(val));
+        } else if (fitsImm32(val)) {
+            uint8_t rex = 0x48 | ((dst >= 8) ? 0x01 : 0);
+            uint8_t modrm = 0xC0 | (dst & 7);
+            emitBytes({rex, 0xC7, modrm});
+            emitUint32(static_cast<uint32_t>(static_cast<int32_t>(val)));
+        } else {
+            uint8_t rex = 0x48 | ((dst >= 8) ? 0x01 : 0);
+            emitBytes({rex, static_cast<uint8_t>(0xB8 | (dst & 7))});
+            emitUint64(static_cast<uint64_t>(val));
+        }
+    };
+    auto emitLoadVReg = [&](Reg dst, int id) {
+        if (id >= 0 && id < totalVRegs) {
+            if (ctx.vregReg[id] >= 0) {
+                emitMovRR(dst, static_cast<Reg>(ctx.vregReg[id]));
+                return;
+            }
+            if (isConstVReg[id] && nonInlineConstUse[id] == 0) {
+                emitMovImm64(dst, constValOf[id]);
+                return;
+            }
+        }
+        int disp = -ctx.slotOffsets[id];
+        uint8_t rex = 0x48 | ((dst >= 8) ? 0x04 : 0);
+        uint8_t modrm = 0x85 | ((dst & 7) << 3);
+        emitBytes({rex, 0x8B, modrm});
+        emitUint32(static_cast<uint32_t>(disp));
+    };
+    auto emitStoreVReg = [&](int id, Reg src) {
+        if (id >= 0 && id < totalVRegs && ctx.vregReg[id] >= 0) {
+            emitMovRR(static_cast<Reg>(ctx.vregReg[id]), src);
+            return;
+        }
+        int disp = -ctx.slotOffsets[id];
+        uint8_t rex = 0x48 | ((src >= 8) ? 0x04 : 0);
+        uint8_t modrm = 0x85 | ((src & 7) << 3);
+        emitBytes({rex, 0x89, modrm});
+        emitUint32(static_cast<uint32_t>(disp));
+    };
+    auto regOrLoad = [&](int id, Reg scratch) -> Reg {
+        if (id >= 0 && id < totalVRegs && ctx.vregReg[id] >= 0) {
+            return static_cast<Reg>(ctx.vregReg[id]);
+        }
+        emitLoadVReg(scratch, id);
+        return scratch;
+    };
+    auto dstTargetReg = [&](int id) -> Reg {
+        if (id >= 0 && id < totalVRegs && ctx.vregReg[id] >= 0) {
+            return static_cast<Reg>(ctx.vregReg[id]);
+        }
+        return RAX;
+    };
+    auto emitAluRR = [&](uint8_t op, Reg dst, Reg src) {
+        uint8_t rex = 0x48 | ((src >= 8) ? 0x04 : 0) | ((dst >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | ((src & 7) << 3) | (dst & 7);
+        emitBytes({rex, op, modrm});
+    };
+    auto emitImulRR = [&](Reg dst, Reg src) {
+        uint8_t rex = 0x48 | ((dst >= 8) ? 0x04 : 0) | ((src >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | ((dst & 7) << 3) | (src & 7);
+        emitBytes({rex, 0x0F, 0xAF, modrm});
+    };
+    auto emitAluRI = [&](uint8_t ext, Reg dst, int64_t imm) {
+        uint8_t rex = 0x48 | ((dst >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | (ext << 3) | (dst & 7);
+        if (imm >= -128 && imm <= 127) {
+            emitBytes({rex, 0x83, modrm, static_cast<uint8_t>(static_cast<int8_t>(imm))});
+        } else {
+            emitBytes({rex, 0x81, modrm});
+            emitUint32(static_cast<uint32_t>(static_cast<int32_t>(imm)));
+        }
+    };
+    auto emitImulRRI = [&](Reg dst, Reg src, int32_t imm) {
+        uint8_t rex = 0x48 | ((dst >= 8) ? 0x04 : 0) | ((src >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | ((dst & 7) << 3) | (src & 7);
+        if (imm >= -128 && imm <= 127) {
+            emitBytes({rex, 0x6B, modrm, static_cast<uint8_t>(static_cast<int8_t>(imm))});
+        } else {
+            emitBytes({rex, 0x69, modrm});
+            emitUint32(static_cast<uint32_t>(imm));
+        }
+    };
+    auto emitShiftRI = [&](uint8_t ext, Reg dst, uint8_t imm8) {
+        uint8_t rex = 0x48 | ((dst >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | (ext << 3) | (dst & 7);
+        emitBytes({rex, 0xC1, modrm, imm8});
+    };
+    auto emitTestRR = [&](Reg a, Reg b) {
+        uint8_t rex = 0x48 | ((b >= 8) ? 0x04 : 0) | ((a >= 8) ? 0x01 : 0);
+        uint8_t modrm = 0xC0 | ((b & 7) << 3) | (a & 7);
+        emitBytes({rex, 0x85, modrm});
+    };
+
+    // Store parameters into stack slots or allocated callee-saved registers
     static const Reg kWin64ParamRegs[] = {RCX, RDX, R8, R9};
     static const Reg kSysVParamRegs[] = {RDI, RSI, RDX, RCX, R8, R9};
     const Reg* paramRegs = (abi_ == ABI::Win64) ? kWin64ParamRegs : kSysVParamRegs;
     size_t numParamRegs = (abi_ == ABI::Win64) ? 4 : 6;
 
+    auto prepareCallArgs = [&](const std::vector<ir::VReg>& args) -> int32_t {
+        size_t extra = (args.size() > numParamRegs) ? (args.size() - numParamRegs) : 0;
+        int32_t totalAlloc = 0;
+        if (abi_ == ABI::Win64) {
+            int32_t need = 32 + static_cast<int32_t>(extra) * 8;
+            totalAlloc = (need % 16 == 8) ? need : (need + 8);
+        } else if (extra > 0) {
+            int32_t need = static_cast<int32_t>(extra) * 8;
+            totalAlloc = (need % 16 == 8) ? need : (need + 8);
+        }
+        if (totalAlloc > 0) {
+            if (totalAlloc <= 127) {
+                emitBytes({0x48, 0x83, 0xEC, static_cast<uint8_t>(totalAlloc)});
+            } else {
+                emitBytes({0x48, 0x81, 0xEC});
+                emitUint32(static_cast<uint32_t>(totalAlloc));
+            }
+        }
+        int32_t stackArgBase = (abi_ == ABI::Win64) ? 32 : 0;
+        for (size_t i = numParamRegs; i < args.size(); ++i) {
+            emitLoadVReg(RAX, args[i].id);
+            int32_t spOff = stackArgBase + static_cast<int32_t>(i - numParamRegs) * 8;
+            emitBytes({0x48, 0x89, 0x84, 0x24}); // mov [rsp + spOff], rax
+            emitUint32(static_cast<uint32_t>(spOff));
+        }
+        for (size_t i = 0; i < args.size() && i < numParamRegs; ++i) {
+            emitLoadVReg(paramRegs[i], args[i].id);
+        }
+        return totalAlloc;
+    };
+    auto cleanupCallStack = [&](int32_t totalAlloc) {
+        if (totalAlloc <= 0) return;
+        if (totalAlloc <= 127) {
+            emitBytes({0x48, 0x83, 0xC4, static_cast<uint8_t>(totalAlloc)});
+        } else {
+            emitBytes({0x48, 0x81, 0xC4});
+            emitUint32(static_cast<uint32_t>(totalAlloc));
+        }
+    };
+
     for (size_t i = 0; i < fn.params.size(); ++i) {
-        int disp = -ctx.slotOffsets[fn.params[i].id];
+        int pid = fn.params[i].id;
         if (i < numParamRegs) {
-            Reg r = paramRegs[i];
-            // mov [rbp + disp32], reg
-            uint8_t rex = 0x48 | ((r >= 8) ? 0x04 : 0);
-            uint8_t modrm = 0x85 | ((r & 7) << 3);
-            emitBytes({rex, 0x89, modrm});
-            emitUint32(static_cast<uint32_t>(disp));
+            emitStoreVReg(pid, paramRegs[i]);
         } else {
             int32_t callerDisp = (abi_ == ABI::Win64) ? (48 + static_cast<int32_t>(i - 4) * 8) : (16 + static_cast<int32_t>(i - 6) * 8);
-            // mov rax, [rbp + callerDisp32]
-            emitBytes({0x48, 0x8B, 0x85});
+            emitBytes({0x48, 0x8B, 0x85}); // mov rax, [rbp + callerDisp32]
             emitUint32(static_cast<uint32_t>(callerDisp));
-            // mov [rbp + disp32], rax
-            emitBytes({0x48, 0x89, 0x85});
-            emitUint32(static_cast<uint32_t>(disp));
+            emitStoreVReg(pid, RAX);
+        }
+    }
+
+    // Count reads per VReg so Compare+Branch can safely fuse and elide intermediate materialization
+    std::vector<int> readCount(static_cast<size_t>(totalVRegs) + 1, 0);
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->src1.id >= 0 && inst->src1.id < totalVRegs) readCount[inst->src1.id]++;
+            if (inst->src2.id >= 0 && inst->src2.id < totalVRegs) readCount[inst->src2.id]++;
+            for (const auto& a : inst->args) {
+                if (a.id >= 0 && a.id < totalVRegs) readCount[a.id]++;
+            }
         }
     }
 
     // Instruction emit loop
-    for (const auto& b : fn.blocks) {
+    for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+        const auto& b = fn.blocks[bi];
+        const ir::Block* nextBlock = (bi + 1 < fn.blocks.size()) ? fn.blocks[bi + 1].get() : nullptr;
         ctx.blockOffsets[b.get()] = codeLen();
 
-        for (const auto& inst : b->instructions) {
+        for (size_t ii = 0; ii < b->instructions.size(); ++ii) {
+            const auto& inst = b->instructions[ii];
             switch (inst->op) {
             case ir::Op::ConstInt: {
-                int disp = -ctx.slotOffsets[inst->dst.id];
-                // mov rax, imm64
-                emitBytes({0x48, 0xB8});
-                emitUint64(static_cast<uint64_t>(inst->intVal));
-                // mov [rbp + disp32], rax
-                emitBytes({0x48, 0x89, 0x85});
-                emitUint32(static_cast<uint32_t>(disp));
+                int did = inst->dst.id;
+                if (did >= 0 && did < totalVRegs && ctx.vregReg[did] < 0 &&
+                    isConstVReg[did] && nonInlineConstUse[did] == 0) {
+                    break; // Completely inlined into consumers!
+                }
+                Reg dReg = dstTargetReg(did);
+                emitMovImm64(dReg, inst->intVal);
+                emitStoreVReg(did, dReg);
                 break;
             }
             case ir::Op::ConstBool: {
-                int disp = -ctx.slotOffsets[inst->dst.id];
-                // mov eax, imm32
-                emitByte(0xB8);
-                emitUint32(inst->intVal != 0 ? 1 : 0);
-                // mov [rbp + disp32], rax
-                emitBytes({0x48, 0x89, 0x85});
-                emitUint32(static_cast<uint32_t>(disp));
+                int did = inst->dst.id;
+                Reg dReg = dstTargetReg(did);
+                emitMovImm64(dReg, inst->intVal != 0 ? 1 : 0);
+                emitStoreVReg(did, dReg);
                 break;
             }
             case ir::Op::ConstStr: {
-                int disp = -ctx.slotOffsets[inst->dst.id];
+                int did = inst->dst.id;
                 int32_t strOff = internString(inst->strVal);
-                // mov rax, imm64
-                emitBytes({0x48, 0xB8});
-                emitUint64(static_cast<uint64_t>(strOff));
-                // mov [rbp + disp32], rax
-                emitBytes({0x48, 0x89, 0x85});
-                emitUint32(static_cast<uint32_t>(disp));
+                Reg dReg = dstTargetReg(did);
+                if (picStrings_) {
+                    uint8_t rex = 0x48 | ((dReg >= 8) ? 0x04 : 0);
+                    uint8_t modrm = 0x05 | ((dReg & 7) << 3);
+                    emitBytes({rex, 0x8D, modrm});
+                    size_t patch = codeLen();
+                    emitUint32(0);
+                    rodataFixups_.push_back({strOff, patch, patch + 4});
+                } else {
+                    emitMovImm64(dReg, static_cast<int64_t>(strOff));
+                }
+                emitStoreVReg(did, dReg);
                 break;
             }
             case ir::Op::ConstFloat: {
@@ -222,131 +590,257 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::Copy: {
-                int sDisp = -ctx.slotOffsets[inst->src1.id];
-                int dDisp = -ctx.slotOffsets[inst->dst.id];
-                // mov rax, [rbp + sDisp32]
-                emitBytes({0x48, 0x8B, 0x85});
-                emitUint32(static_cast<uint32_t>(sDisp));
-                // mov [rbp + dDisp32], rax
-                emitBytes({0x48, 0x89, 0x85});
-                emitUint32(static_cast<uint32_t>(dDisp));
-                break;
-            }
-            case ir::Op::Add: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                if (inst->dst.type == ir::Type::F64 || inst->src1.type == ir::Type::F64) {
-                    emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // movsd xmm0,[s1]
-                    emitBytes({0xF2, 0x0F, 0x58, 0x85}); emitUint32(static_cast<uint32_t>(s2)); // addsd xmm0,[s2]
-                    emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // movsd [dst],xmm0
+                int sid = inst->src1.id;
+                int did = inst->dst.id;
+                if (sid == did) break;
+                if (did >= 0 && did < totalVRegs && ctx.vregReg[did] >= 0) {
+                    emitLoadVReg(static_cast<Reg>(ctx.vregReg[did]), sid);
                 } else {
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                    emitBytes({0x48, 0x01, 0xC8});                                         // add rax, rcx
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    Reg sReg = regOrLoad(sid, RAX);
+                    emitStoreVReg(did, sReg);
                 }
                 break;
             }
-            case ir::Op::Sub: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
+            case ir::Op::Add:
+            case ir::Op::Sub:
+            case ir::Op::BitAnd:
+            case ir::Op::BitOr:
+            case ir::Op::BitXor: {
                 if (inst->dst.type == ir::Type::F64 || inst->src1.type == ir::Type::F64) {
+                    int s1 = -ctx.slotOffsets[inst->src1.id];
+                    int s2 = -ctx.slotOffsets[inst->src2.id];
+                    int dst = -ctx.slotOffsets[inst->dst.id];
                     emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1));
-                    emitBytes({0xF2, 0x0F, 0x5C, 0x85}); emitUint32(static_cast<uint32_t>(s2)); // subsd
+                    uint8_t sseOp = (inst->op == ir::Op::Add) ? 0x58 : 0x5C;
+                    emitBytes({0xF2, 0x0F, sseOp, 0x85}); emitUint32(static_cast<uint32_t>(s2));
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
+                    break;
+                }
+                uint8_t ext = (inst->op == ir::Op::Add) ? 0 :
+                              (inst->op == ir::Op::Sub) ? 5 :
+                              (inst->op == ir::Op::BitAnd) ? 4 :
+                              (inst->op == ir::Op::BitOr) ? 1 : 6;
+                uint8_t rrOp = (inst->op == ir::Op::Add) ? 0x01 :
+                               (inst->op == ir::Op::Sub) ? 0x29 :
+                               (inst->op == ir::Op::BitAnd) ? 0x21 :
+                               (inst->op == ir::Op::BitOr) ? 0x09 : 0x31;
+                int s1id = inst->src1.id;
+                int s2id = inst->src2.id;
+                int did = inst->dst.id;
+                Reg dstR = dstTargetReg(did);
+
+                bool s2C = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] && fitsImm32(constValOf[s2id]));
+                if (s2C) {
+                    Reg s1R = regOrLoad(s1id, dstR);
+                    emitMovRR(dstR, s1R);
+                    emitAluRI(ext, dstR, constValOf[s2id]);
+                    emitStoreVReg(did, dstR);
+                    break;
+                }
+                Reg s1R = regOrLoad(s1id, RAX);
+                Reg s2R = regOrLoad(s2id, RCX);
+                if (dstR == s2R && dstR != s1R) {
+                    // Avoid clobbering s2R before applying op s2R
+                    emitMovRR(RAX, s1R);
+                    emitAluRR(rrOp, RAX, s2R);
+                    emitStoreVReg(did, RAX);
                 } else {
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                    emitBytes({0x48, 0x29, 0xC8});                                         // sub rax, rcx
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    emitMovRR(dstR, s1R);
+                    emitAluRR(rrOp, dstR, s2R);
+                    emitStoreVReg(did, dstR);
                 }
                 break;
             }
             case ir::Op::Mul: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
                 if (inst->dst.type == ir::Type::F64 || inst->src1.type == ir::Type::F64) {
+                    int s1 = -ctx.slotOffsets[inst->src1.id];
+                    int s2 = -ctx.slotOffsets[inst->src2.id];
+                    int dst = -ctx.slotOffsets[inst->dst.id];
                     emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1));
-                    emitBytes({0xF2, 0x0F, 0x59, 0x85}); emitUint32(static_cast<uint32_t>(s2)); // mulsd
+                    emitBytes({0xF2, 0x0F, 0x59, 0x85}); emitUint32(static_cast<uint32_t>(s2));
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
+                    break;
+                }
+                int s1id = inst->src1.id;
+                int s2id = inst->src2.id;
+                int did = inst->dst.id;
+                Reg dstR = dstTargetReg(did);
+                if (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
+                    int64_t cv = constValOf[s2id];
+                    int sh = pow2Shift(cv);
+                    if (sh > 0) {
+                        Reg s1R = regOrLoad(s1id, dstR);
+                        emitMovRR(dstR, s1R);
+                        emitShiftRI(4, dstR, static_cast<uint8_t>(sh));
+                        emitStoreVReg(did, dstR);
+                        break;
+                    }
+                    if (fitsImm32(cv)) {
+                        Reg s1R = regOrLoad(s1id, RAX);
+                        emitImulRRI(dstR, s1R, static_cast<int32_t>(cv));
+                        emitStoreVReg(did, dstR);
+                        break;
+                    }
+                }
+                Reg s1R = regOrLoad(s1id, RAX);
+                Reg s2R = regOrLoad(s2id, RCX);
+                if (dstR == s2R && dstR != s1R) {
+                    emitMovRR(RAX, s1R);
+                    emitImulRR(RAX, s2R);
+                    emitStoreVReg(did, RAX);
                 } else {
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                    emitBytes({0x48, 0x0F, 0xAF, 0xC1});                                   // imul rax, rcx
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    emitMovRR(dstR, s1R);
+                    emitImulRR(dstR, s2R);
+                    emitStoreVReg(did, dstR);
                 }
                 break;
             }
             case ir::Op::Div: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
                 if (inst->dst.type == ir::Type::F64 || inst->src1.type == ir::Type::F64) {
+                    int s1 = -ctx.slotOffsets[inst->src1.id];
+                    int s2 = -ctx.slotOffsets[inst->src2.id];
+                    int dst = -ctx.slotOffsets[inst->dst.id];
                     emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1));
-                    emitBytes({0xF2, 0x0F, 0x5E, 0x85}); emitUint32(static_cast<uint32_t>(s2)); // divsd
+                    emitBytes({0xF2, 0x0F, 0x5E, 0x85}); emitUint32(static_cast<uint32_t>(s2));
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
-                } else {
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                    emitBytes({0x48, 0x99});                                               // cqo
-                    emitBytes({0x48, 0xF7, 0xF9});                                         // idiv rcx
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    break;
                 }
+                int s1id = inst->src1.id;
+                int s2id = inst->src2.id;
+                int did = inst->dst.id;
+                int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
+                if (sh > 0) {
+                    // Signed div by 2^k: rdx = x sar 63; rdx = (uint64)rdx >> (64 - k); rax = (x + rdx) sar k
+                    emitLoadVReg(RAX, s1id);
+                    emitMovRR(RDX, RAX);
+                    emitShiftRI(7, RDX, 63);
+                    emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
+                    emitAluRR(0x01, RAX, RDX); // add rax, rdx
+                    emitShiftRI(7, RAX, static_cast<uint8_t>(sh)); // sar rax, sh
+                    emitStoreVReg(did, RAX);
+                    break;
+                }
+                emitLoadVReg(RAX, s1id);
+                emitLoadVReg(RCX, s2id);
+                emitBytes({0x48, 0x99});       // cqo
+                emitBytes({0x48, 0xF7, 0xF9}); // idiv rcx
+                emitStoreVReg(did, RAX);
                 break;
             }
             case ir::Op::Mod: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                emitBytes({0x48, 0x99});                                               // cqo
-                emitBytes({0x48, 0xF7, 0xF9});                                         // idiv rcx
-                emitBytes({0x48, 0x89, 0x95}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rdx
+                int s1id = inst->src1.id;
+                int s2id = inst->src2.id;
+                int did = inst->dst.id;
+                int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
+                if (sh > 0) {
+                    // Signed mod 2^k without idiv:
+                    // rdx = x sar 63; rdx >>= (64 - k); rax = x + rdx; rcx = (rax & mask) - rdx
+                    emitLoadVReg(RAX, s1id);
+                    emitMovRR(RDX, RAX);
+                    emitShiftRI(7, RDX, 63);
+                    emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
+                    emitAluRR(0x01, RAX, RDX); // rax = x + adj
+                    int64_t mask = (1LL << sh) - 1;
+                    if (sh <= 31) {
+                        emitAluRI(4, RAX, mask); // and rax, mask
+                    } else {
+                        emitMovImm64(RCX, mask);
+                        emitAluRR(0x21, RAX, RCX); // and rax, rcx
+                    }
+                    emitAluRR(0x29, RAX, RDX); // sub rax, adj
+                    emitStoreVReg(did, RAX);
+                    break;
+                }
+                emitLoadVReg(RAX, s1id);
+                emitLoadVReg(RCX, s2id);
+                emitBytes({0x48, 0x99});       // cqo
+                emitBytes({0x48, 0xF7, 0xF9}); // idiv rcx
+                emitStoreVReg(did, RDX);
+                break;
+            }
+            case ir::Op::Pow: {
+                emitLoadVReg(RAX, inst->src1.id);
+                emitLoadVReg(RCX, inst->src2.id);
+                emitBytes({0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00}); // mov rdx, 1
+                emitBytes({0x48, 0x85, 0xC9});                         // test rcx, rcx
+                emitBytes({0x0F, 0x84});
+                size_t jzDone = codeLen(); emitUint32(0);
+                size_t loopStart = codeLen();
+                emitBytes({0x48, 0xF7, 0xC1, 0x01, 0x00, 0x00, 0x00}); // test rcx, 1
+                emitBytes({0x0F, 0x84});
+                size_t jzSkip = codeLen(); emitUint32(0);
+                emitBytes({0x48, 0x0F, 0xAF, 0xD0});                   // imul rdx, rax
+                size_t skip = codeLen();
+                int32_t skipRel = static_cast<int32_t>(skip) - static_cast<int32_t>(jzSkip + 4);
+                std::memcpy(&code_[jzSkip], &skipRel, 4);
+                emitBytes({0x48, 0x0F, 0xAF, 0xC0});                   // imul rax, rax
+                emitBytes({0x48, 0xD1, 0xE9});                         // shr rcx, 1
+                emitBytes({0x0F, 0x85});
+                size_t jnzLoop = codeLen(); emitUint32(0);
+                int32_t loopRel = static_cast<int32_t>(loopStart) - static_cast<int32_t>(jnzLoop + 4);
+                std::memcpy(&code_[jnzLoop], &loopRel, 4);
+                size_t done = codeLen();
+                int32_t doneRel = static_cast<int32_t>(done) - static_cast<int32_t>(jzDone + 4);
+                std::memcpy(&code_[jzDone], &doneRel, 4);
+                emitStoreVReg(inst->dst.id, RDX);
                 break;
             }
             case ir::Op::Shl:
             case ir::Op::Shr: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                if (inst->op == ir::Op::Shl) {
-                    emitBytes({0x48, 0xD3, 0xE0}); // shl rax, cl
-                } else {
-                    emitBytes({0x48, 0xD3, 0xE8}); // shr rax, cl
+                int s1id = inst->src1.id;
+                int s2id = inst->src2.id;
+                int did = inst->dst.id;
+                Reg dstR = dstTargetReg(did);
+                if (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] &&
+                    constValOf[s2id] >= 0 && constValOf[s2id] < 64) {
+                    Reg s1R = regOrLoad(s1id, dstR);
+                    emitMovRR(dstR, s1R);
+                    emitShiftRI(inst->op == ir::Op::Shl ? 4 : 5, dstR, static_cast<uint8_t>(constValOf[s2id]));
+                    emitStoreVReg(did, dstR);
+                    break;
                 }
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                emitLoadVReg(RAX, s1id);
+                emitLoadVReg(RCX, s2id);
+                if (inst->op == ir::Op::Shl) emitBytes({0x48, 0xD3, 0xE0});
+                else emitBytes({0x48, 0xD3, 0xE8});
+                emitStoreVReg(did, RAX);
+                break;
+            }
+            case ir::Op::BitNot: {
+                Reg dstR = dstTargetReg(inst->dst.id);
+                Reg s1R = regOrLoad(inst->src1.id, dstR);
+                emitMovRR(dstR, s1R);
+                uint8_t rex = 0x48 | ((dstR >= 8) ? 0x01 : 0);
+                uint8_t modrm = 0xD0 | (dstR & 7); // not dstR
+                emitBytes({rex, 0xF7, modrm});
+                emitStoreVReg(inst->dst.id, dstR);
                 break;
             }
             case ir::Op::Neg: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
                 if (inst->dst.type == ir::Type::F64 || inst->src1.type == ir::Type::F64) {
-                    // Flip the IEEE-754 sign bit.
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0xB9}); emitUint64(0x8000000000000000ULL);           // mov rcx, sign mask
-                    emitBytes({0x48, 0x31, 0xC8});                                         // xor rax, rcx
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    int s1 = -ctx.slotOffsets[inst->src1.id];
+                    int dst = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1));
+                    emitBytes({0x48, 0xB9}); emitUint64(0x8000000000000000ULL);
+                    emitBytes({0x48, 0x31, 0xC8});
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst));
                 } else {
-                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                    emitBytes({0x48, 0xF7, 0xD8});                                         // neg rax
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    Reg dstR = dstTargetReg(inst->dst.id);
+                    Reg s1R = regOrLoad(inst->src1.id, dstR);
+                    emitMovRR(dstR, s1R);
+                    uint8_t rex = 0x48 | ((dstR >= 8) ? 0x01 : 0);
+                    uint8_t modrm = 0xD8 | (dstR & 7); // neg dstR
+                    emitBytes({rex, 0xF7, modrm});
+                    emitStoreVReg(inst->dst.id, dstR);
                 }
                 break;
             }
             case ir::Op::Not: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                emitBytes({0x48, 0x85, 0xC0});                                         // test rax, rax
-                emitBytes({0x0F, 0x94, 0xC0});                                         // sete al
-                emitBytes({0x0F, 0xB6, 0xC0});                                         // movzx eax, al
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                Reg s1R = regOrLoad(inst->src1.id, RAX);
+                emitTestRR(s1R, s1R);
+                emitBytes({0x0F, 0x94, 0xC0}); // sete al
+                emitBytes({0x0F, 0xB6, 0xC0}); // movzx eax, al
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::Eq:
@@ -355,107 +849,117 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::Le:
             case ir::Op::Gt:
             case ir::Op::Ge: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
                 bool isFloat = inst->src1.type == ir::Type::F64 || inst->src2.type == ir::Type::F64;
                 if (isFloat) {
-                    emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // movsd xmm0,[s1]
-                    emitBytes({0x66, 0x0F, 0x2E, 0x85}); emitUint32(static_cast<uint32_t>(s2)); // ucomisd xmm0,[s2]
+                    int s1 = -ctx.slotOffsets[inst->src1.id];
+                    int s2 = -ctx.slotOffsets[inst->src2.id];
+                    emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1));
+                    emitBytes({0x66, 0x0F, 0x2E, 0x85}); emitUint32(static_cast<uint32_t>(s2));
                     if (inst->op == ir::Op::Ne) {
-                        emitBytes({0x0F, 0x95, 0xC0}); // setne al
-                        emitBytes({0x0F, 0x9A, 0xC1}); // setp cl
-                        emitBytes({0x08, 0xC8});       // or al, cl
+                        emitBytes({0x0F, 0x95, 0xC0});
+                        emitBytes({0x0F, 0x9A, 0xC1});
+                        emitBytes({0x08, 0xC8});
                     } else {
-                        uint8_t setccCode = 0x94;      // sete
-                        if (inst->op == ir::Op::Lt) setccCode = 0x92;      // setb
-                        else if (inst->op == ir::Op::Le) setccCode = 0x96; // setbe
-                        else if (inst->op == ir::Op::Gt) setccCode = 0x97; // seta
-                        else if (inst->op == ir::Op::Ge) setccCode = 0x93; // setae
-                        emitBytes({0x0F, setccCode, 0xC0}); // setcc al
-                        emitBytes({0x0F, 0x9B, 0xC1});      // setnp cl
-                        emitBytes({0x20, 0xC8});            // and al, cl
+                        uint8_t setccCode = 0x94;
+                        if (inst->op == ir::Op::Lt) setccCode = 0x92;
+                        else if (inst->op == ir::Op::Le) setccCode = 0x96;
+                        else if (inst->op == ir::Op::Gt) setccCode = 0x97;
+                        else if (inst->op == ir::Op::Ge) setccCode = 0x93;
+                        emitBytes({0x0F, setccCode, 0xC0});
+                        emitBytes({0x0F, 0x9B, 0xC1});
+                        emitBytes({0x20, 0xC8});
                     }
-                    emitBytes({0x0F, 0xB6, 0xC0});                                         // movzx eax, al
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                    emitBytes({0x0F, 0xB6, 0xC0});
+                    emitStoreVReg(inst->dst.id, RAX);
                     break;
                 }
 
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // mov rax, [s1]
-                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s2)); // mov rcx, [s2]
-                emitBytes({0x48, 0x39, 0xC8});                                         // cmp rax, rcx
+                Reg s1R = regOrLoad(inst->src1.id, RAX);
+                int s2id = inst->src2.id;
+                if (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] && fitsImm32(constValOf[s2id])) {
+                    emitAluRI(7, s1R, constValOf[s2id]); // cmp s1R, imm32
+                } else {
+                    Reg s2R = regOrLoad(s2id, RCX);
+                    emitAluRR(0x39, s1R, s2R); // cmp s1R, s2R
+                }
 
-                uint8_t setccCode = 0x94; // sete
-                if (inst->op == ir::Op::Ne) setccCode = 0x95; // setne
-                else if (inst->op == ir::Op::Lt) setccCode = 0x9C; // setl
-                else if (inst->op == ir::Op::Le) setccCode = 0x9E; // setle
-                else if (inst->op == ir::Op::Gt) setccCode = 0x9F; // setg
-                else if (inst->op == ir::Op::Ge) setccCode = 0x9D; // setge
+                uint8_t setccCode = 0x94;
+                uint8_t jccCode = 0x84;
+                if (inst->op == ir::Op::Ne) { setccCode = 0x95; jccCode = 0x85; }
+                else if (inst->op == ir::Op::Lt) { setccCode = 0x9C; jccCode = 0x8C; }
+                else if (inst->op == ir::Op::Le) { setccCode = 0x9E; jccCode = 0x8E; }
+                else if (inst->op == ir::Op::Gt) { setccCode = 0x9F; jccCode = 0x8F; }
+                else if (inst->op == ir::Op::Ge) { setccCode = 0x9D; jccCode = 0x8D; }
 
-                emitBytes({0x0F, setccCode, 0xC0});                                    // setcc al
-                emitBytes({0x0F, 0xB6, 0xC0});                                         // movzx eax, al
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                // Fused Compare + Branch when intermediate boolean is read nowhere else
+                if (ii + 1 < b->instructions.size() &&
+                    b->instructions[ii + 1]->op == ir::Op::Branch &&
+                    b->instructions[ii + 1]->src1.id == inst->dst.id &&
+                    inst->dst.id >= 0 && inst->dst.id < totalVRegs &&
+                    readCount[inst->dst.id] == 1) {
+                    const auto& brInst = b->instructions[ii + 1];
+                    emitBytes({0x0F, jccCode});
+                    ctx.blockJumps.push_back({codeLen(), brInst->target});
+                    emitUint32(0);
+                    if (brInst->elseTgt != nextBlock) {
+                        emitByte(0xE9);
+                        ctx.blockJumps.push_back({codeLen(), brInst->elseTgt});
+                        emitUint32(0);
+                    }
+                    ++ii; // Skip consumed Branch
+                    break;
+                }
+
+                emitBytes({0x0F, setccCode, 0xC0});
+                emitBytes({0x0F, 0xB6, 0xC0});
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::Jmp: {
-                emitByte(0xE9); // jmp rel32
-                ctx.blockJumps.push_back({codeLen(), inst->target});
-                emitUint32(0);
+                if (inst->target != nextBlock) {
+                    emitByte(0xE9); // jmp rel32
+                    ctx.blockJumps.push_back({codeLen(), inst->target});
+                    emitUint32(0);
+                }
                 break;
             }
             case ir::Op::Branch: {
-                int cDisp = -ctx.slotOffsets[inst->src1.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(cDisp)); // mov rax, [cDisp]
-                emitBytes({0x48, 0x85, 0xC0});                                           // test rax, rax
-                emitBytes({0x0F, 0x85});                                                 // jne rel32
-                ctx.blockJumps.push_back({codeLen(), inst->target});
-                emitUint32(0);
-                emitByte(0xE9);                                                          // jmp rel32
-                ctx.blockJumps.push_back({codeLen(), inst->elseTgt});
-                emitUint32(0);
+                Reg cR = regOrLoad(inst->src1.id, RAX);
+                emitTestRR(cR, cR);
+                if (inst->target == nextBlock) {
+                    emitBytes({0x0F, 0x84}); // je rel32 to elseTgt, fallthrough to target
+                    ctx.blockJumps.push_back({codeLen(), inst->elseTgt});
+                    emitUint32(0);
+                } else {
+                    emitBytes({0x0F, 0x85}); // jne rel32
+                    ctx.blockJumps.push_back({codeLen(), inst->target});
+                    emitUint32(0);
+                    if (inst->elseTgt != nextBlock) {
+                        emitByte(0xE9); // jmp rel32
+                        ctx.blockJumps.push_back({codeLen(), inst->elseTgt});
+                        emitUint32(0);
+                    }
+                }
                 break;
             }
             case ir::Op::Call: {
-                if (abi_ == ABI::Win64) emitBytes({0x48, 0x83, 0xEC, 0x28}); // sub rsp, 40 (shadows + align)
-                for (size_t i = 0; i < inst->args.size(); ++i) {
-                    int aDisp = -ctx.slotOffsets[inst->args[i].id];
-                    if (i < numParamRegs) {
-                        Reg r = paramRegs[i];
-                        uint8_t rex = 0x48 | ((r >= 8) ? 0x04 : 0);
-                        uint8_t modrm = 0x85 | ((r & 7) << 3);
-                        emitBytes({rex, 0x8B, modrm});
-                        emitUint32(static_cast<uint32_t>(aDisp));
-                    } else {
-                        emitBytes({0x48, 0x8B, 0x85});
-                        emitUint32(static_cast<uint32_t>(aDisp));
-                        emitBytes({0x50}); // push rax
-                    }
-                }
+                int32_t callAlloc = prepareCallArgs(inst->args);
 
                 emitByte(0xE8); // call rel32
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({inst->callName, patch, patch + 4});
-                if (abi_ == ABI::Win64) emitBytes({0x48, 0x83, 0xC4, 0x28}); // add rsp, 40
+                cleanupCallStack(callAlloc);
 
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
-                    int dDisp = -ctx.slotOffsets[inst->dst.id];
-                    emitBytes({0x48, 0x89, 0x85});
-                    emitUint32(static_cast<uint32_t>(dDisp));
+                    emitStoreVReg(inst->dst.id, RAX);
                 }
                 break;
             }
             case ir::Op::Print:
             case ir::Op::Println: {
                 std::string rtName = (inst->op == ir::Op::Print) ? "ulang_print" : "ulang_println";
-                int aDisp = -ctx.slotOffsets[inst->src1.id];
-                if (abi_ == ABI::Win64) {
-                    emitBytes({0x48, 0x8B, 0x8D}); // mov rcx, [rbp + aDisp]
-                    emitUint32(static_cast<uint32_t>(aDisp));
-                } else {
-                    emitBytes({0x48, 0x8B, 0xBD}); // mov rdi, [rbp + aDisp]
-                    emitUint32(static_cast<uint32_t>(aDisp));
-                }
+                emitLoadVReg((abi_ == ABI::Win64) ? RCX : RDI, inst->src1.id);
                 emitByte(0xE8);
                 size_t patch = codeLen();
                 emitUint32(0);
@@ -463,36 +967,27 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::ConcatStr: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int s2 = -ctx.slotOffsets[inst->src2.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
                 if (abi_ == ABI::Win64) {
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s1)); // mov rcx, [s1]
-                    emitBytes({0x48, 0x8B, 0x95}); emitUint32(static_cast<uint32_t>(s2)); // mov rdx, [s2]
+                    emitLoadVReg(RCX, inst->src1.id);
+                    emitLoadVReg(RDX, inst->src2.id);
                 } else {
-                    emitBytes({0x48, 0x8B, 0xBD}); emitUint32(static_cast<uint32_t>(s1)); // mov rdi, [s1]
-                    emitBytes({0x48, 0x8B, 0xB5}); emitUint32(static_cast<uint32_t>(s2)); // mov rsi, [s2]
+                    emitLoadVReg(RDI, inst->src1.id);
+                    emitLoadVReg(RSI, inst->src2.id);
                 }
                 emitByte(0xE8);
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({"ulang_concat_str", patch, patch + 4});
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::IntToStr: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                if (abi_ == ABI::Win64) {
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s1)); // mov rcx, [s1]
-                } else {
-                    emitBytes({0x48, 0x8B, 0xBD}); emitUint32(static_cast<uint32_t>(s1)); // mov rdi, [s1]
-                }
+                emitLoadVReg((abi_ == ABI::Win64) ? RCX : RDI, inst->src1.id);
                 emitByte(0xE8);
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({"ulang_int_to_str", patch, patch + 4});
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::IntToFloat: {
@@ -596,24 +1091,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::Alloc: {
-                int s1 = -ctx.slotOffsets[inst->src1.id];
-                int dst = -ctx.slotOffsets[inst->dst.id];
-                if (abi_ == ABI::Win64) {
-                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(s1)); // mov rcx, [s1]
-                } else {
-                    emitBytes({0x48, 0x8B, 0xBD}); emitUint32(static_cast<uint32_t>(s1)); // mov rdi, [s1]
-                }
+                emitLoadVReg((abi_ == ABI::Win64) ? RCX : RDI, inst->src1.id);
                 emitByte(0xE8);
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({"ulang_alloc", patch, patch + 4});
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dst)); // mov [dst], rax
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::Load: {
-                int bDisp = -ctx.slotOffsets[inst->src1.id];
-                int dDisp = -ctx.slotOffsets[inst->dst.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(bDisp)); // mov rax, [rbp + bDisp]
+                emitLoadVReg(RAX, inst->src1.id);
                 if (inst->dst.type == ir::Type::I8) {
                     emitBytes({0x0F, 0xB6, 0x80}); // movzx eax, byte ptr [rax + disp32]
                     emitUint32(static_cast<uint32_t>(inst->intVal));
@@ -621,14 +1108,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0x48, 0x8B, 0x80}); // mov rax, [rax + disp32]
                     emitUint32(static_cast<uint32_t>(inst->intVal));
                 }
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp)); // mov [rbp + dDisp], rax
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::Store: {
-                int bDisp = -ctx.slotOffsets[inst->src1.id];
-                int vDisp = -ctx.slotOffsets[inst->src2.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(bDisp)); // mov rax, [rbp + bDisp]
-                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(vDisp)); // mov rcx, [rbp + vDisp]
+                emitLoadVReg(RAX, inst->src1.id);
+                emitLoadVReg(RCX, inst->src2.id);
                 if (inst->src2.type == ir::Type::I8) {
                     emitBytes({0x88, 0x88}); // mov [rax + disp32], cl
                     emitUint32(static_cast<uint32_t>(inst->intVal));
@@ -639,30 +1124,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::CallPtr: {
-                // Microsoft x64 (and therefore UEFI) callees may spill register
-                // arguments into the caller's 32-byte shadow space.
-                if (abi_ == ABI::Win64) emitBytes({0x48, 0x83, 0xEC, 0x28}); // sub rsp, 40 (shadows + align)
-                for (size_t i = 0; i < inst->args.size(); ++i) {
-                    int aDisp = -ctx.slotOffsets[inst->args[i].id];
-                    if (i < numParamRegs) {
-                        Reg r = paramRegs[i];
-                        uint8_t rex = 0x48 | ((r >= 8) ? 0x04 : 0);
-                        uint8_t modrm = 0x85 | ((r & 7) << 3);
-                        emitBytes({rex, 0x8B, modrm});
-                        emitUint32(static_cast<uint32_t>(aDisp));
-                    } else {
-                        emitBytes({0x48, 0x8B, 0x85});
-                        emitUint32(static_cast<uint32_t>(aDisp));
-                        emitBytes({0x50}); // push rax
-                    }
-                }
-                int pDisp = -ctx.slotOffsets[inst->src1.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(pDisp)); // mov rax, [pDisp]
+                int32_t callAlloc = prepareCallArgs(inst->args);
+                emitLoadVReg(RAX, inst->src1.id);
                 emitBytes({0xFF, 0xD0}); // call rax
-                if (abi_ == ABI::Win64) emitBytes({0x48, 0x83, 0xC4, 0x28}); // add rsp, 40
+                cleanupCallStack(callAlloc);
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
-                    int dDisp = -ctx.slotOffsets[inst->dst.id];
-                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                    emitStoreVReg(inst->dst.id, RAX);
                 }
                 break;
             }
@@ -775,6 +1242,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0x0F, 0x20, 0xD0}); // mov rax, cr2
                 } else if (inst->intVal == 3) {
                     emitBytes({0x0F, 0x20, 0xD8}); // mov rax, cr3
+                } else if (inst->intVal == 4) {
+                    emitBytes({0x0F, 0x20, 0xE0}); // mov rax, cr4
                 }
                 emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dstDisp)); // mov [dst], rax
                 break;
@@ -786,6 +1255,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0x0F, 0x22, 0xC0}); // mov cr0, rax
                 } else if (inst->intVal == 3) {
                     emitBytes({0x0F, 0x22, 0xD8}); // mov cr3, rax
+                } else if (inst->intVal == 4) {
+                    emitBytes({0x0F, 0x22, 0xE0}); // mov cr4, rax
                 }
                 break;
             }
@@ -831,17 +1302,246 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::CpuLidt: {
                 int addrDisp = -ctx.slotOffsets[inst->src1.id];
                 emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(addrDisp)); // mov rax, [idt]
-                emitBytes({0x0F, 0x01, 0x10}); // lidt [rax]
+                emitBytes({0x0F, 0x01, 0x18}); // lidt [rax] (0F 01 /3)
                 break;
             }
-            case ir::Op::CpuIret: {
-                emitByte(0xCF); // iret
+            case ir::Op::CpuIret:
+            case ir::Op::CpuEret: {
+                emitBytes({0x48, 0xCF}); // iretq
+                break;
+            }
+            case ir::Op::CpuLgdt: {
+                int addrDisp = -ctx.slotOffsets[inst->src1.id];
+                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(addrDisp)); // mov rax, [gdtr]
+                emitBytes({0x0F, 0x01, 0x10}); // lgdt [rax]
+                break;
+            }
+            case ir::Op::CpuLtr: {
+                int selDisp = -ctx.slotOffsets[inst->src1.id];
+                emitBytes({0x8B, 0x85}); emitUint32(static_cast<uint32_t>(selDisp)); // mov eax, [sel]
+                emitBytes({0x0F, 0x00, 0xD8}); // ltr ax
+                break;
+            }
+            case ir::Op::CpuSwapgs: {
+                emitBytes({0x0F, 0x01, 0xF8}); // swapgs
+                break;
+            }
+            case ir::Op::CpuSysretq: {
+                emitBytes({0x48, 0x0F, 0x07}); // sysretq
+                break;
+            }
+            case ir::Op::CpuRdtsc: {
+                int dDisp = -ctx.slotOffsets[inst->dst.id];
+                emitBytes({0x0F, 0x31});             // rdtsc
+                emitBytes({0x48, 0xC1, 0xE2, 0x20}); // shl rdx, 32
+                emitBytes({0x48, 0x09, 0xD0});       // or rax, rdx
+                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                break;
+            }
+            case ir::Op::CpuIsrStub: {
+                static const uint8_t kIsrTpl[96] = {
+                    0x6A, 0x00,                               // 0..1: push 0 (patched to 90 90 if has_err)
+                    0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57, // 2..8: push rax..rdi
+                    0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
+                    0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, // 9..24: push r8..r15
+                    0x48, 0x89, 0xE7,                         // 25..27: mov rdi, rsp
+                    0x48, 0x89, 0xE1,                         // 28..30: mov rcx, rsp
+                    0x48, 0x89, 0xE3,                         // 31..33: mov rbx, rsp
+                    0x48, 0x83, 0xE4, 0xF0,                   // 34..37: and rsp, -16
+                    0x48, 0x83, 0xEC, 0x20,                   // 38..41: sub rsp, 32
+                    0xFC,                                     // 42: cld
+                    0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 43..52: movabs rax, handler (imm at 45)
+                    0xFF, 0xD0,                               // 53..54: call rax
+                    0x48, 0x85, 0xC0,                         // 55..57: test rax, rax
+                    0x74, 0x03,                               // 58..59: jz +3
+                    0x48, 0x89, 0xC3,                         // 60..62: mov rbx, rax
+                    0x48, 0x89, 0xDC,                         // 63..65: mov rsp, rbx
+                    0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C,
+                    0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, // 66..81: pop r15..r8
+                    0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58, // 82..88: pop rdi..rax
+                    0x48, 0x83, 0xC4, 0x08,                   // 89..92: add rsp, 8
+                    0x48, 0xCF,                               // 93..94: iretq
+                    0x90                                      // 95: nop
+                };
+                if (abi_ == ABI::Win64) {
+                    emitBytes({0xB9, 0x80, 0x00, 0x00, 0x00}); // mov ecx, 128
+                } else {
+                    emitBytes({0xBF, 0x80, 0x00, 0x00, 0x00}); // mov edi, 128
+                }
+                emitByte(0xE8);
+                size_t patch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_alloc", patch, patch + 4});
+                for (size_t off = 0; off < sizeof(kIsrTpl); off += 8) {
+                    uint64_t q = 0;
+                    std::memcpy(&q, &kIsrTpl[off], 8);
+                    emitBytes({0x48, 0xB9}); emitUint64(q); // movabs rcx, q
+                    emitBytes({0x48, 0x89, 0x48, static_cast<uint8_t>(off)}); // mov [rax+off], rcx
+                }
+                int errDisp = -ctx.slotOffsets[inst->src2.id];
+                emitBytes({0x48, 0x83, 0xBD}); emitUint32(static_cast<uint32_t>(errDisp)); emitByte(0); // cmp qword [err], 0
+                emitBytes({0x74, 0x05});                   // jz +5
+                emitBytes({0x66, 0xC7, 0x00, 0x90, 0x90}); // mov word [rax], 0x9090
+                int fnDisp = -ctx.slotOffsets[inst->src1.id];
+                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(fnDisp)); // mov rcx, [handler]
+                emitBytes({0x48, 0x89, 0x48, 45});                                        // mov [rax+45], rcx
+                int dDisp = -ctx.slotOffsets[inst->dst.id];
+                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                break;
+            }
+            case ir::Op::CpuSyscallStub: {
+                static const uint8_t kSysTpl[112] = {
+                    0x48, 0x89, 0x25, 113, 0, 0, 0,           // 0..6: mov [rip+113], rsp (slot at 120)
+                    0x48, 0x8B, 0x25, 98, 0, 0, 0,            // 7..13: mov rsp, [rip+98] (slot at 112)
+                    0xFF, 0x35, 100, 0, 0, 0,                 // 14..19: push qword [rip+100] (slot at 120)
+                    0x41, 0x53,                               // 20..21: push r11
+                    0x51,                                     // 22: push rcx
+                    0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57, // 23..29: push rax..rdi
+                    0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
+                    0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, // 30..45: push r8..r15
+                    0x48, 0x89, 0xE7,                         // 46..48: mov rdi, rsp
+                    0x48, 0x89, 0xE1,                         // 49..51: mov rcx, rsp
+                    0x48, 0x89, 0xE3,                         // 52..54: mov rbx, rsp
+                    0x48, 0x83, 0xE4, 0xF0,                   // 55..58: and rsp, -16
+                    0x48, 0x83, 0xEC, 0x20,                   // 59..62: sub rsp, 32
+                    0xFC,                                     // 63: cld
+                    0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0,       // 64..73: movabs rax, handler (imm at 66)
+                    0xFF, 0xD0,                               // 74..75: call rax
+                    0x48, 0x89, 0xDC,                         // 76..78: mov rsp, rbx
+                    0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C,
+                    0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, // 79..94: pop r15..r8
+                    0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58, // 95..101: pop rdi..rax
+                    0x59,                                     // 102: pop rcx
+                    0x41, 0x5B,                               // 103..104: pop r11
+                    0x5C,                                     // 105: pop rsp
+                    0x48, 0x0F, 0x07,                         // 106..108: sysretq
+                    0x90, 0x90, 0x90                          // 109..111: nop
+                };
+                if (abi_ == ABI::Win64) {
+                    emitBytes({0xB9, 0x80, 0x00, 0x00, 0x00}); // mov ecx, 128
+                } else {
+                    emitBytes({0xBF, 0x80, 0x00, 0x00, 0x00}); // mov edi, 128
+                }
+                emitByte(0xE8);
+                size_t patch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_alloc", patch, patch + 4});
+                for (size_t off = 0; off < sizeof(kSysTpl); off += 8) {
+                    uint64_t q = 0;
+                    std::memcpy(&q, &kSysTpl[off], 8);
+                    emitBytes({0x48, 0xB9}); emitUint64(q);
+                    emitBytes({0x48, 0x89, 0x48, static_cast<uint8_t>(off)});
+                }
+                int fnDisp = -ctx.slotOffsets[inst->src1.id];
+                int ksDisp = -ctx.slotOffsets[inst->src2.id];
+                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(fnDisp));
+                emitBytes({0x48, 0x89, 0x48, 66});  // [rax+66] = handler_fn
+                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(ksDisp));
+                emitBytes({0x48, 0x89, 0x48, 112}); // [rax+112] = kstack_top
+                emitBytes({0x48, 0x31, 0xC9});      // xor rcx, rcx
+                emitBytes({0x48, 0x89, 0x48, 120}); // [rax+120] = 0
+                int dDisp = -ctx.slotOffsets[inst->dst.id];
+                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                break;
+            }
+            case ir::Op::CpuEnterUser: {
+                // args = [rip, rsp, user_cs, user_ss, rflags]; push order: ss, rsp, rflags, cs, rip
+                if (inst->args.size() >= 5) {
+                    static const int kPushOrder[5] = {3, 1, 4, 2, 0};
+                    for (int idx : kPushOrder) {
+                        int aDisp = -ctx.slotOffsets[inst->args[idx].id];
+                        emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(aDisp));
+                        emitByte(0x50); // push rax
+                    }
+                    emitBytes({0x48, 0xCF}); // iretq
+                }
+                break;
+            }
+            case ir::Op::CpuBarrier: {
+                if (inst->intVal == 3 || inst->intVal == 4) {
+                    emitBytes({0xF3, 0x90}); // pause
+                } else {
+                    emitBytes({0x0F, 0xAE, 0xF0}); // mfence
+                }
+                break;
+            }
+            case ir::Op::CpuSysReg: {
+                bool isRead = (inst->dst.type != ir::Type::Void && inst->dst.id >= 0);
+                if (inst->intVal == 10) { // SP
+                    if (isRead) {
+                        int dDisp = -ctx.slotOffsets[inst->dst.id];
+                        emitBytes({0x48, 0x89, 0xE0}); // mov rax, rsp
+                        emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                    } else {
+                        int sDisp = -ctx.slotOffsets[inst->src1.id];
+                        emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(sDisp));
+                        emitBytes({0x48, 0x89, 0xC4}); // mov rsp, rax
+                    }
+                } else if (isRead) {
+                    int dDisp = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x31, 0xC0}); // xor rax, rax
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                } else {
+                    emitByte(0x90);
+                }
+                break;
+            }
+            case ir::Op::CpuAtomic: {
+                if (inst->intVal == 0) { // atomic_load(addr) -> dst
+                    int aDisp = -ctx.slotOffsets[inst->src1.id];
+                    int dDisp = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(aDisp)); // mov rcx, [addr]
+                    emitBytes({0x48, 0x8B, 0x01});                                         // mov rax, [rcx]
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                } else if (inst->intVal == 1) { // atomic_store(addr, val)
+                    int aDisp = -ctx.slotOffsets[inst->src1.id];
+                    int vDisp = -ctx.slotOffsets[inst->src2.id];
+                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(aDisp)); // mov rcx, [addr]
+                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(vDisp)); // mov rax, [val]
+                    emitBytes({0x48, 0x87, 0x01});                                         // xchg [rcx], rax
+                } else if (inst->intVal == 2) { // atomic_add(addr, delta) -> old
+                    int aDisp = -ctx.slotOffsets[inst->src1.id];
+                    int vDisp = -ctx.slotOffsets[inst->src2.id];
+                    int dDisp = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(aDisp)); // mov rcx, [addr]
+                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(vDisp)); // mov rax, [delta]
+                    emitBytes({0xF0, 0x48, 0x0F, 0xC1, 0x01});                             // lock xadd [rcx], rax
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                } else if (inst->intVal == 3 && !inst->args.empty()) { // atomic_cas(addr, expected, desired) -> old
+                    int aDisp = -ctx.slotOffsets[inst->src1.id];
+                    int eDisp = -ctx.slotOffsets[inst->src2.id];
+                    int nDisp = -ctx.slotOffsets[inst->args[0].id];
+                    int dDisp = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(aDisp)); // mov rcx, [addr]
+                    emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(eDisp)); // mov rax, [expected]
+                    emitBytes({0x48, 0x8B, 0x95}); emitUint32(static_cast<uint32_t>(nDisp)); // mov rdx, [desired]
+                    emitBytes({0xF0, 0x48, 0x0F, 0xB1, 0x11});                             // lock cmpxchg [rcx], rdx
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                }
+                break;
+            }
+            case ir::Op::CpuSyscall: {
+                // Linux SysV x86_64 syscall: rax=num, rdi, rsi, rdx, r10, r8, r9
+                static const Reg kSysRegs[] = {Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9};
+                for (size_t i = 0; i < inst->args.size() && i < 6; ++i) {
+                    int aDisp = -ctx.slotOffsets[inst->args[i].id];
+                    Reg r = kSysRegs[i];
+                    uint8_t rex = 0x48 | ((r >= 8) ? 0x04 : 0);
+                    uint8_t modrm = 0x85 | ((r & 7) << 3);
+                    emitBytes({rex, 0x8B, modrm});
+                    emitUint32(static_cast<uint32_t>(aDisp));
+                }
+                int nDisp = -ctx.slotOffsets[inst->src1.id];
+                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(nDisp)); // mov rax, [num]
+                emitBytes({0x0F, 0x05});                                                 // syscall
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    int dDisp = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dDisp));
+                }
                 break;
             }
             case ir::Op::RawLoad: {
-                int addrDisp = -ctx.slotOffsets[inst->src1.id];
-                int dstDisp = -ctx.slotOffsets[inst->dst.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(addrDisp)); // mov rax, [addr]
+                emitLoadVReg(RAX, inst->src1.id);
                 if (inst->intVal == 8) {
                     emitBytes({0x0F, 0xB6, 0x00}); // movzx eax, byte ptr [rax]
                 } else if (inst->intVal == 16) {
@@ -851,14 +1551,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 } else {
                     emitBytes({0x48, 0x8B, 0x00}); // mov rax, qword ptr [rax]
                 }
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dstDisp)); // mov [dst], rax
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::RawStore: {
-                int addrDisp = -ctx.slotOffsets[inst->src1.id];
-                int valDisp = -ctx.slotOffsets[inst->src2.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(addrDisp)); // mov rax, [addr]
-                emitBytes({0x48, 0x8B, 0x8D}); emitUint32(static_cast<uint32_t>(valDisp));  // mov rcx, [val]
+                emitLoadVReg(RAX, inst->src1.id);
+                emitLoadVReg(RCX, inst->src2.id);
                 if (inst->intVal == 8) {
                     emitBytes({0x88, 0x08});       // mov [rax], cl
                 } else if (inst->intVal == 16) {
@@ -873,7 +1571,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::LoadGlobal: {
                 auto it = globalIndex_.find(inst->callName);
                 if (it == globalIndex_.end()) break;
-                int dstDisp = -ctx.slotOffsets[inst->dst.id];
                 if (inst->intVal == 1) {
                     emitBytes({0x0F, 0xB6, 0x05}); // movzx eax, byte [rip+disp32]
                 } else {
@@ -882,14 +1579,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 size_t patch = codeLen();
                 emitUint32(0);
                 dataFixups_.push_back({it->second, patch, patch + 4});
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dstDisp));
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::StoreGlobal: {
                 auto it = globalIndex_.find(inst->callName);
                 if (it == globalIndex_.end()) break;
-                int valDisp = -ctx.slotOffsets[inst->src1.id];
-                emitBytes({0x48, 0x8B, 0x85}); emitUint32(static_cast<uint32_t>(valDisp)); // mov rax, [val]
+                emitLoadVReg(RAX, inst->src1.id);
                 if (inst->intVal == 1) {
                     emitBytes({0x88, 0x05}); // mov [rip+disp32], al
                 } else {
@@ -901,21 +1597,29 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::FuncAddr: {
-                int dstDisp = -ctx.slotOffsets[inst->dst.id];
                 emitBytes({0x48, 0x8D, 0x05}); // lea rax, [rip+disp32]
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({inst->callName, patch, patch + 4});
-                emitBytes({0x48, 0x89, 0x85}); emitUint32(static_cast<uint32_t>(dstDisp));
+                emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
             case ir::Op::Ret: {
                 if (inst->src1.type != ir::Type::Void && inst->src1.id >= 0) {
-                    int sDisp = -ctx.slotOffsets[inst->src1.id];
-                    emitBytes({0x48, 0x8B, 0x85});
-                    emitUint32(static_cast<uint32_t>(sDisp));
+                    emitLoadVReg(RAX, inst->src1.id);
                 }
-                emitBytes({0x48, 0x89, 0xEC}); // mov rsp, rbp
+                if (!ctx.usedSaved.empty()) {
+                    int32_t savedDisp = -savedBytes;
+                    emitBytes({0x48, 0x8D, 0xA5}); // lea rsp, [rbp - savedBytes]
+                    emitUint32(static_cast<uint32_t>(savedDisp));
+                    for (int k = static_cast<int>(ctx.usedSaved.size()) - 1; k >= 0; --k) {
+                        Reg r = ctx.usedSaved[static_cast<size_t>(k)];
+                        if (r >= 8) emitBytes({0x41, static_cast<uint8_t>(0x58 | (r & 7))});
+                        else emitByte(static_cast<uint8_t>(0x58 | r));
+                    }
+                } else {
+                    emitBytes({0x48, 0x89, 0xEC}); // mov rsp, rbp
+                }
                 emitBytes({0x5D});             // pop rbp
                 emitBytes({0xC3});             // ret
                 break;

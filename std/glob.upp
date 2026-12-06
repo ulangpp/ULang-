@@ -1,13 +1,91 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/glob.al - File path wildcard pattern matching (*, ?, [])
+// std/glob.upp - Wildcard pattern matching (*, ?, [])
 
-pub func glob(pattern: string) -> list[string] {
-    res: list[string] = []
-    return res
-}
+use std.string
 
 pub func has_magic(path: string) -> bool {
+    n := string.length(path)
+    for i in 0..n {
+        c := path[i]
+        if c == 42 or c == 63 or c == 91 { // '*', '?', '['
+            return true
+        }
+    }
     return false
+}
+
+func match_at(pat: string, pi: int, txt: string, ti: int) -> bool {
+    pn := string.length(pat)
+    tn := string.length(txt)
+    if pi == pn and ti == tn { return true }
+    if pi == pn { return false }
+
+    p := pat[pi]
+    if p == 42 { // '*'
+        // Collapse consecutive '*'
+        next_pi := pi + 1
+        while next_pi < pn and pat[next_pi] == 42 {
+            next_pi = next_pi + 1
+        }
+        if next_pi == pn { return true }
+        for k in ti..(tn + 1) {
+            if match_at(pat, next_pi, txt, k) {
+                return true
+            }
+        }
+        return false
+    }
+    if ti >= tn { return false }
+    if p == 63 { // '?'
+        return match_at(pat, pi + 1, txt, ti + 1)
+    }
+    if p == 91 { // '[...]'
+        close := string.index_of(pat, "]", pi + 1)
+        if close > pi {
+            ch := txt[ti]
+            neg := false
+            idx := pi + 1
+            if idx < close and (pat[idx] == 33 or pat[idx] == 94) {
+                neg = true
+                idx = idx + 1
+            }
+            matched := false
+            while idx < close {
+                if idx + 2 < close and pat[idx + 1] == 45 {
+                    if ch >= pat[idx] and ch <= pat[idx + 2] {
+                        matched = true
+                    }
+                    idx = idx + 3
+                } else {
+                    if ch == pat[idx] { matched = true }
+                    idx = idx + 1
+                }
+            }
+            if neg { matched = not matched }
+            if matched {
+                return match_at(pat, close + 1, txt, ti + 1)
+            }
+            return false
+        }
+    }
+    if p == txt[ti] {
+        return match_at(pat, pi + 1, txt, ti + 1)
+    }
+    return false
+}
+
+pub func match_pattern(pattern: string, text: string) -> bool {
+    return match_at(pattern, 0, text, 0)
+}
+
+pub func filter(paths: list[string], pattern: string) -> list[string] {
+    res: list[string] = []
+    for p in paths {
+        if match_pattern(pattern, p) {
+            push(res, p)
+        }
+    }
+    return res
 }

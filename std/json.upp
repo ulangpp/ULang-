@@ -1,36 +1,161 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/json.al - Lightweight JSON parsing and serialization interface
+// std/json.upp - Native JSON Serializer, Escaper & Field Extractor
+
+use std.string
+
+pub func escape_string(s: string) -> string {
+    out := ""
+    n := string.length(s)
+    for i in 0..n {
+        c := s[i]
+        if c == 34 { out = out + "\\\"" }
+        elif c == 92 { out = out + "\\\\" }
+        elif c == 10 { out = out + "\\n" }
+        elif c == 13 { out = out + "\\r" }
+        elif c == 9 { out = out + "\\t" }
+        else { out = out + string.from_code_point(c) }
+    }
+    return out
+}
 
 pub func dumps_string(s: string) -> string {
-    return "\"" + s + "\""
+    return "\"" + escape_string(s) + "\""
 }
 
 pub func dumps_int(n: int) -> string {
     return string(n)
 }
 
+pub func dumps_bool(b: bool) -> string {
+    if b { return "true" }
+    return "false"
+}
+
 pub func dumps_list(items: list[string]) -> string {
     res := "["
-    i := 0
-    loop {
-        if i >= len(items) {
-            break
-        }
-        if i > 0 {
-            res = res + ", "
-        }
+    for i in 0..len(items) {
+        if i > 0 { res = res + ", " }
         res = res + items[i]
-        i = i + 1
     }
     return res + "]"
 }
 
-pub func encode(val: any) -> string {
-    return json_encode(val)
+pub func dumps_object(keys: list[string], raw_values: list[string]) -> string {
+    res := "{"
+    n := len(keys)
+    if len(raw_values) < n { n = len(raw_values) }
+    for i in 0..n {
+        if i > 0 { res = res + ", " }
+        res = res + dumps_string(keys[i]) + ": " + raw_values[i]
+    }
+    return res + "}"
 }
 
-pub func decode(raw: string) -> json {
-    return json_decode(raw)
+func skip_ws(s: string, pos: int) -> int {
+    n := string.length(s)
+    p := pos
+    while p < n and (s[p] == 32 or s[p] == 9 or s[p] == 10 or s[p] == 13) {
+        p = p + 1
+    }
+    return p
+}
+
+func skip_value(s: string, pos: int) -> int {
+    n := string.length(s)
+    p := skip_ws(s, pos)
+    if p >= n { return n }
+    c := s[p]
+    if c == 34 { // string
+        p = p + 1
+        while p < n {
+            if s[p] == 92 {
+                p = p + 2
+                continue
+            }
+            if s[p] == 34 { return p + 1 }
+            p = p + 1
+        }
+        return n
+    }
+    if c == 123 or c == 91 { // '{' or '['
+        open_c := c
+        close_c := 125
+        if c == 91 { close_c = 93 }
+        depth := 1
+        p = p + 1
+        while p < n and depth > 0 {
+            if s[p] == 34 {
+                p = skip_value(s, p)
+                continue
+            }
+            if s[p] == open_c { depth = depth + 1 }
+            elif s[p] == close_c { depth = depth - 1 }
+            p = p + 1
+        }
+        return p
+    }
+    while p < n and s[p] != 44 and s[p] != 125 and s[p] != 93 and
+          s[p] != 32 and s[p] != 9 and s[p] != 10 and s[p] != 13 {
+        p = p + 1
+    }
+    return p
+}
+
+func unescape_json_str(s: string, start: int, end: int) -> string {
+    out := ""
+    i := start
+    while i < end {
+        if s[i] == 92 and i + 1 < end {
+            nxt := s[i + 1]
+            if nxt == 110 { out = out + "\n" }
+            elif nxt == 114 { out = out + "\r" }
+            elif nxt == 116 { out = out + "\t" }
+            else { out = out + string.from_code_point(nxt) }
+            i = i + 2
+        } else {
+            out = out + string.from_code_point(s[i])
+            i = i + 1
+        }
+    }
+    return out
+}
+
+// Extracts top-level field value (unquoted if string, raw otherwise) from a JSON object string
+pub func get_field(raw_json: string, key: string) -> string {
+    n := string.length(raw_json)
+    p := skip_ws(raw_json, 0)
+    if p >= n or raw_json[p] != 123 { return "" }
+    p = skip_ws(raw_json, p + 1)
+    while p < n and raw_json[p] != 125 {
+        if raw_json[p] != 34 { break }
+        k_end := skip_value(raw_json, p)
+        k := unescape_json_str(raw_json, p + 1, k_end - 1)
+        p = skip_ws(raw_json, k_end)
+        if p >= n or raw_json[p] != 58 { break }
+        v_start := skip_ws(raw_json, p + 1)
+        v_end := skip_value(raw_json, v_start)
+        if k == key {
+            if v_start < v_end and raw_json[v_start] == 34 and raw_json[v_end - 1] == 34 {
+                return unescape_json_str(raw_json, v_start + 1, v_end - 1)
+            }
+            return string.substring(raw_json, v_start, v_end - v_start)
+        }
+        p = skip_ws(raw_json, v_end)
+        if p < n and raw_json[p] == 44 {
+            p = skip_ws(raw_json, p + 1)
+        } else {
+            break
+        }
+    }
+    return ""
+}
+
+pub func validate(raw_json: string) -> bool {
+    n := string.length(raw_json)
+    p := skip_ws(raw_json, 0)
+    if p >= n { return false }
+    end_p := skip_value(raw_json, p)
+    return skip_ws(raw_json, end_p) == n
 }

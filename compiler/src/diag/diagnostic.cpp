@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 #include "diag/diagnostic.h"
@@ -101,7 +101,7 @@ std::string generateSuggestion(const std::string& msg, const std::string&) {
     std::string msgLower = toLower(msg);
 
     if (msgLower.find("no prefix parse function for :") != std::string::npos) {
-        return "Unexpected ':' delimiter. In Pawl, use ':' only to end block headers (e.g. 'if cond:', 'func name():') or for variable type annotations ('x: int = 5').";
+        return "Unexpected ':' delimiter. In ULang++, use ':' only to end block headers (e.g. 'if cond:', 'func name():') or for variable type annotations ('x: int = 5').";
     }
     if (msgLower.find("no prefix parse function for =") != std::string::npos) {
         return "Unexpected '=' token. Check if you have an extra assignment operator or incomplete statement.";

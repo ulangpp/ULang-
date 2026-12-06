@@ -1,11 +1,11 @@
-# ADR-0005: `pawl run` execution mode
+# ADR-0005: `ulang++ run` execution mode
 
 - Status: Accepted
 - Date: 2026-11-25
 
 ## Context
 
-The legacy `pawl run` uses the Go VM/interpreter/JIT. The native compiler must
+The legacy `ulang++ run` uses the Go VM/interpreter/JIT. The native compiler must
 run programs without any interpreter, bytecode or JIT. Two options were
 allowed by the migration brief:
 
@@ -14,16 +14,16 @@ allowed by the migration brief:
 
 ## Decision
 
-Use **build-to-temporary-file + spawn** for `pawl run` in v1:
+Use **build-to-temporary-file + spawn** for `ulang++ run` in v1:
 
-1. compile the project exactly like `pawl build` into a temporary file inside
+1. compile the project exactly like `ulang++ build` into a temporary file inside
    the OS temp directory (or `--out` if given);
 2. spawn it with inherited stdio, passing program arguments and environment;
 3. propagate the exit code; delete the temp file on exit unless `--keep`;
 4. no compiler process is launched during the build itself; the only spawned
    process is the user's freshly built program.
 
-Rationale: correctness, debuggability, identical semantics to `pawl build`,
+Rationale: correctness, debuggability, identical semantics to `ulang++ build`,
 and no executable-memory loader to secure. The Windows loader and Linux
 `execve` path are the same code the OS uses for the shipped binary.
 

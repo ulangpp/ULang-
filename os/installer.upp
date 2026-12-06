@@ -1,0 +1,135 @@
+// Hard Disk Installer for ULang++ OS (writes MBR hdboot + kernel + ULangFS)
+use std.mem
+use std.string
+use bits
+use hw
+use console
+use ata
+use fs
+
+func inst_boot_magic() -> int {
+    return mem.read_u32(20480, 0)
+}
+
+func inst_boot_media() -> int {
+    if inst_boot_magic() != 1431064135 { return 0 }
+    return mem.read_u32(20480, 4)
+}
+
+func inst_kernel_bytes() -> int {
+    if inst_boot_magic() != 1431064135 { return 0 }
+    return mem.read_u32(20480, 8)
+}
+
+func inst_pristine_addr() -> int {
+    if inst_boot_magic() != 1431064135 { return 0 }
+    return mem.read_u32(20480, 12)
+}
+
+func inst_hdboot_addr() -> int {
+    if inst_boot_magic() != 1431064135 { return 0 }
+    return mem.read_u32(20480, 16)
+}
+
+func inst_install_to_disk(drv: int) -> int {
+    if ata_drive_type(drv) != 1 {
+        con_println_err("Error: target drive hd" + string(drv) + " is not an ATA hard disk.")
+        return -1
+    }
+    total_secs := ata_drive_sectors(drv)
+    if total_secs < 6144 {
+        con_println_err("Error: disk too small (need >= 3 MiB / 6144 sectors).")
+        return -1
+    }
+
+    if inst_boot_magic() != 1431064135 {
+        con_println_err("Error: boot metadata missing (boot from ulangos.iso to install).")
+        return -1
+    }
+
+    kbytes := inst_kernel_bytes()
+    kaddr := inst_pristine_addr()
+    haddr := inst_hdboot_addr()
+    if kbytes <= 0 or kaddr == 0 or haddr == 0 {
+        con_println_err("Error: invalid kernel/bootloader addresses in boot block.")
+        return -1
+    }
+    ksecs := (kbytes + 511) / 512
+    if ksecs >= 4095 {
+        con_println_err("Error: kernel payload exceeds 4095-sector boot area.")
+        return -1
+    }
+
+    con_println("Installing ULang++ OS to hd" + string(drv) + " (" + ata_drive_model(drv) + ")...")
+    con_println("  Kernel size: " + string(kbytes) + " bytes (" + string(ksecs) + " sectors)")
+
+    // 1. Prepare 512-byte MBR sector with hdboot.bin + partition table
+    mbr := mem.alloc(512)
+    bits_mem_zero(mbr, 512)
+    bits_mem_copy(mbr, haddr, 446)
+
+    // Patch hdboot metadata at offset 0x03..0x0F
+    mem.write_u8(mbr, 128, 3)      // boot_drive
+    mem.write_u32(mbr, 1, 4)        // kernel_lba = 1
+    mem.write_u32(mbr, ksecs, 8)    // kernel_sectors
+    mem.write_u32(mbr, kbytes, 12)  // kernel_bytes
+
+    // Write MBR Partition 1 (offset 446): active ULangFS partition starting at LBA 4096
+    p1 := mbr + 446
+    mem.write_u8(p1, 128, 0)       // bootable flag
+    mem.write_u8(p1, 254, 1)       // CHS start
+    mem.write_u8(p1, 255, 2)
+    mem.write_u8(p1, 255, 3)
+    mem.write_u8(p1, 131, 4)       // type: Linux/ULangFS
+    mem.write_u8(p1, 254, 5)       // CHS end
+    mem.write_u8(p1, 255, 6)
+    mem.write_u8(p1, 255, 7)
+    mem.write_u32(p1, 4096, 8)      // start LBA
+    mem.write_u32(p1, total_secs - 4096, 12) // sector count
+
+    // Boot signature 0x55AA
+    mem.write_u8(mbr, 85, 510)
+    mem.write_u8(mbr, 170, 511)
+
+    con_puts("  [1/3] Writing MBR bootloader... ")
+    if ata_write_one(drv, 0, mbr) != 0 {
+        mem.free(mbr)
+        con_println_err("FAILED")
+        return -1
+    }
+    mem.free(mbr)
+    con_println_ok("OK")
+
+    // 2. Write kernel payload sectors to LBA 1..ksecs
+    con_puts("  [2/3] Writing kernel payload (" + string(ksecs) + " sectors)... ")
+    sec_buf := mem.alloc(512)
+    s := 0
+    while s < ksecs {
+        bits_mem_zero(sec_buf, 512)
+        rem := kbytes - s * 512
+        chunk := 512
+        if rem < 512 { chunk = rem }
+        bits_mem_copy(sec_buf, kaddr + s * 512, chunk)
+        if ata_write_one(drv, 1 + s, sec_buf) != 0 {
+            mem.free(sec_buf)
+            con_println_err("FAILED at LBA " + string(1 + s))
+            return -1
+        }
+        s = s + 1
+    }
+    mem.free(sec_buf)
+    con_println_ok("OK")
+
+    // 3. Format ULangFS partition at LBA 4096 and populate OS files
+    con_puts("  [3/3] Formatting ULangFS at LBA 4096... ")
+    if fs_format(1, drv, "ULangOS-HDD") != 0 {
+        con_println_err("FAILED")
+        return -1
+    }
+    fs_write_file("/etc/installed", "Installed on hd" + string(drv) + " at " + hw_rtc_datetime_str() + "\n")
+    con_println_ok("OK")
+
+    con_println_ok("Installation complete! Mounted hd" + string(drv) + " as '/'.")
+    con_println("You can now 'reboot' or shut down and boot directly from hd" + string(drv) + "!")
+    return 0
+}

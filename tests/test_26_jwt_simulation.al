@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 26: JWT (JSON Web Token) simulation - signing, validation, claims.
 
 use std.json
@@ -52,7 +52,7 @@ func create_payload(iss: string, sub: string, exp: int, iat: int) -> string {
 }
 now := int(time.now())
 exp_time := now + 3600 // 1 hour from now
-payload := create_payload("pawl-auth", "user123", exp_time, now)
+payload := create_payload("ulang++-auth", "user123", exp_time, now)
 assert string.contains(payload, "user123")
 
 // 5. Sign JWT
@@ -115,10 +115,10 @@ func is_token_expired(payload: string) -> bool {
     current := int(time.now())
     return current > exp
 }
-future_payload := create_payload("pawl-auth", "user123", now + 3600, now)
+future_payload := create_payload("ulang++-auth", "user123", now + 3600, now)
 assert !is_token_expired(future_payload)
 
-past_payload := create_payload("pawl-auth", "user123", now - 3600, now)
+past_payload := create_payload("ulang++-auth", "user123", now - 3600, now)
 assert is_token_expired(past_payload)
 
 // 10. Extract claims from JWT
@@ -130,7 +130,7 @@ func get_claim(payload: string, claim: string) -> string {
     return ""
 }
 iss_claim := get_claim(payload, "iss")
-assert iss_claim == "pawl-auth"
+assert iss_claim == "ulang++-auth"
 
 sub_claim := get_claim(payload, "sub")
 assert sub_claim == "user123"
@@ -175,16 +175,16 @@ func create_payload_with_aud(iss: string, sub: string, aud: string, exp: int) ->
     }
     return json.encode(payload_map)
 }
-aud_payload := create_payload_with_aud("pawl-auth", "user123", "api.pawl.dev", now + 3600)
+aud_payload := create_payload_with_aud("ulang++-auth", "user123", "api.ulangpp.dev", now + 3600)
 aud_claim := get_claim(aud_payload, "aud")
-assert aud_claim == "api.pawl.dev"
+assert aud_claim == "api.ulangpp.dev"
 
 // 14. Validate audience
 func validate_audience(payload: string, expected_aud: string) -> bool {
     aud := get_claim(payload, "aud")
     return aud == expected_aud
 }
-assert validate_audience(aud_payload, "api.pawl.dev")
+assert validate_audience(aud_payload, "api.ulangpp.dev")
 assert !validate_audience(aud_payload, "wrong.audience")
 
 // 15. JWT with issuer validation
@@ -192,7 +192,7 @@ func validate_issuer(payload: string, expected_iss: string) -> bool {
     iss := get_claim(payload, "iss")
     return iss == expected_iss
 }
-assert validate_issuer(payload, "pawl-auth")
+assert validate_issuer(payload, "ulang++-auth")
 assert !validate_issuer(payload, "wrong-issuer")
 
 // 16. Token ID (jti) claim
@@ -206,7 +206,7 @@ func create_payload_with_jti(iss: string, sub: string, jti: string, exp: int) ->
     return json.encode(payload_map)
 }
 jti := crypto.uuid()
-jti_payload := create_payload_with_jti("pawl-auth", "user123", jti, now + 3600)
+jti_payload := create_payload_with_jti("ulang++-auth", "user123", jti, now + 3600)
 jti_claim := get_claim(jti_payload, "jti")
 assert len(jti_claim) == 36
 
@@ -220,7 +220,7 @@ func create_payload_with_nbf(iss: string, sub: string, nbf: int, exp: int) -> st
     }
     return json.encode(payload_map)
 }
-nbf_payload := create_payload_with_nbf("pawl-auth", "user123", now, now + 3600)
+nbf_payload := create_payload_with_nbf("ulang++-auth", "user123", now, now + 3600)
 nbf_claim := get_claim(nbf_payload, "nbf")
 assert int(nbf_claim) == now
 
@@ -273,6 +273,6 @@ func validate_jwt_workflow(token: string, secret: string, expected_iss: string, 
     }
     return true
 }
-assert validate_jwt_workflow(jwt_token, secret_key, "pawl-auth", "")
+assert validate_jwt_workflow(jwt_token, secret_key, "ulang++-auth", "")
 
 println("✓ test_26_jwt_simulation passed")

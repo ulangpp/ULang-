@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
 // Full capabilities integration test:
@@ -16,13 +16,13 @@ use std.libtorch
 use std.env
 
 println("==================================================")
-println("🚀 PAWL FULL CAPABILITIES & SECURITY AUDIT TEST")
+println("🚀 ULANG++ FULL CAPABILITIES & SECURITY AUDIT TEST")
 println("==================================================")
 
 // 1. Логирование ошибок прав доступа и аудит безопасности
 println("\n[1] Проверка логирования ошибок доступа и аудита безопасности:")
 log.access_denied("read_file", "C:\\Windows\\System32\\config\\SAM", "Access is denied (insufficient privileges)")
-audit_fields: map[string, json] = {"user": "pawl_user", "code": 403}
+audit_fields: map[string, json] = {"user": "ulang++_user", "code": 403}
 log.audit("SECURITY", "ELEVATION_ATTEMPT", "C:\\Windows\\System32\\cmd.exe", "denied", audit_fields)
 
 errors := log.get_access_errors()

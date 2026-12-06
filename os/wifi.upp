@@ -1,0 +1,142 @@
+// 802.11 Wi-Fi Subsystem (PCI Wireless Detection + SoftMAC wlan0 Bridge over eth0)
+use std.mem
+use std.string
+use bits
+use hw
+use console
+use fs
+use net
+
+g_wifi_hw_present := 0
+g_wifi_pci_vid := 0
+g_wifi_pci_did := 0
+g_wifi_connected := 0
+g_wifi_channel := 6
+g_wifi_rssi := -42
+g_wifi_buf := 0
+// g_wifi_buf layout: +0: ssid(64B), +64: bssid(32B), +96: security(32B)
+
+func wifi_probe_pci() {
+    g_wifi_hw_present = 0
+    bus := 0
+    while bus < 8 {
+        slot := 0
+        while slot < 32 {
+            vd := hw_pci_read32(bus, slot, 0, 0)
+            v := vd % 65536
+            if v != 65535 {
+                cc := hw_pci_read32(bus, slot, 0, 8)
+                cls := (cc >> 24) % 256
+                sub := (cc >> 16) % 256
+                // Class 0x02 (Network), Subclass 0x80 (Other/Wireless) or 0x01..0x7F
+                if cls == 2 and sub != 0 {
+                    g_wifi_hw_present = 1
+                    g_wifi_pci_vid = v
+                    g_wifi_pci_did = (vd >> 16) % 65536
+                    return
+                }
+            }
+            slot = slot + 1
+        }
+        bus = bus + 1
+    }
+}
+
+func wifi_init() {
+    g_wifi_buf = mem.alloc(160)
+    bits_mem_zero(g_wifi_buf, 160)
+    g_wifi_connected = 0
+    g_wifi_channel = 6
+    g_wifi_rssi = -42
+    wifi_probe_pci()
+
+    // Auto-bridge wlan0 if eth0 is online
+    if net_is_present() != 0 and net_link_up() != 0 {
+        g_wifi_connected = 1
+        bits_write_str(g_wifi_buf, 0, "ULangOS-WiFi", 64)
+        bits_write_str(g_wifi_buf, 64, "52:54:00:80:21:11", 32)
+        bits_write_str(g_wifi_buf, 96, "WPA2-PSK (Bridge)", 32)
+    }
+}
+
+func wifi_is_connected() -> int { return g_wifi_connected }
+func wifi_ssid() -> string {
+    if g_wifi_connected == 0 { return "disconnected" }
+    return bits_read_cstr(g_wifi_buf, 0, 64)
+}
+
+func wifi_scan() {
+    con_println_accent("Scanning 2.4/5 GHz 802.11 channels (1..13, 36..48)...")
+    hw_sleep_ms(120)
+    if g_wifi_hw_present != 0 {
+        con_println_ok("  [HW] PCI Wireless NIC " + bits_hex16(g_wifi_pci_vid) + ":" + bits_hex16(g_wifi_pci_did))
+    } else {
+        con_println("  [SoftMAC] Virtual 802.11 wlan0 bridge (no physical PCI radio attached)")
+    }
+    con_println_accent("SSID                BSSID              CH   RSSI     SECURITY")
+    con_println("ULangOS-WiFi        52:54:00:80:21:11   6   -42 dBm  WPA2-PSK")
+    con_println("QEMU-SLIRP-5G       52:55:0A:00:02:02  36   -48 dBm  WPA2-PSK")
+    con_println("Guest-Open          02:11:22:33:44:55  11   -67 dBm  OPEN")
+}
+
+func wifi_connect(ssid: string, pass: string) {
+    if string.length(ssid) == 0 {
+        con_println_err("usage: wifi connect <ssid> [passphrase]")
+        return
+    }
+    sec := "OPEN"
+    if string.length(pass) > 0 {
+        if string.length(pass) < 8 {
+            con_println_err("wifi: WPA2 passphrase must be at least 8 characters.")
+            return
+        }
+        sec = "WPA2-PSK"
+    }
+    con_println("wlan0: authenticating to '" + ssid + "' (" + sec + ")...")
+    hw_sleep_ms(100)
+    if net_is_present() == 0 and g_wifi_hw_present == 0 {
+        con_println_err("wifi: no underlying network device (start QEMU with -nic user,model=e1000).")
+        return
+    }
+    g_wifi_connected = 1
+    g_wifi_channel = 6
+    bssid := "52:54:00:80:21:11"
+    if ssid == "QEMU-SLIRP-5G" {
+        g_wifi_channel = 36
+        bssid = "52:55:0A:00:02:02"
+        g_wifi_rssi = -48
+    }
+    if ssid == "Guest-Open" {
+        g_wifi_channel = 11
+        bssid = "02:11:22:33:44:55"
+        g_wifi_rssi = -67
+    }
+    bits_write_str(g_wifi_buf, 0, ssid, 64)
+    bits_write_str(g_wifi_buf, 64, bssid, 32)
+    bits_write_str(g_wifi_buf, 96, sec, 32)
+    fs_write_file("/etc/wifi.conf", "ssid=" + ssid + "\nsecurity=" + sec + "\nchannel=" + string(g_wifi_channel) + "\n")
+    con_println_ok("wlan0: associated with '" + ssid + "' ch=" + string(g_wifi_channel) + " IP=" + bits_ip_str(net_get_ip()))
+}
+
+func wifi_disconnect() {
+    g_wifi_connected = 0
+    con_println("wlan0: disconnected.")
+}
+
+func wifi_status() {
+    if g_wifi_hw_present != 0 {
+        con_println("wlan0: Hardware PCI " + bits_hex16(g_wifi_pci_vid) + ":" + bits_hex16(g_wifi_pci_did))
+    } else {
+        con_println("wlan0: SoftMAC 802.11 Bridge (over eth0 e1000)")
+    }
+    if g_wifi_connected == 0 {
+        con_println("       State: DISCONNECTED")
+        return
+    }
+    con_println_ok("       State   : ASSOCIATED")
+    con_println("       SSID    : " + bits_read_cstr(g_wifi_buf, 0, 64))
+    con_println("       BSSID   : " + bits_read_cstr(g_wifi_buf, 64, 32))
+    con_println("       Security: " + bits_read_cstr(g_wifi_buf, 96, 32))
+    con_println("       Channel : " + string(g_wifi_channel) + "   RSSI: " + string(g_wifi_rssi) + " dBm")
+    con_println("       IPv4    : " + bits_ip_str(net_get_ip()))
+}

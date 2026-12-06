@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/net.al - Low-level TCP/IP, UDP, Socket operations & Packet Framing
+// std/net.upp - Low-level TCP/IP, UDP, Socket operations & Packet Framing
 
 use std.mem
 

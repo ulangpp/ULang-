@@ -1,17 +1,158 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/zipfile.al - ZIP Archive container format
+// std/zipfile.upp - PKZIP STORE Archive Reader & Writer (PK\x03\x04 / Central Dir / EOCD)
+
+use std.io
+use std.mem
+use std.crypto
+use std.string
+
+struct ZipEntry {
+    name: string
+    crc: int
+    size: int
+    data: string
+}
 
 struct ZipArchive {
     path: string
     file_count: int
+    entries: list[ZipEntry]
+}
+
+func read_u16_s(s: string, off: int) -> int {
+    return s[off] + (s[off + 1] * 256)
+}
+
+func read_u32_s(s: string, off: int) -> int {
+    return s[off] + (s[off + 1] * 256) + (s[off + 2] * 65536) + (s[off + 3] * 16777216)
+}
+
+func put_u16(buf: int, off: int, v: int) {
+    mem.write_u8(buf, v % 256, off)
+    mem.write_u8(buf, (v / 256) % 256, off + 1)
+}
+
+func put_u32(buf: int, off: int, v: int) {
+    mem.write_u8(buf, v % 256, off)
+    mem.write_u8(buf, (v / 256) % 256, off + 1)
+    mem.write_u8(buf, (v / 65536) % 256, off + 2)
+    mem.write_u8(buf, (v / 16777216) % 256, off + 3)
 }
 
 pub func open(path: string) -> ZipArchive {
-    return ZipArchive(path, 0)
+    entries: list[ZipEntry] = []
+    if not io.file_exists(path) {
+        return ZipArchive(path, 0, entries)
+    }
+    raw := io.read_file(path)
+    n := string.length(raw)
+    pos := 0
+    while pos + 30 <= n {
+        if raw[pos] != 80 or raw[pos + 1] != 75 or raw[pos + 2] != 3 or raw[pos + 3] != 4 {
+            break
+        }
+        method := read_u16_s(raw, pos + 8)
+        crc := read_u32_s(raw, pos + 14)
+        comp_sz := read_u32_s(raw, pos + 18)
+        name_len := read_u16_s(raw, pos + 26)
+        extra_len := read_u16_s(raw, pos + 28)
+        pos = pos + 30
+        if pos + name_len + extra_len + comp_sz > n { break }
+        name := string.substring(raw, pos, name_len)
+        pos = pos + name_len + extra_len
+        data := ""
+        if method == 0 and comp_sz > 0 {
+            data = string.substring(raw, pos, comp_sz)
+        }
+        pos = pos + comp_sz
+        push(entries, ZipEntry(name, crc, comp_sz, data))
+    }
+    return ZipArchive(path, len(entries), entries)
+}
+
+pub func write_entries(path: string, entries: list[ZipEntry]) -> bool {
+    total := 22 // EOCD
+    for e in entries {
+        nlen := string.length(e.name)
+        total = total + 30 + nlen + e.size + 46 + nlen
+    }
+    buf := mem.alloc(total)
+    mem.zero(buf, total)
+
+    local_offs: list[int] = []
+    pos := 0
+    for e in entries {
+        push(local_offs, pos)
+        nlen := string.length(e.name)
+        // Local file header PK\x03\x04
+        mem.write_u8(buf, 80, pos + 0)
+        mem.write_u8(buf, 75, pos + 1)
+        mem.write_u8(buf, 3, pos + 2)
+        mem.write_u8(buf, 4, pos + 3)
+        put_u16(buf, pos + 4, 20)
+        put_u16(buf, pos + 8, 0) // STORE
+        put_u32(buf, pos + 14, e.crc)
+        put_u32(buf, pos + 18, e.size)
+        put_u32(buf, pos + 22, e.size)
+        put_u16(buf, pos + 26, nlen)
+        pos = pos + 30
+        for i in 0..nlen { mem.write_u8(buf, e.name[i], pos + i) }
+        pos = pos + nlen
+        for i in 0..e.size { mem.write_u8(buf, e.data[i], pos + i) }
+        pos = pos + e.size
+    }
+
+    cd_start := pos
+    for idx in 0..len(entries) {
+        e := entries[idx]
+        nlen := string.length(e.name)
+        mem.write_u8(buf, 80, pos + 0)
+        mem.write_u8(buf, 75, pos + 1)
+        mem.write_u8(buf, 1, pos + 2)
+        mem.write_u8(buf, 2, pos + 3)
+        put_u16(buf, pos + 4, 20)
+        put_u16(buf, pos + 6, 20)
+        put_u32(buf, pos + 16, e.crc)
+        put_u32(buf, pos + 20, e.size)
+        put_u32(buf, pos + 24, e.size)
+        put_u16(buf, pos + 28, nlen)
+        put_u32(buf, pos + 42, local_offs[idx])
+        pos = pos + 46
+        for i in 0..nlen { mem.write_u8(buf, e.name[i], pos + i) }
+        pos = pos + nlen
+    }
+    cd_size := pos - cd_start
+
+    // EOCD PK\x05\x06
+    mem.write_u8(buf, 80, pos + 0)
+    mem.write_u8(buf, 75, pos + 1)
+    mem.write_u8(buf, 5, pos + 2)
+    mem.write_u8(buf, 6, pos + 3)
+    put_u16(buf, pos + 8, len(entries))
+    put_u16(buf, pos + 10, len(entries))
+    put_u32(buf, pos + 12, cd_size)
+    put_u32(buf, pos + 16, cd_start)
+
+    ok := io.write_raw(path, buf, total)
+    mem.free(buf)
+    return ok
+}
+
+pub func add_file(path: string, entry_name: string, content: string) -> bool {
+    arc := open(path)
+    crc := crypto.crc32_str(content)
+    push(arc.entries, ZipEntry(entry_name, crc, string.length(content), content))
+    return write_entries(path, arc.entries)
 }
 
 pub func extract_all(zip: ZipArchive, targetDir: string) -> bool {
+    io.make_dir(targetDir)
+    for e in zip.entries {
+        if string.length(e.name) > 0 {
+            io.write_file(targetDir + "/" + e.name, e.data)
+        }
+    }
     return true
 }

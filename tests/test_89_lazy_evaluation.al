@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 89: Lazy evaluation - deferred computation.
 
 // 1. Lazy value simulation

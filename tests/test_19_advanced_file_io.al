@@ -1,4 +1,4 @@
-// Copyright 2026 Pawl Programming Language
+// Copyright 2026 ULang++ Programming Language
 // Test 19: Advanced file I/O - streams, buffering, seek, and file operations.
 
 use std.io
