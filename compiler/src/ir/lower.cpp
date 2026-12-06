@@ -905,18 +905,16 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 } else if (auto* ifs = dynamic_cast<const ast::IfStatement*>(n)) {
                     scanNode(ifs->condition.get());
                     scanNode(ifs->consequence.get());
-                    for (const auto& elif : ifs->elifBranches) {
-                        scanNode(elif.first.get());
-                        scanNode(elif.second.get());
+                    for (const auto& elif : ifs->alternatives) {
+                        scanNode(elif->condition.get());
+                        scanNode(elif->body.get());
                     }
-                    scanNode(ifs->alternative.get());
+                    scanNode(ifs->elseBlock.get());
                 } else if (auto* ws = dynamic_cast<const ast::WhileStatement*>(n)) {
                     scanNode(ws->condition.get());
                     scanNode(ws->body.get());
                 } else if (auto* fs = dynamic_cast<const ast::ForStatement*>(n)) {
-                    scanNode(fs->init.get());
-                    scanNode(fs->condition.get());
-                    scanNode(fs->update.get());
+                    scanNode(fs->iterable.get());
                     scanNode(fs->body.get());
                 } else if (auto* fes = dynamic_cast<const ast::ForEachStatement*>(n)) {
                     scanNode(fes->iterable.get());
