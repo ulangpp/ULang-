@@ -24,6 +24,36 @@
 
 ---
 
+## Why Choose ULang++ Over C or Go?
+
+ULang++ sits right in the sweet spot between **C** (raw hardware control, zero GC, freestanding kernels) and **Go** (fast compilation, clean syntax, rich built-in tooling and networking):
+
+### Comparison Snapshot
+
+| Feature | **C** | **Go** | **ULang++** |
+|---|---|---|---|
+| **External Linker / Toolchain** | Required (`ld`, `link.exe`, CRT, libc) | Built-in | **Zero external tools** (built-in PE/DLL/ELF/EFI/Multiboot linkers) |
+| **Garbage Collector** | None (manual `malloc`/`free`) | Tracing GC bundled in every binary | **None** — deterministic RAII (`~Type` + `defer`) & arena allocator |
+| **Bare-metal / Ring-0 OS Dev / UEFI** | Yes | Not designed for Ring-0 / Multiboot / EFI | **First-class** (`--multiboot`, `--efi`, `--freestanding`, `std.cpu`, `std.idt`) |
+| **Shared Libraries (`.dll` / `.so`)** | Native | Requires `cgo` (`-buildmode=c-shared`) | **Native `--dll`** (PE32+ EAT/relocs, ELF64 `.so`, `pub func`) |
+| **Memory & String Safety** | Raw pointers, null-terminated traps | Bounds checks + slices/strings | Bounds-checked `list[T]`, UTF-8 length-prefixed `string`, `T \| null` narrowing |
+| **Generics & Operator Overloading** | Macros / `_Generic` | Generics only (no overloading) | **Monomorphized generics `[T]`, function & operator overloading** |
+| **Concurrency** | Manual pthreads / Win32 API | Goroutines + channels | **Both** cooperative fibers (`async/await`, `ba/wait`, `std.asyncio`) & native OS threads (`std.threading`) + `cpu.atomic_*` |
+| **Standard Library** | Minimal libc | Large stdlib | **85+ modules** (Crypto, TLS, HTTP, SQLite3, JSON, Zlib/Gzip/Zstd, OSDev drivers) |
+
+### ULang++ vs C — Power Without Footguns or Toolchain Pain
+- **No external compiler/linker stack:** C requires platform toolchains (`gcc`/`clang`, Windows SDK, `ld`, CRT startup files) just to emit an executable or cross-compile. ULang++ ships as a single self-contained compiler (`ulang++`) that outputs Win64 `.exe`/`.dll`, Linux ELF64/`.so`, ARM64 binaries, UEFI `.efi`, and Multiboot kernels out of the box.
+- **Keep Ring-0 access, gain modern ergonomics:** You still get `in8`/`out8`, `CR0`–`CR4`, `lidt`, `rdmsr`, `ud2`, MMIO `read_u64`/`write_u64`, and hardware atomics — alongside UTF-8 strings, bounds-checked lists, RAII destructors (`func ~Buf`), `defer`, `try/catch/finally`, `match`, `constexpr`, and nullable union narrowing (`T | null`).
+- **Batteries included:** Instead of hunting CMake dependencies for JSON, SQLite3, SHA-256, ChaCha20, TLS, HTTP, or zlib, everything is built into `std.*` and manageable offline via `ulang-lib`.
+
+### ULang++ vs Go — Zero GC, True Bare-Metal & Native DLLs
+- **No garbage collector & predictable latency:** Go embeds a runtime GC and scheduler in every binary. ULang++ has **no GC**, uses deterministic `defer` + `~Type` cleanup, and compiles straight to native instructions with zero runtime pauses.
+- **Real OS Dev, UEFI & Ring-0:** Go cannot boot Multiboot kernels or emit pure `EFI_APPLICATION` firmware binaries cleanly without heavy runtime stubs. ULang++ targets `--multiboot`, `--efi`, and `--freestanding` natively.
+- **Zero-cgo DLL / `.so` creation:** Building a native Windows DLL or Linux `.so` from ULang++ takes a single flag (`--dll`), exporting every `pub func` directly into PE32+ / ELF64 symbol tables.
+- **Language features Go leaves out:** Function & operator overloading, compile-time `constexpr`, `enum` + `match`, f-strings, RAII destructors, exceptions (`try/catch/finally`) alongside error values (`err()` + `?>>>`), and compile-time dunder constants (`__os__`, `__arch__`, `__line__`).
+
+---
+
 ## Quick Start
 
 ### Installation (Windows)
@@ -353,6 +383,8 @@ ulang++ build --gui -o app.exe main.upp
 
 ## Documentation
 
+- **Website (EN):** https://ulangpp.github.io/ULang-/en/
+- **Website (RU):** https://ulangpp.github.io/ULang-/
 - [README_RU.md](README_RU.md) — overview in Russian
 - [docs/language_EN.md](docs/language_EN.md) / [docs/language_RU.md](docs/language_RU.md) — language reference
 - [docs/stdlib_EN.md](docs/stdlib_EN.md) / [docs/stdlib_RU.md](docs/stdlib_RU.md) — standard library
