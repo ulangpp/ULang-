@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Спецификация языка — Документация ULang++ 2.4.4</title>
   <link rel="icon" type="image/png" href="assets/icon.png">
-  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <script>(function(){var l=localStorage.getItem("ulang-docs-lang");if(l==="en"){var f=location.pathname.split("/").pop()||"index.html";if(f.indexOf(".")===-1)f+=".html";location.replace("en/"+f+location.search+location.hash);return;}var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
@@ -126,12 +126,13 @@
           </li>
           <li><a href="#functions">9. Функции, Generics, TCO</a></li>
           <li><a href="#oop">10. Структуры, классы, интерфейсы</a></li>
-          <li><a href="#concurrency">11. Конвейеры и асинхронность</a>
+          <li><a href="#concurrency">11. Конвейеры, потоки и async</a>
             <ul>
-              <li><a href="#pipelines">Операторы потоков и |></a></li>
+              <li><a href="#pipelines">Операторы потоков (&gt;&gt;&gt;, &gt;!, |&gt;)</a></li>
               <li><a href="#async-await">async func, await и Future</a></li>
               <li><a href="#ba-wait">Фоновые блоки ba и wait</a></li>
               <li><a href="#asyncio-channels">std.asyncio и каналы</a></li>
+              <li><a href="#multithreading">Многопоточность ОС и атомики</a></li>
               <li><a href="#async-try-catch">try / catch / throw и ?>>></a></li>
             </ul>
           </li>
@@ -569,7 +570,7 @@ class Admin extends User {
                   <tr><td><code>?&gt;&gt;&gt;</code></td><td><strong>Захват ошибки-значения (<code>StreamErrVar</code>):</strong> сбрасывает слот ошибки перед вызовом <code>expr</code>, затем записывает состояние ошибки (<code>err()</code>) в <code>err_var</code>.</td><td>Опускается в <code>Op::GetErr</code> (возвращает флаг ошибки); для текста/типа ошибки надёжнее использовать <code>try / catch</code></td></tr>
                   <tr><td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>При обоих операндах <code>int</code> — побитовые сдвиги; в остальных выражениях распознаются как потоковые операторы <code>StreamIn</code> / <code>StreamOut</code>.</td><td>Сдвиги <code>int</code> работают нативно</td></tr>
                   <tr><td><code>|&gt;</code></td><td><strong>Функциональный конвейер (<code>PipeExpression</code>):</strong> <code>x |&gt; f |&gt; g(k)</code> при проверке типов подставляет левое значение первым аргументом функции (<code>g(f(x), k)</code>).</td><td>Парсер + typechecker (в AOT-генераторе IR ещё не реализовано)</td></tr>
-                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code></td><td>Потоки перезаписи, логирования ошибок, асинхронные/многопоточные потоки и оператор таймаута <code>expr ~ ms</code>.</td><td>Парсер + typechecker (зарезервировано под расширение бэкенда)</td></tr>
+                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code>, <code>~&gt;</code></td><td>Потоки перезаписи (<code>&gt;!</code> — обратите внимание: не <code>!&gt;</code>), логирования ошибок (<code>?&gt;&gt;</code>), асинхронных/многопоточных потоков (<code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>) и оператор таймаута <code>expr ~ ms</code>.</td><td>Парсер + typechecker (зарезервировано под расширение бэкенда)</td></tr>
                 </tbody>
               </table>
             </div>
@@ -672,6 +673,41 @@ func main() -> int {
     v2 := asyncio.recv(ch)
     println("ch=" + string(v1) + "," + string(v2) + " tasks=" + string(r1) + "," + string(r2))
     // Вывод: ch=10,20 tasks=101,102
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="multithreading">Нативная многопоточность ОС (<code>std.threading</code>), процессы и атомики<a class="headerlink" href="#multithreading" title="Ссылка">¶</a></h3>
+            <p>В отличие от кооперативных файберов <code>std.asyncio</code>, модуль <code>std.threading</code> создаёт настоящие вытесняющие потоки операционной системы через динамическую загрузку системных библиотек (Win32 <code>CreateThread</code> / <code>CriticalSection</code> / <code>CreateEventA</code> из <code>kernel32.dll</code> на Windows и <code>pthread_create</code> / <code>pthread_mutex</code> / <code>pthread_cond</code> из <code>libpthread</code> на Linux).</p>
+            <ul>
+              <li><strong>Потоки:</strong> <code>threading.spawn(entry_fn, arg) -&gt; Thread</code>, <code>threading.join_thread(t) -&gt; int</code>, <code>threading.is_finished(t) -&gt; bool</code>, <code>threading.current_thread_id()</code>, <code>threading.yield_thread()</code>.</li>
+              <li><strong>Мьютексы (<code>Lock</code>):</strong> <code>threading.new_lock()</code>, <code>threading.acquire_lock(l)</code>, <code>threading.try_acquire(l)</code>, <code>threading.release_lock(l)</code>, <code>threading.destroy_lock(l)</code>.</li>
+              <li><strong>События синхронизации (<code>Event</code>):</strong> <code>threading.new_event(manual_reset, initial_state)</code>, <code>threading.set_event(ev)</code>, <code>threading.reset_event(ev)</code>, <code>threading.wait_event(ev, timeout_ms)</code>, <code>threading.close_event(ev)</code>.</li>
+              <li><strong>Аппаратные атомарные операции (<code>std.cpu</code>):</strong> <code>cpu.atomic_load(addr)</code>, <code>cpu.atomic_store(addr, val)</code>, <code>cpu.atomic_add(addr, delta)</code>, <code>cpu.atomic_cas(addr, expected, desired)</code> (опускаются в инструкцию <code>Op::CpuAtomic</code> для lock-free счётчиков по линейному адресу).</li>
+              <li><strong>Дочерние процессы (<code>std.multiprocessing</code>):</strong> <code>mp.cpu_count()</code>, <code>mp.run(cmd)</code>, <code>mp.spawn(cmd)</code> — параллельный запуск отдельных процессов ОС с захватом <code>stdout</code> и кода возврата.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Нативные потоки ОС и мьютекс в std.threading</div>
+              <div class="highlight"><pre data-lang="ulang">use std.threading
+
+g_lock := threading.new_lock()
+g_shared := 0
+
+func thread_worker(id: int) -> int {
+    threading.acquire_lock(g_lock)
+    g_shared = g_shared + id
+    threading.release_lock(g_lock)
+    return id * 100
+}
+
+func main() -> int {
+    t1 := threading.spawn(thread_worker, 1)
+    t2 := threading.spawn(thread_worker, 2)
+    r1 := threading.join_thread(t1)
+    r2 := threading.join_thread(t2)
+    println("shared=" + string(g_shared) + ", rets=" + string(r1) + "," + string(r2))
+    // Вывод: shared=3, rets=100,200
+    threading.destroy_lock(g_lock)
     return 0
 }</pre></div>
             </div>

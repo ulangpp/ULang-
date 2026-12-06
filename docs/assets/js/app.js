@@ -317,6 +317,7 @@
           { title: "Language: Functions, Generics [T], overloading & TCO", sub: "language.html#functions", url: "language.html#functions" },
           { title: "Language: Structs, classes, interfaces & operators", sub: "language.html#oop", url: "language.html#oop" },
           { title: "Language: Pipelines, background tasks & async/await", sub: "language.html#concurrency", url: "language.html#concurrency" },
+          { title: "Language: Native OS multithreading (std.threading) & atomics", sub: "language.html#multithreading", url: "language.html#multithreading" },
           { title: "Language: Exception handling (try / catch / finally / throw)", sub: "language.html#async-try-catch", url: "language.html#async-try-catch" },
           { title: "Language: Memory (std.mem), defer & RAII destructors", sub: "language.html#errors", url: "language.html#errors" },
           { title: "Language: Modules, packages & DLL/.so", sub: "language.html#modules", url: "language.html#modules" },
@@ -343,6 +344,7 @@
           { title: "Язык: Функции, Generics [T], перегрузка и TCO", sub: "language.html#functions", url: "language.html#functions" },
           { title: "Язык: Структуры, классы, интерфейсы и операторы", sub: "language.html#oop", url: "language.html#oop" },
           { title: "Язык: Конвейеры, ba/wait и асинхронность", sub: "language.html#concurrency", url: "language.html#concurrency" },
+          { title: "Язык: Нативная многопоточность (std.threading) и атомики", sub: "language.html#multithreading", url: "language.html#multithreading" },
           { title: "Язык: Обработка ошибок (try / catch / finally / throw)", sub: "language.html#async-try-catch", url: "language.html#async-try-catch" },
           { title: "Язык: Ресурсы (defer/RAII) и память", sub: "language.html#errors", url: "language.html#errors" },
           { title: "Язык: Модули, пакеты и DLL/.so", sub: "language.html#modules", url: "language.html#modules" },
@@ -515,6 +517,9 @@
     const tabs = document.querySelectorAll("[data-ex-cat]");
     let cat = "all";
 
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("q") && searchInput) searchInput.value = params.get("q");
+
     function render() {
       const q = (searchInput ? searchInput.value : "").trim().toLowerCase();
       const list = window.ULANG_EXAMPLES.filter(function (ex) {
@@ -651,6 +656,37 @@
     });
   }
 
+  function switchLanguageTo(targetLang) {
+    const lang = targetLang === "en" ? "en" : "ru";
+    localStorage.setItem("ulang-docs-lang", lang);
+    if (lang === LANG) return;
+    const path = window.location.pathname;
+    let file = path.substring(path.lastIndexOf("/") + 1);
+    if (!file) file = "index.html";
+    else if (file.indexOf(".") === -1) file += ".html";
+
+    const params = new URLSearchParams(window.location.search || "");
+    const activeSearch = document.getElementById("stdlib-search") || document.getElementById("examples-search");
+    if (activeSearch && activeSearch.value.trim()) {
+      params.set("q", activeSearch.value.trim());
+    }
+    const qs = params.toString();
+    const search = qs ? ("?" + qs) : "";
+    const hash = window.location.hash || "";
+    const dest = (lang === "en" ? (IS_EN ? "" : "en/") : (IS_EN ? "../" : "")) + file + search + hash;
+    window.location.replace(dest);
+  }
+
+  document.addEventListener("change", function (e) {
+    const t = e.target;
+    if (!t || !t.classList) return;
+    if (t.classList.contains("theme-selector")) {
+      applyThemeMode(t.value);
+    } else if (t.classList.contains("lang-selector")) {
+      switchLanguageTo(t.value);
+    }
+  });
+
   // === Sidebar collapse & Mobile menu & ScrollSpy ===
   function setupNavigation() {
     wireSmoothAnchorLinks(document);
@@ -659,29 +695,8 @@
         focusAndHighlightTarget(decodeURIComponent(window.location.hash.slice(1)));
       }, 60);
     }
-    document.querySelectorAll(".theme-selector").forEach(function (sel) {
-      sel.addEventListener("change", function () {
-        applyThemeMode(sel.value);
-      });
-    });
-
     document.querySelectorAll(".lang-selector").forEach(function (sel) {
       sel.value = LANG;
-      sel.addEventListener("change", function () {
-        const targetLang = sel.value === "en" ? "en" : "ru";
-        localStorage.setItem("ulang-docs-lang", targetLang);
-        if (targetLang === LANG) return;
-        const path = window.location.pathname;
-        let file = path.substring(path.lastIndexOf("/") + 1);
-        if (!file || !file.endsWith(".html")) file = "index.html";
-        const search = window.location.search || "";
-        const hash = window.location.hash || "";
-        if (targetLang === "en") {
-          window.location.href = (IS_EN ? "" : "en/") + file + search + hash;
-        } else {
-          window.location.href = (IS_EN ? "../" : "") + file + search + hash;
-        }
-      });
     });
 
     const sidebar = document.querySelector("div.sphinxsidebar");

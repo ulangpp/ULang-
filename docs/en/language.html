@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Language Reference — ULang++ 2.4.4 Documentation</title>
   <link rel="icon" type="image/png" href="../assets/icon.png">
-  <script>(function(){var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
+  <script>(function(){var l=localStorage.getItem("ulang-docs-lang");if(l==="ru"){var f=location.pathname.split("/").pop()||"index.html";if(f.indexOf(".")===-1)f+=".html";location.replace("../"+f+location.search+location.hash);return;}var m=localStorage.getItem("ulang-docs-theme-mode")||"auto";var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"):m;document.documentElement.setAttribute("data-theme",t);})();</script>
   <link rel="stylesheet" href="../assets/css/style.css">
 </head>
 <body>
@@ -126,12 +126,13 @@
           </li>
           <li><a href="#functions">9. Functions, Generics, TCO</a></li>
           <li><a href="#oop">10. Structs, Classes, Interfaces</a></li>
-          <li><a href="#concurrency">11. Pipelines &amp; Async</a>
+          <li><a href="#concurrency">11. Pipelines, Threads &amp; Async</a>
             <ul>
-              <li><a href="#pipelines">Stream Operators &amp; |></a></li>
+              <li><a href="#pipelines">Stream Operators (&gt;&gt;&gt;, &gt;!, |&gt;)</a></li>
               <li><a href="#async-await">async func, await &amp; Future</a></li>
               <li><a href="#ba-wait">Background ba &amp; wait</a></li>
               <li><a href="#asyncio-channels">std.asyncio &amp; Channels</a></li>
+              <li><a href="#multithreading">OS Threads &amp; Atomics</a></li>
               <li><a href="#async-try-catch">try / catch / throw &amp; ?>>></a></li>
             </ul>
           </li>
@@ -569,7 +570,7 @@ class Admin extends User {
                   <tr><td><code>?&gt;&gt;&gt;</code></td><td><strong>Error value capture (<code>StreamErrVar</code>):</strong> clears the error slot before evaluating <code>expr</code>, then records error state from <code>err()</code> into <code>err_var</code>.</td><td>Lowers to <code>Op::GetErr</code> (returns error flag); prefer <code>try / catch</code> for structured error strings and typed traps</td></tr>
                   <tr><td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>When both operands are <code>int</code>, lowered to bitwise shifts; otherwise lexed as <code>StreamIn</code> / <code>StreamOut</code>.</td><td>Integer shifts compile natively</td></tr>
                   <tr><td><code>|&gt;</code></td><td><strong>Functional pipe (<code>PipeExpression</code>):</strong> <code>x |&gt; f |&gt; g(k)</code> passes the left value as the first argument (<code>g(f(x), k)</code>) during typechecking.</td><td>Parser + typechecker (not yet lowered in AOT IR backend)</td></tr>
-                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code></td><td>Overwrite stream, error log stream, async/threaded streams, and timeout operator <code>expr ~ ms</code>.</td><td>Parser + typechecker (reserved for future backend lowering)</td></tr>
+                  <tr><td><code>&gt;!</code>, <code>?&gt;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>~</code>, <code>~&gt;</code></td><td>Overwrite stream (<code>&gt;!</code> — note spelling, not <code>!&gt;</code>), error log stream (<code>?&gt;&gt;</code>), async/threaded streams (<code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>), and timeout operator <code>expr ~ ms</code>.</td><td>Parser + typechecker (reserved for future backend lowering)</td></tr>
                 </tbody>
               </table>
             </div>
@@ -672,6 +673,41 @@ func main() -> int {
     v2 := asyncio.recv(ch)
     println("ch=" + string(v1) + "," + string(v2) + " tasks=" + string(r1) + "," + string(r2))
     // Output: ch=10,20 tasks=101,102
+    return 0
+}</pre></div>
+            </div>
+
+            <h3 id="multithreading">Native OS Multithreading (<code>std.threading</code>), Processes &amp; Atomics<a class="headerlink" href="#multithreading" title="Permalink">¶</a></h3>
+            <p>Unlike cooperative fibers in <code>std.asyncio</code>, the <code>std.threading</code> module creates real preemptive OS threads via dynamic system library calls (Win32 <code>CreateThread</code> / <code>CriticalSection</code> / <code>CreateEventA</code> from <code>kernel32.dll</code> on Windows and <code>pthread_create</code> / <code>pthread_mutex</code> / <code>pthread_cond</code> from <code>libpthread</code> on Linux).</p>
+            <ul>
+              <li><strong>Threads:</strong> <code>threading.spawn(entry_fn, arg) -&gt; Thread</code>, <code>threading.join_thread(t) -&gt; int</code>, <code>threading.is_finished(t) -&gt; bool</code>, <code>threading.current_thread_id()</code>, <code>threading.yield_thread()</code>.</li>
+              <li><strong>Mutexes (<code>Lock</code>):</strong> <code>threading.new_lock()</code>, <code>threading.acquire_lock(l)</code>, <code>threading.try_acquire(l)</code>, <code>threading.release_lock(l)</code>, <code>threading.destroy_lock(l)</code>.</li>
+              <li><strong>Synchronization events (<code>Event</code>):</strong> <code>threading.new_event(manual_reset, initial_state)</code>, <code>threading.set_event(ev)</code>, <code>threading.reset_event(ev)</code>, <code>threading.wait_event(ev, timeout_ms)</code>, <code>threading.close_event(ev)</code>.</li>
+              <li><strong>Hardware atomic intrinsics (<code>std.cpu</code>):</strong> <code>cpu.atomic_load(addr)</code>, <code>cpu.atomic_store(addr, val)</code>, <code>cpu.atomic_add(addr, delta)</code>, <code>cpu.atomic_cas(addr, expected, desired)</code> (lowered to <code>Op::CpuAtomic</code> for lock-free counters at linear addresses).</li>
+              <li><strong>Child processes (<code>std.multiprocessing</code>):</strong> <code>mp.cpu_count()</code>, <code>mp.run(cmd)</code>, <code>mp.spawn(cmd)</code> — parallel OS process execution with captured <code>stdout</code> and exit codes.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Native OS threads and mutex synchronization in std.threading</div>
+              <div class="highlight"><pre data-lang="ulang">use std.threading
+
+g_lock := threading.new_lock()
+g_shared := 0
+
+func thread_worker(id: int) -> int {
+    threading.acquire_lock(g_lock)
+    g_shared = g_shared + id
+    threading.release_lock(g_lock)
+    return id * 100
+}
+
+func main() -> int {
+    t1 := threading.spawn(thread_worker, 1)
+    t2 := threading.spawn(thread_worker, 2)
+    r1 := threading.join_thread(t1)
+    r2 := threading.join_thread(t2)
+    println("shared=" + string(g_shared) + ", rets=" + string(r1) + "," + string(r2))
+    // Output: shared=3, rets=100,200
+    threading.destroy_lock(g_lock)
     return 0
 }</pre></div>
             </div>
