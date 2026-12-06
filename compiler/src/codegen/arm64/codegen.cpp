@@ -1199,7 +1199,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             case ir::Op::AsyncCancel:
             case ir::Op::AsyncTaskId:
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
-                    emitMovImm(reg::X0, inst->op == ir::Op::AsyncTaskDone ? 1 : 0);
+                    emitMovImm16(reg::X0, (uint16_t)(inst->op == ir::Op::AsyncTaskDone ? 1 : 0));
                     storeSlot(reg::X0, inst->dst.id);
                 }
                 break;
