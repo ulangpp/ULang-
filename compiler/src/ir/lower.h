@@ -17,6 +17,15 @@ struct LowerResult {
     bool ok() const { return error.empty() && program != nullptr; }
 };
 
-LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Checker& checker);
+struct LowerOptions {
+    std::string targetOs;
+    std::string targetArch;
+    std::string exePath;
+    std::string version = "2.4.4";
+};
+
+LowerResult lower(const std::shared_ptr<ast::Program>& prog,
+                  const typecheck::Checker& checker,
+                  const LowerOptions& opts = {});
 
 } // namespace ulang::ir

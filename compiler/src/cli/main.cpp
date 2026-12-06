@@ -637,7 +637,14 @@ int handleBuild(const std::vector<std::string>& args) {
         return 1;
     }
 
-    auto irRes = ulang::ir::lower(prog, c);
+    ulang::ir::LowerOptions lowerOpts;
+    lowerOpts.targetOs = isWin ? "windows"
+                               : (target.find("linux") != std::string::npos ? "linux"
+                                                                            : (isEfi ? "uefi" : "freestanding"));
+    lowerOpts.targetArch = isArm64 ? "arm64"
+                                   : ((arch == "x86_32" || arch == "i386") ? "x86_32" : "x86_64");
+    lowerOpts.exePath = outPath;
+    auto irRes = ulang::ir::lower(prog, c, lowerOpts);
     if (!irRes.ok()) {
         std::cerr << "ulang++ build error: " << irRes.error << '\n';
         return 1;

@@ -60,6 +60,7 @@ public:
 
     std::vector<std::shared_ptr<diag::SyntaxError>> check(const std::shared_ptr<ast::Program>& program);
 
+    const std::string& filename() const { return filename_; }
     const std::vector<std::shared_ptr<diag::SyntaxError>>& errors() const { return errors_; }
     TypePtr typeOf(const ast::ExpressionPtr& e) const;
     const std::unordered_map<const ast::Expression*, TypePtr>& types() const { return types_; }

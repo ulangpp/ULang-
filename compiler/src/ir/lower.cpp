@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ir/lower.h"
+#include "dunder/dunder.h"
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <functional>
 #include <iterator>
 #include <unordered_map>
@@ -33,12 +35,30 @@ struct StructLayout {
 
 class LoweringContext {
 public:
-    LoweringContext(const typecheck::Checker& chk)
-        : checker(chk) {
+    LoweringContext(const typecheck::Checker& chk, const LowerOptions& opt)
+        : checker(chk), opts(opt) {
         irProg = std::make_unique<Program>();
+        if (opts.targetOs.empty()) {
+#ifdef _WIN32
+            opts.targetOs = "windows";
+#else
+            opts.targetOs = "linux";
+#endif
+        }
+        if (opts.targetArch.empty()) {
+#if defined(_M_ARM64) || defined(__aarch64__)
+            opts.targetArch = "arm64";
+#else
+            opts.targetArch = "x86_64";
+#endif
+        }
+        if (opts.version.empty()) {
+            opts.version = "2.4.4";
+        }
     }
 
     const typecheck::Checker& checker;
+    LowerOptions opts;
     std::unique_ptr<Program> irProg;
     std::unordered_map<std::string, Function*> functions;
     std::unordered_map<std::string, StructLayout> structLayouts;
@@ -546,6 +566,8 @@ public:
     VReg lowerListEq(VReg left, VReg right, Type elemType, bool negate);
     VReg lowerStringEq(VReg left, VReg right, bool negate);
     VReg lowerBoolToStr(VReg value);
+    VReg emitStringConst(const std::string& value);
+    VReg lowerDunder(const ast::Identifier& expr);
     VReg emitIntConst(int64_t value);
     VReg emitResolveStr(VReg value);
     VReg emitKeyEq(VReg a, VReg b, bool isStrKey);
@@ -2635,6 +2657,11 @@ void LoweringContext::emitDeferredExits(ir::Function* fn) {
 int64_t LoweringContext::evalConstExpr(const ast::Expression& e, bool& ok) {
     if (auto* n = dynamic_cast<const ast::IntegerLiteral*>(&e)) return n->value;
     if (auto* b = dynamic_cast<const ast::BooleanLiteral*>(&e)) return b->value ? 1 : 0;
+    if (auto* id = dynamic_cast<const ast::Identifier*>(&e)) {
+        if (id->value == "__line__") return static_cast<int64_t>(id->token.line);
+        if (id->value == "__column__") return static_cast<int64_t>(id->token.column);
+        if (id->value == "__compiled__") return 1;
+    }
     if (auto* p = dynamic_cast<const ast::PrefixExpression*>(&e)) {
         if (!p->right) { ok = false; return 0; }
         int64_t v = evalConstExpr(*p->right, ok);
@@ -2849,14 +2876,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 emit(std::move(in));
                 return dst;
             }
-            if (expr->value == "__argv__") {
-                VReg dst = currentFn->newVReg(Type::Ptr);
-                Instruction call;
-                call.op = Op::Call;
-                call.dst = dst;
-                call.callName = "ulang_get_args";
-                emit(std::move(call));
-                return dst;
+            if (dunder::isReserved(expr->value)) {
+                return lowerDunder(*expr);
             }
             throw std::runtime_error("undefined local variable " + expr->value);
         }
@@ -5523,9 +5544,58 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
 } // namespace
 
-LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Checker& checker) {
+VReg LoweringContext::emitStringConst(const std::string& value) {
+    VReg dst = currentFn->newVReg(Type::Ptr);
+    Instruction in;
+    in.op = Op::ConstStr;
+    in.dst = dst;
+    in.strVal = value;
+    emit(std::move(in));
+    return dst;
+}
+
+VReg LoweringContext::lowerDunder(const ast::Identifier& expr) {
+    const std::string& name = expr.value;
+    if (name == "__argv__") {
+        VReg dst = currentFn->newVReg(Type::Ptr);
+        Instruction call;
+        call.op = Op::Call;
+        call.dst = dst;
+        call.callName = "ulang_get_args";
+        emit(std::move(call));
+        return dst;
+    }
+    if (name == "__version__") return emitStringConst(opts.version);
+    if (name == "__os__") return emitStringConst(opts.targetOs);
+    if (name == "__arch__") return emitStringConst(opts.targetArch);
+    if (name == "__name__") return emitStringConst("__main__");
+    if (name == "__file__") return emitStringConst(checker.filename());
+    if (name == "__dir__" || name == "__dirname__") {
+        std::string dir = std::filesystem::path(checker.filename()).parent_path().string();
+        return emitStringConst(dir.empty() ? "." : dir);
+    }
+    if (name == "__exe__") {
+        return emitStringConst(opts.exePath.empty() ? checker.filename() : opts.exePath);
+    }
+    if (name == "__line__") return emitIntConst(static_cast<int64_t>(expr.token.line));
+    if (name == "__column__") return emitIntConst(static_cast<int64_t>(expr.token.column));
+    if (name == "__compiled__") {
+        VReg dst = currentFn->newVReg(Type::I8);
+        Instruction in;
+        in.op = Op::ConstBool;
+        in.dst = dst;
+        in.intVal = 1;
+        emit(std::move(in));
+        return dst;
+    }
+    throw std::runtime_error("undefined dunder variable " + name);
+}
+
+LowerResult lower(const std::shared_ptr<ast::Program>& prog,
+                  const typecheck::Checker& checker,
+                  const LowerOptions& opts) {
     try {
-        LoweringContext ctx(checker);
+        LoweringContext ctx(checker, opts);
         ctx.buildLayouts(*prog);
         ctx.collectModuleConstants(*prog);
 
