@@ -637,7 +637,37 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
-    // 10. File I/O & CLI arguments (Windows KERNEL32)
+    // 10. Async runtime stubs (TODO: integrate with runtime/ for full implementation)
+    // ulang_async_spawn(func_ptr in RCX) -> RAX (task id, stub for now)
+    uint32_t asyncSpawnOff = static_cast<uint32_t>(text.size());
+    std::vector<uint8_t> asyncSpawnBytes = {
+        0x48, 0x89, 0xC8,  // mov rax, rcx (just return the function pointer as task id for now)
+        0xC3              // ret
+    };
+    text.insert(text.end(), asyncSpawnBytes.begin(), asyncSpawnBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // ulang_async_yield() (stub for now)
+    uint32_t asyncYieldOff = static_cast<uint32_t>(text.size());
+    std::vector<uint8_t> asyncYieldBytes = {
+        0xC3  // ret (do nothing for now)
+    };
+    text.insert(text.end(), asyncYieldBytes.begin(), asyncYieldBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // ulang_async_wait(task_id in RCX) -> RAX (stub for now)
+    uint32_t asyncWaitOff = static_cast<uint32_t>(text.size());
+    std::vector<uint8_t> asyncWaitBytes = {
+        0x48, 0x89, 0xC8,  // mov rax, rcx (just return the task id for now)
+        0xC3              // ret
+    };
+    text.insert(text.end(), asyncWaitBytes.begin(), asyncWaitBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // 11. File I/O & CLI arguments (Windows KERNEL32)
     x64::X64Asm a(text, textRVA);
     auto emitHelperPrologue = [&]() {
         // 7 pushes -> RSP % 16 == 0; sub rsp, 64 keeps 16-byte alignment + 32B shadow + args 5..7 + scratch
@@ -1228,6 +1258,9 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
         else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;
         else if (fix.funcName == "ulang_write_file") targetHelper = writeFileOff;
+        else if (fix.funcName == "ulang_async_spawn") targetHelper = asyncSpawnOff;
+        else if (fix.funcName == "ulang_async_yield") targetHelper = asyncYieldOff;
+        else if (fix.funcName == "ulang_async_wait") targetHelper = asyncWaitOff;
         else if (fix.funcName == "ulang_append_file") targetHelper = appendFileOff;
         else if (fix.funcName == "ulang_get_args") targetHelper = getArgsOff;
         else if (fix.funcName == "ulang_time_ms") targetHelper = timeMsOff;

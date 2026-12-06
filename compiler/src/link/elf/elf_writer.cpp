@@ -393,7 +393,37 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
-    // 10. Linux File I/O & CLI arguments (SysV x86-64 syscalls)
+    // 10. Async runtime stubs (TODO: integrate with runtime/ for full implementation)
+    // ulang_async_spawn(func_ptr in RDI) -> RAX (task id, stub for now)
+    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncSpawnOff
+    std::vector<uint8_t> asyncSpawnBytes = {
+        0x48, 0x89, 0xF8,  // mov rax, rdi (just return the function pointer as task id for now)
+        0xC3              // ret
+    };
+    text.insert(text.end(), asyncSpawnBytes.begin(), asyncSpawnBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // ulang_async_yield() (stub for now)
+    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncYieldOff
+    std::vector<uint8_t> asyncYieldBytes = {
+        0xC3  // ret (do nothing for now)
+    };
+    text.insert(text.end(), asyncYieldBytes.begin(), asyncYieldBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // ulang_async_wait(task_id in RDI) -> RAX (stub for now)
+    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncWaitOff
+    std::vector<uint8_t> asyncWaitBytes = {
+        0x48, 0x89, 0xF8,  // mov rax, rdi (just return the task id for now)
+        0xC3              // ret
+    };
+    text.insert(text.end(), asyncWaitBytes.begin(), asyncWaitBytes.end());
+
+    while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // 11. Linux File I/O & CLI arguments (SysV x86-64 syscalls)
     x64::X64Asm a(text, static_cast<uint32_t>(textBase));
     // ulang_file_exists(rdi = path) -> rax (0/1)
     a.align16();
