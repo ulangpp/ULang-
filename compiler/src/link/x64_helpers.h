@@ -24,10 +24,18 @@ struct X64Asm {
     static constexpr uint8_t R8 = 8, R9 = 9, R10 = 10, R11 = 11;
     static constexpr uint8_t R12 = 12, R13 = 13, R14 = 14, R15 = 15;
 
-    static constexpr uint8_t CC_E  = 0x4;
-    static constexpr uint8_t CC_NE = 0x5;
+    static constexpr uint8_t CC_O  = 0x0;
+    static constexpr uint8_t CC_NO = 0x1;
     static constexpr uint8_t CC_B  = 0x2;
     static constexpr uint8_t CC_AE = 0x3;
+    static constexpr uint8_t CC_E  = 0x4;
+    static constexpr uint8_t CC_NE = 0x5;
+    static constexpr uint8_t CC_BE = 0x6;
+    static constexpr uint8_t CC_A  = 0x7;
+    static constexpr uint8_t CC_S  = 0x8;
+    static constexpr uint8_t CC_NS = 0x9;
+    static constexpr uint8_t CC_P  = 0xA;
+    static constexpr uint8_t CC_NP = 0xB;
     static constexpr uint8_t CC_L  = 0xC;
     static constexpr uint8_t CC_GE = 0xD;
     static constexpr uint8_t CC_LE = 0xE;
