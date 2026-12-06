@@ -178,6 +178,9 @@
     const items = [
       { title: "Язык: Структура и синтаксис блоков", sub: "language.html#structure", url: "language.html#structure" },
       { title: "Язык: Переменные, const и constexpr", sub: "language.html#variables", url: "language.html#variables" },
+      { title: "Язык: Строки, кавычки (\", ', ''', \"\"\", `, r, f)", sub: "language.html#strings-quotes", url: "language.html#strings-quotes" },
+      { title: "Язык: Числа и суффиксы (ms, s, KB, MB, GB)", sub: "language.html#numbers-suffixes", url: "language.html#numbers-suffixes" },
+      { title: "Язык: Скобки ({}, (), [], <>) и пунктуация", sub: "language.html#brackets-syntax", url: "language.html#brackets-syntax" },
       { title: "Язык: Dunder-переменные (__version__, __os__, __line__, ...)", sub: "language.html#dunder", url: "language.html#dunder" },
       { title: "Язык: Система типов и Union types", sub: "language.html#types", url: "language.html#types" },
       { title: "Язык: Операторы и потоки (?>>>, >>, ..=)", sub: "language.html#operators", url: "language.html#operators" },
@@ -407,16 +410,66 @@
     render();
   }
 
+  let scrollAnimId = 0;
+
+  function smoothScrollToY(targetY, durationMs) {
+    if (scrollAnimId) cancelAnimationFrame(scrollAnimId);
+    const startY = window.scrollY || window.pageYOffset || 0;
+    const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const destY = Math.min(Math.max(0, targetY), maxY);
+    const delta = destY - startY;
+    if (Math.abs(delta) < 2) {
+      window.scrollTo(0, destY);
+      return;
+    }
+    const startTime = performance.now();
+    const dur = durationMs || 460;
+
+    function step(now) {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / dur);
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const nextY = Math.round(startY + delta * ease);
+      try {
+        window.scrollTo({ top: nextY, behavior: "instant" });
+      } catch (err) {
+        window.scrollTo(0, nextY);
+      }
+      if (t < 1) {
+        scrollAnimId = requestAnimationFrame(step);
+      } else {
+        scrollAnimId = 0;
+      }
+    }
+    scrollAnimId = requestAnimationFrame(step);
+  }
+
   function focusAndHighlightTarget(id) {
     if (!id) return;
     const target = document.getElementById(id);
     if (!target) return;
-    target.scrollIntoView({ behavior: "smooth", block: "start" });
-    const flashEl = target.querySelector("h1, h2, h3, dt") || target;
+    const offset = window.innerWidth <= 1023 ? 52 : 16;
+    const rect = target.getBoundingClientRect();
+    const targetY = (window.scrollY || window.pageYOffset || 0) + rect.top - offset;
+    smoothScrollToY(targetY, 460);
+
+    const flashEl = target.matches("h1, h2, h3, h4, dt")
+      ? target
+      : (target.querySelector("h1, h2, h3, h4, dt") || target);
     flashEl.classList.remove("section-flash");
     void flashEl.offsetWidth;
     flashEl.classList.add("section-flash");
-    setTimeout(function () { flashEl.classList.remove("section-flash"); }, 2000);
+    if (flashEl !== target && target.matches("section, dl")) {
+      target.classList.remove("section-flash");
+      void target.offsetWidth;
+      target.classList.add("section-flash");
+      setTimeout(function () { target.classList.remove("section-flash"); }, 2500);
+    }
+    setTimeout(function () { flashEl.classList.remove("section-flash"); }, 2500);
+
+    document.querySelectorAll(".sphinxsidebar a").forEach(function (link) {
+      link.classList.toggle("active", link.getAttribute("href") === "#" + id);
+    });
   }
 
   function wireSmoothAnchorLinks(root) {

@@ -79,7 +79,13 @@
               <li><a href="#entry-points">Точки входа и блоки</a></li>
             </ul>
           </li>
-          <li><a href="#literals">2. Лексика и литералы</a></li>
+          <li><a href="#literals">2. Строки, кавычки, скобки и числа</a>
+            <ul>
+              <li><a href="#strings-quotes">Виды кавычек и строк</a></li>
+              <li><a href="#numbers-suffixes">Числа и суффиксы</a></li>
+              <li><a href="#brackets-syntax">Скобки и разделители</a></li>
+            </ul>
+          </li>
           <li><a href="#variables">3. Переменные и константы</a>
             <ul>
               <li><a href="#vars-globals">const, constexpr и .data</a></li>
@@ -159,15 +165,96 @@ func main() -> int {
           </section>
 
           <section id="literals">
-            <h2>2. Лексика, литералы и строки<a class="headerlink" href="#literals" title="Ссылка">¶</a></h2>
+            <h2>2. Строки, кавычки, числа и скобки<a class="headerlink" href="#literals" title="Ссылка">¶</a></h2>
+
+            <h3 id="strings-quotes">Виды кавычек и строковых литералов<a class="headerlink" href="#strings-quotes" title="Ссылка">¶</a></h3>
+            <p>В ULang++ строка (<code>string</code>) представляет собой неизменяемый срез байтов UTF-8 с 8-байтным заголовком длины и завершающим нулём в памяти (<code>[len: u64][bytes...][0]</code>). Лексер поддерживает несколько видов кавычек и префиксов:</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Синтаксис</th><th>Название</th><th>Обработка escape (<code>\</code>)</th><th>Многострочность / Назначение</th></tr></thead>
+                <tbody>
+                  <tr><td><code>"..."</code></td><td>Двойные кавычки</td><td>Да</td><td>Основной строковый литерал (переносы строк внутри допускаются)</td></tr>
+                  <tr><td><code>'...'</code></td><td>Одинарные кавычки</td><td>Да</td><td>Альтернативные кавычки (аналогичны <code>"..."</code>; удобно, когда внутри есть <code>"</code>)</td></tr>
+                  <tr><td><code>"""..."""</code> / <code>'''...'''</code></td><td>Тройные кавычки</td><td>Да</td><td>Многострочные текстовые блоки, SQL-запросы, шаблоны</td></tr>
+                  <tr><td><code>`...`</code></td><td>Обратные кавычки</td><td>Нет (сырая)</td><td>Сырая строка (backtick): все <code>\</code> передаются буквально</td></tr>
+                  <tr><td><code>r"..."</code> / <code>R'...'</code> / <code>r"""..."""</code></td><td>Сырая строка (префикс <code>r</code>/<code>R</code>)</td><td>Нет (сырая)</td><td>Сырые строки в обычных или тройных кавычках (регулярные выражения, пути Windows)</td></tr>
+                  <tr><td><code>f"..."</code> / <code>F'...'</code> / <code>f"""..."""</code></td><td>Форматированная строка (f-string)</td><td>Да</td><td>Интерполяция выражений <code>{expr}</code> внутрь строки</td></tr>
+                  <tr><td><code>rf"..."</code> / <code>fr"..."</code> (+ <code>"""</code>)</td><td>Сырая f-строка</td><td>Нет (сырая)</td><td>Интерполяция <code>{expr}</code> без обработки escape-последовательностей</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p><strong>Поддерживаемые escape-последовательности</strong> (в обычных и f-строках без префикса <code>r</code>):</p>
             <ul>
-              <li><strong>Целые числа (<code>int</code>):</strong> десятичные литералы (<code>0</code>, <code>42</code>, <code>1024</code>) и опциональные суффиксы ширины (<code>42i64</code>, <code>255u8</code>, <code>100i32</code>). Отрицательные числа записываются с унарным минусом (<code>-10</code>).</li>
-              <li><strong>Вещественные числа (<code>float</code>):</strong> числа с точкой (<code>3.1415</code>, <code>0.5</code>, <code>.5</code>) и суффиксы <code>f32</code>/<code>f64</code>.</li>
-              <li><strong>Обычные строки:</strong> в двойных кавычках <code>"text\n"</code>, поддерживают escape-последовательности <code>\n</code>, <code>\r</code>, <code>\t</code>, <code>\"</code>, <code>\\</code>.</li>
-              <li><strong>Многострочные и сырые строки:</strong> тройные кавычки <code>"""..."""</code> сохраняют переводы строк; обратные кавычки <code>`...`</code> не обрабатывают escape-символы (удобно для регулярных выражений <code>`\b\d+\b`</code> и Windows-путей).</li>
-              <li><strong>Строковая интерполяция (f-strings):</strong> <code>f"x = {x}, sum = {a + b}"</code> (поддерживается лексером/парсером; в качестве надёжной альтернативы всегда работает конкатенация <code>"x = " + string(x)</code>).</li>
-              <li><strong>Ключевые слова и алиасы:</strong> <code>func</code> / <code>fn</code>, <code>elif</code> / <code>else if</code>, <code>and</code>, <code>or</code>, <code>not</code>, <code>true</code>, <code>false</code>, <code>null</code>.</li>
+              <li><code>\n</code> — перевод строки (LF), <code>\r</code> — возврат каретки (CR), <code>\t</code> — табуляция;</li>
+              <li><code>\"</code> — двойная кавычка, <code>\'</code> — одинарная кавычка, <code>\\</code> — обратный слеш, <code>\$</code> — знак доллара;</li>
+              <li>любой другой символ после <code>\</code> сохраняется вместе с обратным слешем.</li>
             </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Примеры всех видов кавычек и строковых операций</div>
+              <div class="highlight"><pre data-lang="ulang">s1 := "Обычная строка\nВторая строка"
+s2 := 'Строка с "кавычками" внутри'
+s3 := """Многострочный
+текст"""
+path_win := r"C:\Users\Admin\Documents\config.ini"
+regex_pat := `\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`
+
+name := "ULang++"
+msg := f"Язык: {name}, длина={len(name)}"
+println(s1)
+println(s2 + " | " + s3)
+println(path_win + " | " + regex_pat)
+println(msg)</pre></div>
+            </div>
+
+            <h3 id="numbers-suffixes">Числовые литералы и суффиксы<a class="headerlink" href="#numbers-suffixes" title="Ссылка">¶</a></h3>
+            <ul>
+              <li><strong>Целые числа (<code>int</code>):</strong> десятичные числа (<code>0</code>, <code>42</code>, <code>1048576</code>; отрицательные через унарный <code>-</code>).</li>
+              <li><strong>Вещественные числа (<code>float</code>):</strong> числа с точкой (<code>3.1415</code>, <code>0.5</code>), а также краткая запись начиная с точки (<code>.5</code>, <code>.25</code>).</li>
+              <li><strong>Суффиксы единиц:</strong> лексер распознаёт числовые суффиксы времени (<code>ms</code>, <code>s</code>, <code>m</code>, <code>h</code> — например <code>500ms</code>, <code>10s</code>) и объёма памяти (<code>KB</code>, <code>MB</code>, <code>GB</code> в любом регистре — например <code>64KB</code>, <code>16MB</code>).</li>
+            </ul>
+
+            <h3 id="brackets-syntax">Все виды скобок и знаков пунктуации<a class="headerlink" href="#brackets-syntax" title="Ссылка">¶</a></h3>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Символ / пара</th><th>Где используется в ULang++</th><th>Важные правила и примеры</th></tr></thead>
+                <tbody>
+                  <tr>
+                    <td><code>{ ... }</code><br>Фигурные скобки</td>
+                    <td>1. Тела всех блоков кода.<br>2. Литералы словарей <code>map[K, V]</code>.<br>3. Вставки выражений в f-строках.</td>
+                    <td>Обязательны для тел <code>func</code>, <code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>, <code>if/elif/else</code>, <code>for</code>, <code>while</code>, <code>loop</code>, <code>match/case</code>, <code>try/catch/finally</code>.<br>Словарь: <code>m := {"host": "127.0.0.1", "port": 8080}</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>( ... )</code><br>Круглые скобки</td>
+                    <td>1. Приоритет и группировка выражений.<br>2. Объявление параметров и вызов функций/конструкторов.<br>3. Параметр исключения в <code>catch</code>.</td>
+                    <td>Вызов: <code>add(1, 2)</code>, <code>Vec2(10, 20)</code>.<br>Обработка ошибки: <code>catch (e: string)</code> или <code>catch (e)</code>.<br>Вокруг условия <code>if</code>/<code>while</code> круглые скобки не требуются.</td>
+                  </tr>
+                  <tr>
+                    <td><code>[ ... ]</code><br>Квадратные скобки</td>
+                    <td>1. Литералы списков <code>list[T]</code>.<br>2. Индексация списков, словарей, строк.<br>3. Параметры типов и дженерики.</td>
+                    <td>Список: <code>xs := [10, 20, 30]</code> (многоэлементные литералы записываются в одну строку).<br>Индекс: <code>xs[0]</code>, <code>m["key"]</code>.<br>Дженерики: <code>func id[T](x: T) -> T</code>, <code>list[int]</code>, <code>map[string, int]</code>, <code>Future[int]</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>&lt; &gt;</code><br>Угловые скобки</td>
+                    <td>Только сравнения, сдвиги и потоки.</td>
+                    <td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, сдвиги <code>&lt;&lt;</code> / <code>&gt;&gt;</code>, потоки <code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>.<br><strong>Для дженериков НЕ используются</strong> (вместо <code>&lt;T&gt;</code> в ULang++ пишется <code>[T]</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><code>:</code>, <code>:=</code>, <code>-&gt;</code></td>
+                    <td>Типы, объявления, возвращаемое значение.</td>
+                    <td><code>x: int = 5</code> (явный тип), <code>x := 5</code> (вывод типа), <code>func f() -> int</code> (возвращаемый тип).</td>
+                  </tr>
+                  <tr>
+                    <td><code>.</code>, <code>,</code>, <code>@</code>, <code>_</code></td>
+                    <td>Доступ к членам, разделитель, декораторы, discard.</td>
+                    <td><code>mod.fn()</code>, <code>obj.field</code>, <code>Color.Red</code>; декораторы <code>@deprecated</code>, <code>@version("1.0")</code>; отбрасывание <code>_ := xs[1]</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="admonition note">
+              <p class="admonition-title">Переносы строк и запрет точки с запятой</p>
+              <p>Каждая инструкция заканчивается переводом строки, точка с запятой <code>;</code> запрещена. Внутри списков <code>[...]</code> и словарей <code>{...}</code> избегайте лишних переводов строк с отступами, так как лексер отслеживает переводы строк как разделители инструкций.</p>
+            </div>
           </section>
 
           <section id="variables">

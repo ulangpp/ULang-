@@ -364,21 +364,21 @@ div.sphinxsidebar a.active {
 
 /* Smooth target highlight when jumping via sidebar or search */
 @keyframes targetFlashLight {
-  0%   { background-color: #fff3b0; }
-  70%  { background-color: #fff8d6; }
-  100% { background-color: transparent; }
+  0%   { background-color: #ffe875; box-shadow: -4px 0 0 #1c4e63; }
+  55%  { background-color: #fff3b0; box-shadow: -4px 0 0 #1c4e63; }
+  100% { background-color: transparent; box-shadow: none; }
 }
 @keyframes targetFlashDark {
-  0%   { background-color: #3d351b; }
-  70%  { background-color: #2e2a1a; }
-  100% { background-color: transparent; }
+  0%   { background-color: #5c4b14; box-shadow: -4px 0 0 #ffd343; }
+  55%  { background-color: #423714; box-shadow: -4px 0 0 #ffd343; }
+  100% { background-color: transparent; box-shadow: none; }
 }
 .section-flash {
-  animation: targetFlashLight 1.9s ease-out;
-  border-radius: 4px;
+  animation: targetFlashLight 2.4s ease-out !important;
+  border-radius: 3px;
 }
 [data-theme="dark"] .section-flash {
-  animation: targetFlashDark 1.9s ease-out;
+  animation: targetFlashDark 2.4s ease-out !important;
 }
 :target {
   scroll-margin-top: 16px;
