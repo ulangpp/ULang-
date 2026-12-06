@@ -796,6 +796,33 @@ void optimizeFunction(Function& fn) {
         if (!changed) break;
     }
 
+    // Thread trivial unconditional-jump forwarding blocks (except entry block 0).
+    if (fn.blocks.size() > 1) {
+        std::unordered_set<Block*> isFwd;
+        for (size_t bi = 1; bi < fn.blocks.size(); ++bi) {
+            Block* b = fn.blocks[bi].get();
+            if (b->instructions.size() == 1 && b->instructions[0]->op == Op::Jmp &&
+                b->instructions[0]->target && b->instructions[0]->target != b) {
+                isFwd.insert(b);
+            }
+        }
+        if (!isFwd.empty()) {
+            auto follow = [&](Block* tgt) -> Block* {
+                Block* cur = tgt;
+                for (size_t hops = 0; hops < fn.blocks.size() && cur && isFwd.count(cur); ++hops) {
+                    cur = cur->instructions[0]->target;
+                }
+                return cur;
+            };
+            for (const auto& b : fn.blocks) {
+                for (const auto& inst : b->instructions) {
+                    if (inst->target) inst->target = follow(inst->target);
+                    if (inst->elseTgt) inst->elseTgt = follow(inst->elseTgt);
+                }
+            }
+        }
+    }
+
     removeUnreachableBlocks(fn);
 
     // Local Common Subexpression Elimination (CSE) within each basic block.
