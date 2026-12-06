@@ -75,6 +75,11 @@ bool inferTypeParams(const TypePtr& paramT, const TypePtr& argT,
             return inferTypeParams(pl->elem(), al->elem(), tpNames, inferred);
         }
     }
+    if (auto pfut = std::dynamic_pointer_cast<FutureType>(paramT)) {
+        if (auto afut = std::dynamic_pointer_cast<FutureType>(argT)) {
+            return inferTypeParams(pfut->elem(), afut->elem(), tpNames, inferred);
+        }
+    }
     if (auto pm = std::dynamic_pointer_cast<MapType>(paramT)) {
         if (auto am = std::dynamic_pointer_cast<MapType>(argT)) {
             return inferTypeParams(pm->key(), am->key(), tpNames, inferred) &&
@@ -471,6 +476,7 @@ TypePtr Checker::funcSig(const std::shared_ptr<ast::FuncDeclaration>& fn, const 
     }
     auto f = std::make_shared<FuncType>();
     f->typeParams = fn->typeParams;
+    f->isAsync = fn->isAsync;
     f->ret = fn->returnType ? resolve(fn->returnType, &tpMap) : getVoid();
     for (const auto& p : fn->params) {
         Param param;
@@ -1015,11 +1021,26 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         return evalStructInstantiation(si, sc);
     }
     if (auto aw = std::dynamic_pointer_cast<ast::AwaitExpression>(e)) {
-        if (!inAsyncFunc_) {
-            addError(aw->token, "await can only be used inside async functions",
+        if (!inAsyncFunc_ && fn_ != nullptr) {
+            addError(aw->token, "await can only be used inside async functions or at top level",
                      "mark the function as 'async'");
         }
-        return expr(aw->expression, sc);
+        auto innerT = expr(aw->expression, sc);
+        if (auto fut = std::dynamic_pointer_cast<FutureType>(innerT)) {
+            return fut->elem() ? fut->elem() : getVoid();
+        }
+        if (isEscapeHatch(innerT)) {
+            return getAny();
+        }
+        if (innerT == getVoid() || innerT == getNull()) {
+            return innerT;
+        }
+        if (auto st = std::dynamic_pointer_cast<StructType>(innerT)) {
+            if (st->name == "Task") return getInt();
+        }
+        addError(aw->token, "await requires a Future[T] or Task, got " + innerT->toString(),
+                 "await an async function call or Future");
+        return innerT;
     }
     if (auto to = std::dynamic_pointer_cast<ast::TimeoutExpression>(e)) {
         if (to->duration) {
@@ -1328,6 +1349,21 @@ TypePtr Checker::evalIndex(const std::shared_ptr<ast::IndexExpression>& idx, con
         }
         return getInt();
     }
+    if (auto fut = std::dynamic_pointer_cast<FutureType>(lt)) {
+        if (dot->field == "is_done" || dot->field == "is_cancelled" || dot->field == "cancel") {
+            auto ft = std::make_shared<FuncType>();
+            ft->ret = getBool();
+            return ft;
+        }
+        if (dot->field == "await") {
+            auto ft = std::make_shared<FuncType>();
+            ft->ret = fut->elem() ? fut->elem() : getVoid();
+            return ft;
+        }
+        addError(dot->token, "Future has no member \"" + dot->field + "\"",
+                 "available methods: is_done(), cancel(), is_cancelled(), await()");
+        return getInvalid();
+    }
     if (isEscapeHatch(lt)) return getJSON();
     addError(idx->token, "type '" + lt->toString() + "' does not support indexing",
              "index a list, map, string, or blob");
@@ -1379,6 +1415,21 @@ TypePtr Checker::evalDot(const std::shared_ptr<ast::DotExpression>& dot, const s
                 return lookupStructMember(s);
             }
         }
+    }
+    if (auto fut = std::dynamic_pointer_cast<FutureType>(lt)) {
+        if (dot->field == "is_done" || dot->field == "is_cancelled" || dot->field == "cancel") {
+            auto ft = std::make_shared<FuncType>();
+            ft->ret = getBool();
+            return ft;
+        }
+        if (dot->field == "await") {
+            auto ft = std::make_shared<FuncType>();
+            ft->ret = fut->elem() ? fut->elem() : getVoid();
+            return ft;
+        }
+        addError(dot->token, "Future has no member \"" + dot->field + "\"",
+                 "available methods: is_done(), cancel(), is_cancelled(), await()");
+        return getInvalid();
     }
     if (isEscapeHatch(lt)) return getJSON();
     addError(dot->token, "type \"" + lt->toString() + "\" has no member \"" + dot->field + "\"",
@@ -1518,6 +1569,7 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
 
         TypePtr retT = f->ret ? f->ret : getVoid();
         if (!tpNames.empty()) retT = substitute(retT, inferred);
+        if (f->isAsync) retT = std::make_shared<FutureType>(retT);
         return {ok, retT};
     };
 

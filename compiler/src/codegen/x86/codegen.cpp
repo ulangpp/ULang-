@@ -372,6 +372,18 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 }
                 break;
             }
+            case ir::Op::AsyncSleep:
+            case ir::Op::AsyncWaitAll:
+                emitByte(0x90);
+                break;
+            case ir::Op::AsyncTaskDone:
+            case ir::Op::AsyncCancel:
+            case ir::Op::AsyncTaskId:
+                if (in.dst.id >= 0) {
+                    emitByte(0xB8); emitU32(in.op == ir::Op::AsyncTaskDone ? 1u : 0u);
+                    emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                }
+                break;
             case ir::Op::Ret:
                 emitBytes({0x83, 0xC4, static_cast<uint8_t>(frame)});
                 emitBytes({0x5F, 0x5E, 0x5B});

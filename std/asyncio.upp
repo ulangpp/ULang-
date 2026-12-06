@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/asyncio.upp - Real Async Task Runner over OS Threads & Event Loops
+// std/asyncio.upp - Cooperative Async Fiber Runtime, Channels, Mutexes & Thread Offloading
 
 use std.threading
 use std.time
@@ -18,6 +18,18 @@ struct EventLoop {
     task_count: int
 }
 
+struct AsyncChannel {
+    buf: list[int]
+    head: int
+    cap: int
+    closed: bool
+}
+
+struct AsyncMutex {
+    locked: bool
+    owner: int
+}
+
 g_aio_inited := 0
 g_aio_tasks: list[Task] = []
 g_aio_next_id := 1
@@ -31,6 +43,131 @@ func aio_ensure() {
     }
 }
 
+pub func yield_now() {
+    __async_yield()
+}
+
+pub func sleep_ms(ms: int) {
+    __async_sleep_ms(ms)
+}
+
+pub func sleep(ms: int) {
+    __async_sleep_ms(ms)
+}
+
+pub func spawn(entry_fn: any, arg: int) -> Future[int] {
+    return __async_spawn(entry_fn, arg)
+}
+
+pub func await_task(t: any) -> int {
+    return __async_await(t)
+}
+
+pub func wait_all() {
+    __async_wait_all()
+}
+
+pub func is_done(t: any) -> bool {
+    return __async_is_done(t)
+}
+
+pub func cancel(t: any) -> bool {
+    return __async_cancel(t)
+}
+
+pub func current_task_id() -> int {
+    return __async_task_id()
+}
+
+pub func gather(tasks: list[any]) -> list[any] {
+    results: list[any] = []
+    for i in 0..len(tasks) {
+        val := __async_await(tasks[i])
+        push(results, val)
+    }
+    return results
+}
+
+pub func to_thread(entry_fn: any, arg: int) -> int {
+    th := threading.spawn(entry_fn, arg)
+    while not threading.is_finished(th) {
+        __async_sleep_ms(1)
+    }
+    return threading.join_thread(th)
+}
+
+pub func new_channel(cap: int) -> AsyncChannel {
+    empty: list[int] = []
+    return AsyncChannel(empty, 0, cap, false)
+}
+
+pub func send(ch: AsyncChannel, val: int) -> bool {
+    if ch.closed {
+        return false
+    }
+    if ch.cap > 0 {
+        while (len(ch.buf) - ch.head) >= ch.cap and not ch.closed {
+            __async_yield()
+        }
+        if ch.closed {
+            return false
+        }
+    }
+    push(ch.buf, val)
+    return true
+}
+
+pub func recv(ch: AsyncChannel) -> int {
+    while ch.head >= len(ch.buf) and not ch.closed {
+        __async_yield()
+    }
+    if ch.head >= len(ch.buf) {
+        return -1
+    }
+    val := ch.buf[ch.head]
+    ch.head = ch.head + 1
+    if ch.head > 64 and ch.head * 2 >= len(ch.buf) {
+        compacted: list[int] = []
+        for i in ch.head..len(ch.buf) {
+            push(compacted, ch.buf[i])
+        }
+        ch.buf = compacted
+        ch.head = 0
+    }
+    return val
+}
+
+pub func try_recv(ch: AsyncChannel) -> int {
+    if ch.head >= len(ch.buf) {
+        return -1
+    }
+    val := ch.buf[ch.head]
+    ch.head = ch.head + 1
+    return val
+}
+
+pub func close_channel(ch: AsyncChannel) {
+    ch.closed = true
+}
+
+pub func new_mutex() -> AsyncMutex {
+    return AsyncMutex(false, 0)
+}
+
+pub func lock(m: AsyncMutex) {
+    while m.locked {
+        __async_yield()
+    }
+    m.locked = true
+    m.owner = __async_task_id()
+}
+
+pub func unlock(m: AsyncMutex) {
+    m.locked = false
+    m.owner = 0
+}
+
+// Legacy Task / EventLoop / OS-thread compatibility API
 pub func new_event_loop() -> EventLoop {
     aio_ensure()
     return EventLoop(false, 0)
@@ -64,34 +201,15 @@ pub func complete_task(id: int, val: int) {
     }
 }
 
-pub func sleep_ms(ms: int) {
-    time.sleep_ms(ms)
-}
-
-pub func gather(tasks: list[int]) -> bool {
-    aio_ensure()
-    for i in 0..len(tasks) {
-        tid := tasks[i]
-        for j in 0..len(g_aio_tasks) {
-            if g_aio_tasks[j].id == tid and not g_aio_tasks[j].done {
-                if g_aio_tasks[j].thread_handle != 0 {
-                    th := Thread(tid, true, g_aio_tasks[j].thread_handle)
-                    g_aio_tasks[j].result = threading.join_thread(th)
-                    g_aio_tasks[j].thread_handle = 0
-                }
-                g_aio_tasks[j].done = true
-            }
-        }
-    }
-    return true
-}
-
 pub func run_until_complete(t: Task) -> int {
     if t.done {
         return t.result
     }
     if t.thread_handle != 0 {
         th := Thread(t.id, true, t.thread_handle)
+        while not threading.is_finished(th) {
+            __async_sleep_ms(1)
+        }
         t.result = threading.join_thread(th)
         t.thread_handle = 0
     }

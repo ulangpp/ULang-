@@ -170,6 +170,9 @@ TypePtr substitute(const TypePtr& t, const std::unordered_map<std::string, TypeP
     if (auto lt = std::dynamic_pointer_cast<ListType>(t)) {
         return std::make_shared<ListType>(substitute(lt->elem(), subst));
     }
+    if (auto ft2 = std::dynamic_pointer_cast<FutureType>(t)) {
+        return std::make_shared<FutureType>(substitute(ft2->elem(), subst));
+    }
     if (auto mt = std::dynamic_pointer_cast<MapType>(t)) {
         return std::make_shared<MapType>(substitute(mt->key(), subst), substitute(mt->val(), subst));
     }
@@ -205,6 +208,12 @@ bool equal(const TypePtr& a, const TypePtr& b) {
     if (auto la = std::dynamic_pointer_cast<ListType>(a)) {
         if (auto lb = std::dynamic_pointer_cast<ListType>(b)) {
             return equal(la->elem(), lb->elem());
+        }
+        return false;
+    }
+    if (auto fa2 = std::dynamic_pointer_cast<FutureType>(a)) {
+        if (auto fb2 = std::dynamic_pointer_cast<FutureType>(b)) {
+            return equal(fa2->elem(), fb2->elem());
         }
         return false;
     }
@@ -293,6 +302,12 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
         if (auto sl = std::dynamic_pointer_cast<ListType>(src)) {
             if (dl->elem() == getAny() || dl->elem() == getJSON()) return true;
             return assignable(dl->elem(), sl->elem());
+        }
+    }
+    if (auto df = std::dynamic_pointer_cast<FutureType>(dst)) {
+        if (auto sf = std::dynamic_pointer_cast<FutureType>(src)) {
+            if (df->elem() == getAny() || df->elem() == getJSON()) return true;
+            return assignable(df->elem(), sf->elem());
         }
     }
     if (auto dm = std::dynamic_pointer_cast<MapType>(dst)) {
@@ -453,6 +468,10 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
     if (s.size() > 5 && s.rfind("list[", 0) == 0 && s.back() == ']') {
         auto inner = s.substr(5, s.size() - 6);
         return std::make_shared<ListType>(parseType(inner, localTypes));
+    }
+    if (s.size() > 7 && s.rfind("Future[", 0) == 0 && s.back() == ']') {
+        auto inner = s.substr(7, s.size() - 8);
+        return std::make_shared<FutureType>(parseType(inner, localTypes));
     }
     if (s.size() > 4 && s.rfind("map[", 0) == 0 && s.back() == ']') {
         auto inner = s.substr(4, s.size() - 5);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "link/pe/pe_writer.h"
+#include "link/async_helpers.h"
 #include "link/heap_helpers.h"
 #include "link/x64_helpers.h"
 #include <fstream>
@@ -637,36 +638,6 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
-    // 10. Async runtime stubs (TODO: integrate with runtime/ for full implementation)
-    // ulang_async_spawn(func_ptr in RCX) -> RAX (task id, stub for now)
-    uint32_t asyncSpawnOff = static_cast<uint32_t>(text.size());
-    std::vector<uint8_t> asyncSpawnBytes = {
-        0x48, 0x89, 0xC8,  // mov rax, rcx (just return the function pointer as task id for now)
-        0xC3              // ret
-    };
-    text.insert(text.end(), asyncSpawnBytes.begin(), asyncSpawnBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // ulang_async_yield() (stub for now)
-    uint32_t asyncYieldOff = static_cast<uint32_t>(text.size());
-    std::vector<uint8_t> asyncYieldBytes = {
-        0xC3  // ret (do nothing for now)
-    };
-    text.insert(text.end(), asyncYieldBytes.begin(), asyncYieldBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // ulang_async_wait(task_id in RCX) -> RAX (stub for now)
-    uint32_t asyncWaitOff = static_cast<uint32_t>(text.size());
-    std::vector<uint8_t> asyncWaitBytes = {
-        0x48, 0x89, 0xC8,  // mov rax, rcx (just return the task id for now)
-        0xC3              // ret
-    };
-    text.insert(text.end(), asyncWaitBytes.begin(), asyncWaitBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
     // 11. File I/O & CLI arguments (Windows KERNEL32)
     x64::X64Asm a(text, textRVA);
     auto emitHelperPrologue = [&]() {
@@ -1228,6 +1199,41 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     a.patchRel32(seDone, a.pos());
     emitHelperEpilogue();
 
+    // 12. Native Async Fiber Scheduler Runtime
+    uint32_t errValRVA = 0, errFlagRVA = 0, errTypeRVA = 0;
+    bool foundErrVal = false, foundErrFlag = false, foundErrType = false;
+    if (hasData) {
+        for (uint32_t gi = 0; gi < art.globals.size(); ++gi) {
+            if (art.globals[gi].name == "__ulang_error") { errValRVA = dataRVA + gi * 8; foundErrVal = true; }
+            else if (art.globals[gi].name == "__ulang_error_flag") { errFlagRVA = dataRVA + gi * 8; foundErrFlag = true; }
+            else if (art.globals[gi].name == "__ulang_error_type") { errTypeRVA = dataRVA + gi * 8; foundErrType = true; }
+        }
+    }
+    uint32_t schedSlotsRVA = bssRVA + 32;
+    AsyncHelperConfig asyncCfg;
+    asyncCfg.isWin64 = true;
+    asyncCfg.allocOff = allocOff;
+    asyncCfg.mmapAnonOff = mmapAnonOff;
+    asyncCfg.munmapOff = munmapOff;
+    asyncCfg.timeMsOff = timeMsOff;
+    asyncCfg.sleepMsOff = sleepMsOff;
+    asyncCfg.hasErrSlots = (foundErrVal && foundErrFlag && foundErrType);
+    asyncCfg.loadSchedSlot = [schedSlotsRVA](x64::X64Asm& asmObj, uint8_t reg, int idx) {
+        asmObj.movLoadRip(reg, schedSlotsRVA + static_cast<uint32_t>(idx * 8));
+    };
+    asyncCfg.storeSchedSlot = [schedSlotsRVA](x64::X64Asm& asmObj, int idx, uint8_t reg) {
+        asmObj.movStoreRip(schedSlotsRVA + static_cast<uint32_t>(idx * 8), reg);
+    };
+    asyncCfg.loadErrSlot = [errValRVA, errFlagRVA, errTypeRVA](x64::X64Asm& asmObj, uint8_t reg, int idx) {
+        uint32_t rva = (idx == 0) ? errValRVA : ((idx == 1) ? errFlagRVA : errTypeRVA);
+        asmObj.movLoadRip(reg, rva);
+    };
+    asyncCfg.storeErrSlot = [errValRVA, errFlagRVA, errTypeRVA](x64::X64Asm& asmObj, int idx, uint8_t reg) {
+        uint32_t rva = (idx == 0) ? errValRVA : ((idx == 1) ? errFlagRVA : errTypeRVA);
+        asmObj.movStoreRip(rva, reg);
+    };
+    AsyncRuntimeOffsets asyncOff = emitAsyncRuntimeHelpers(a, asyncCfg);
+
     while (text.size() % 16 != 0) text.push_back(0x90);
 
     // 7. User code
@@ -1258,9 +1264,15 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
         else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;
         else if (fix.funcName == "ulang_write_file") targetHelper = writeFileOff;
-        else if (fix.funcName == "ulang_async_spawn") targetHelper = asyncSpawnOff;
-        else if (fix.funcName == "ulang_async_yield") targetHelper = asyncYieldOff;
-        else if (fix.funcName == "ulang_async_wait") targetHelper = asyncWaitOff;
+        else if (fix.funcName == "ulang_async_spawn") targetHelper = asyncOff.spawnOff;
+        else if (fix.funcName == "ulang_async_yield") targetHelper = asyncOff.yieldOff;
+        else if (fix.funcName == "ulang_async_wait") targetHelper = asyncOff.waitOff;
+        else if (fix.funcName == "ulang_async_wait_all") targetHelper = asyncOff.waitAllOff;
+        else if (fix.funcName == "ulang_async_get_result") targetHelper = asyncOff.getResultOff;
+        else if (fix.funcName == "ulang_async_sleep") targetHelper = asyncOff.sleepOff;
+        else if (fix.funcName == "ulang_async_is_done") targetHelper = asyncOff.isDoneOff;
+        else if (fix.funcName == "ulang_async_cancel") targetHelper = asyncOff.cancelOff;
+        else if (fix.funcName == "ulang_async_task_id") targetHelper = asyncOff.taskIdOff;
         else if (fix.funcName == "ulang_append_file") targetHelper = appendFileOff;
         else if (fix.funcName == "ulang_get_args") targetHelper = getArgsOff;
         else if (fix.funcName == "ulang_time_ms") targetHelper = timeMsOff;

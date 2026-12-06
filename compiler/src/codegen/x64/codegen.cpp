@@ -1625,37 +1625,119 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::AsyncSpawn: {
-                // AsyncSpawn calls ulang_async_spawn with function pointer
-                emitLoadVReg(RDI, inst->dst.id); // function pointer in RDI
-                emitBytes({0x48, 0x8D, 0x0D}); // lea rcx, [rip+disp32] (function name)
-                size_t patch = codeLen();
-                emitUint32(0);
-                funcCalls_.push_back({inst->callName, patch, patch + 4});
-                emitBytes({0x48, 0x89, 0xC7}); // mov rdi, rcx
-                emitBytes({0xE8}); // call ulang_async_spawn
-                size_t callPatch = codeLen();
-                emitUint32(0);
-                funcCalls_.push_back({"ulang_async_spawn", callPatch, callPatch + 4});
+                if (!inst->callName.empty()) {
+                    int32_t callAlloc = prepareCallArgs({});
+                    if (inst->src1.id >= 0) {
+                        emitLoadVReg(abi_ == ABI::Win64 ? RDX : RSI, inst->src1.id);
+                    } else {
+                        if (abi_ == ABI::Win64) emitBytes({0x48, 0x31, 0xD2}); // xor rdx, rdx
+                        else emitBytes({0x48, 0x31, 0xF6});                    // xor rsi, rsi
+                    }
+                    if (abi_ == ABI::Win64) {
+                        emitBytes({0x48, 0x8D, 0x0D}); // lea rcx, [rip+disp32]
+                    } else {
+                        emitBytes({0x48, 0x8D, 0x3D}); // lea rdi, [rip+disp32]
+                    }
+                    size_t fnPatch = codeLen();
+                    emitUint32(0);
+                    funcCalls_.push_back({inst->callName, fnPatch, fnPatch + 4});
+                    emitByte(0xE8);
+                    size_t callPatch = codeLen();
+                    emitUint32(0);
+                    funcCalls_.push_back({"ulang_async_spawn", callPatch, callPatch + 4});
+                    cleanupCallStack(callAlloc);
+                } else {
+                    std::vector<ir::VReg> spArgs;
+                    spArgs.push_back(inst->src2);
+                    if (inst->src1.id >= 0) {
+                        spArgs.push_back(inst->src1);
+                    }
+                    int32_t callAlloc = prepareCallArgs(spArgs);
+                    if (inst->src1.id < 0) {
+                        if (abi_ == ABI::Win64) emitBytes({0x48, 0x31, 0xD2});
+                        else emitBytes({0x48, 0x31, 0xF6});
+                    }
+                    emitByte(0xE8);
+                    size_t callPatch = codeLen();
+                    emitUint32(0);
+                    funcCalls_.push_back({"ulang_async_spawn", callPatch, callPatch + 4});
+                    cleanupCallStack(callAlloc);
+                }
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
                     emitStoreVReg(inst->dst.id, RAX);
                 }
                 break;
             }
             case ir::Op::AsyncYield: {
-                // AsyncYield calls ulang_async_yield
-                emitBytes({0xE8}); // call ulang_async_yield
+                int32_t callAlloc = prepareCallArgs({});
+                emitByte(0xE8);
                 size_t callPatch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({"ulang_async_yield", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
                 break;
             }
             case ir::Op::AsyncAwait: {
-                // AsyncAwait calls ulang_async_wait
-                emitLoadVReg(RDI, inst->src1.id); // task id in RDI
-                emitBytes({0xE8}); // call ulang_async_wait
+                int32_t callAlloc = prepareCallArgs({inst->src1});
+                emitByte(0xE8);
                 size_t callPatch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({"ulang_async_wait", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitStoreVReg(inst->dst.id, RAX);
+                }
+                break;
+            }
+            case ir::Op::AsyncSleep: {
+                int32_t callAlloc = prepareCallArgs({inst->src1});
+                emitByte(0xE8);
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_sleep", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
+                break;
+            }
+            case ir::Op::AsyncWaitAll: {
+                int32_t callAlloc = prepareCallArgs({});
+                emitByte(0xE8);
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_wait_all", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
+                break;
+            }
+            case ir::Op::AsyncTaskDone: {
+                int32_t callAlloc = prepareCallArgs({inst->src1});
+                emitByte(0xE8);
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_is_done", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitStoreVReg(inst->dst.id, RAX);
+                }
+                break;
+            }
+            case ir::Op::AsyncCancel: {
+                int32_t callAlloc = prepareCallArgs({inst->src1});
+                emitByte(0xE8);
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_cancel", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitStoreVReg(inst->dst.id, RAX);
+                }
+                break;
+            }
+            case ir::Op::AsyncTaskId: {
+                int32_t callAlloc = prepareCallArgs({});
+                emitByte(0xE8);
+                size_t callPatch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_async_task_id", callPatch, callPatch + 4});
+                cleanupCallStack(callAlloc);
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
                     emitStoreVReg(inst->dst.id, RAX);
                 }

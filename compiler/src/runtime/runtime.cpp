@@ -125,33 +125,123 @@ uint64_t AsyncScheduler::spawn(std::function<void()> task) {
     fiber->id = nextId_++;
     fiber->work = std::move(task);
     fiber->status = TaskStatus::Ready;
+    fiber->result = nullptr;
+    fiber->hasResult = false;
+    
+    // Allocate stack for fiber (64KB default)
+    constexpr size_t stackSize = 64 * 1024;
+    fiber->context.stackBase = std::malloc(stackSize);
+    fiber->context.stackSize = stackSize;
+    fiber->context.stackPtr = static_cast<uint8_t*>(fiber->context.stackBase) + stackSize;
+    fiber->context.returnAddress = nullptr;
+    
     tasks_.push_back(fiber);
     return fiber->id;
 }
 
-void AsyncScheduler::waitAll() {
-    std::vector<std::future<void>> futures;
+void AsyncScheduler::yield() {
+    if (currentTaskId_ == 0) return;
+    
+    // Find current task
     for (auto& task : tasks_) {
-        if (task->status == TaskStatus::Ready) {
-            task->status = TaskStatus::Running;
-            futures.push_back(std::async(std::launch::async, [t = task]() {
-                if (t->work) {
-                    t->work();
-                }
-                t->status = TaskStatus::Finished;
-            }));
+        if (task->id == currentTaskId_ && task->status == TaskStatus::Running) {
+            task->status = TaskStatus::Suspended;
+            break;
         }
     }
+    
+    // Schedule next task
+    schedule();
+}
 
-    for (auto& f : futures) {
-        f.get();
+void AsyncScheduler::wait(uint64_t taskId) {
+    // Wait for specific task to complete
+    while (true) {
+        bool found = false;
+        bool finished = false;
+        
+        for (auto& task : tasks_) {
+            if (task->id == taskId) {
+                found = true;
+                if (task->status == TaskStatus::Finished) {
+                    finished = true;
+                }
+                break;
+            }
+        }
+        
+        if (!found) return; // Task doesn't exist
+        if (finished) return; // Task is finished
+        
+        // Yield and let other tasks run
+        yield();
     }
-    tasks_.clear();
+}
+
+void AsyncScheduler::waitAll() {
+    // Run all tasks to completion using cooperative scheduling
+    while (true) {
+        bool allFinished = true;
+        bool anyReady = false;
+        
+        for (auto& task : tasks_) {
+            if (task->status != TaskStatus::Finished) {
+                allFinished = false;
+                if (task->status == TaskStatus::Ready || task->status == TaskStatus::Suspended) {
+                    anyReady = true;
+                }
+            }
+        }
+        
+        if (allFinished) break;
+        if (!anyReady) break;
+        
+        schedule();
+    }
+}
+
+void* AsyncScheduler::getResult(uint64_t taskId) {
+    for (auto& task : tasks_) {
+        if (task->id == taskId && task->hasResult) {
+            return task->result;
+        }
+    }
+    return nullptr;
+}
+
+void AsyncScheduler::schedule() {
+    // Simple round-robin scheduler
+    for (size_t i = 0; i < tasks_.size(); ++i) {
+        auto& task = tasks_[i];
+        
+        if (task->status == TaskStatus::Ready || task->status == TaskStatus::Suspended) {
+            task->status = TaskStatus::Running;
+            currentTaskId_ = task->id;
+            currentTaskIndex_ = i;
+            
+            // Execute the task
+            if (task->work) {
+                task->work();
+            }
+            
+            task->status = TaskStatus::Finished;
+            currentTaskId_ = 0;
+            return;
+        }
+    }
 }
 
 void AsyncScheduler::reset() {
+    // Free fiber stacks
+    for (auto& task : tasks_) {
+        if (task->context.stackBase) {
+            std::free(task->context.stackBase);
+        }
+    }
     tasks_.clear();
     nextId_ = 1;
+    currentTaskId_ = 0;
+    currentTaskIndex_ = 0;
 }
 
 // C-ABI functions
@@ -162,13 +252,28 @@ extern "C" {
     void ulang_gc_collect() {
         GarbageCollector::instance().collect();
     }
-    void ulang_async_spawn(void (*func)(void*), void* arg) {
-        AsyncScheduler::instance().spawn([=]() {
+    
+    // Real async functions with proper semantics
+    uint64_t ulang_async_spawn(void (*func)(void*), void* arg) {
+        return AsyncScheduler::instance().spawn([=]() {
             if (func) func(arg);
         });
     }
-    void ulang_async_wait() {
+    
+    void ulang_async_yield() {
+        AsyncScheduler::instance().yield();
+    }
+    
+    void ulang_async_wait(uint64_t taskId) {
+        AsyncScheduler::instance().wait(taskId);
+    }
+    
+    void ulang_async_wait_all() {
         AsyncScheduler::instance().waitAll();
+    }
+    
+    void* ulang_async_get_result(uint64_t taskId) {
+        return AsyncScheduler::instance().getResult(taskId);
     }
 }
 

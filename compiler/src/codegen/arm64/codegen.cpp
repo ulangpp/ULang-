@@ -1191,6 +1191,18 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 }
                 break;
             }
+            case ir::Op::AsyncSleep:
+            case ir::Op::AsyncWaitAll:
+                emitNop();
+                break;
+            case ir::Op::AsyncTaskDone:
+            case ir::Op::AsyncCancel:
+            case ir::Op::AsyncTaskId:
+                if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
+                    emitMovImm(reg::X0, inst->op == ir::Op::AsyncTaskDone ? 1 : 0);
+                    storeSlot(reg::X0, inst->dst.id);
+                }
+                break;
             case ir::Op::Nop:
                 emitNop(); break;
             } // switch

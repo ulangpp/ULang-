@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "link/elf/elf_writer.h"
+#include "link/async_helpers.h"
 #include "link/heap_helpers.h"
 #include "link/x64_helpers.h"
 #include <algorithm>
@@ -258,12 +259,13 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
 
     const uint32_t dataFileOff = alignUp(static_cast<uint32_t>(0x2000 + rodata.size()), 0x1000u);
     const uint64_t dataBase = elfBaseAddr + dataFileOff;
-    // Four hidden slots at the end: bump pointer, free-list head, argc, argv.
+    // Eight hidden slots at the end: bump pointer, free-list head, argc, argv, 4 async sched slots.
     const uint64_t heapSlotVa = dataBase + art.globals.size() * 8;
     const uint64_t freeSlotVa = heapSlotVa + 8;
     const uint64_t argcSlotVa = freeSlotVa + 8;
     const uint64_t argvSlotVa = argcSlotVa + 8;
-    const uint64_t dataSize = (art.globals.size() + 4) * 8;
+    const uint64_t schedSlotBaseVa = argvSlotVa + 8;
+    const uint64_t dataSize = (art.globals.size() + 8) * 8;
 
     std::vector<uint8_t> text;
 
@@ -390,36 +392,6 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         0x48, 0x83, 0xC4, 0x28, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3
     };
     text.insert(text.end(), intToStrBytes.begin(), intToStrBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // 10. Async runtime stubs (TODO: integrate with runtime/ for full implementation)
-    // ulang_async_spawn(func_ptr in RDI) -> RAX (task id, stub for now)
-    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncSpawnOff
-    std::vector<uint8_t> asyncSpawnBytes = {
-        0x48, 0x89, 0xF8,  // mov rax, rdi (just return the function pointer as task id for now)
-        0xC3              // ret
-    };
-    text.insert(text.end(), asyncSpawnBytes.begin(), asyncSpawnBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // ulang_async_yield() (stub for now)
-    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncYieldOff
-    std::vector<uint8_t> asyncYieldBytes = {
-        0xC3  // ret (do nothing for now)
-    };
-    text.insert(text.end(), asyncYieldBytes.begin(), asyncYieldBytes.end());
-
-    while (text.size() % 16 != 0) text.push_back(0x90);
-
-    // ulang_async_wait(task_id in RDI) -> RAX (stub for now)
-    (void)static_cast<uint32_t>(text.size()); // Placeholder for asyncWaitOff
-    std::vector<uint8_t> asyncWaitBytes = {
-        0x48, 0x89, 0xF8,  // mov rax, rdi (just return the task id for now)
-        0xC3              // ret
-    };
-    text.insert(text.end(), asyncWaitBytes.begin(), asyncWaitBytes.end());
 
     while (text.size() % 16 != 0) text.push_back(0x90);
 
@@ -853,6 +825,46 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     a.ret();
     uint32_t setenvOff = dlopenOff;
 
+    uint64_t sErrValVa = 0, sErrFlagVa = 0, sErrTypeVa = 0;
+    bool sHasVal = false, sHasFlag = false, sHasType = false;
+    for (size_t gi = 0; gi < art.globals.size(); ++gi) {
+        if (art.globals[gi].name == "__ulang_error") { sErrValVa = dataBase + gi * 8; sHasVal = true; }
+        else if (art.globals[gi].name == "__ulang_error_flag") { sErrFlagVa = dataBase + gi * 8; sHasFlag = true; }
+        else if (art.globals[gi].name == "__ulang_error_type") { sErrTypeVa = dataBase + gi * 8; sHasType = true; }
+    }
+    auto staticMovRip = [&](uint8_t opcode, uint8_t reg, uint64_t va) {
+        a.e8(a.rexByte(true, reg, 0, 0));
+        a.e8(opcode);
+        a.e8(static_cast<uint8_t>(0x05 | ((reg & 7) << 3)));
+        size_t p = a.pos();
+        a.e32(0);
+        int32_t d = static_cast<int32_t>(static_cast<int64_t>(va) - static_cast<int64_t>(textBase + p + 4));
+        std::memcpy(&text[p], &d, 4);
+    };
+    AsyncHelperConfig staticAsyncCfg;
+    staticAsyncCfg.isWin64 = false;
+    staticAsyncCfg.allocOff = allocOff;
+    staticAsyncCfg.mmapAnonOff = mmapAnonOff;
+    staticAsyncCfg.munmapOff = munmapOff;
+    staticAsyncCfg.timeMsOff = timeMsOff;
+    staticAsyncCfg.sleepMsOff = sleepMsOff;
+    staticAsyncCfg.hasErrSlots = (sHasVal && sHasFlag && sHasType);
+    staticAsyncCfg.loadSchedSlot = [schedSlotBaseVa, &staticMovRip](x64::X64Asm&, uint8_t reg, int idx) {
+        staticMovRip(0x8B, reg, schedSlotBaseVa + static_cast<uint64_t>(idx) * 8);
+    };
+    staticAsyncCfg.storeSchedSlot = [schedSlotBaseVa, &staticMovRip](x64::X64Asm&, int idx, uint8_t reg) {
+        staticMovRip(0x89, reg, schedSlotBaseVa + static_cast<uint64_t>(idx) * 8);
+    };
+    staticAsyncCfg.loadErrSlot = [sErrValVa, sErrFlagVa, sErrTypeVa, &staticMovRip](x64::X64Asm&, uint8_t reg, int idx) {
+        uint64_t va = (idx == 0) ? sErrValVa : ((idx == 1) ? sErrFlagVa : sErrTypeVa);
+        staticMovRip(0x8B, reg, va);
+    };
+    staticAsyncCfg.storeErrSlot = [sErrValVa, sErrFlagVa, sErrTypeVa, &staticMovRip](x64::X64Asm&, int idx, uint8_t reg) {
+        uint64_t va = (idx == 0) ? sErrValVa : ((idx == 1) ? sErrFlagVa : sErrTypeVa);
+        staticMovRip(0x89, reg, va);
+    };
+    AsyncRuntimeOffsets staticAsyncOff = emitAsyncRuntimeHelpers(a, staticAsyncCfg);
+
     while (text.size() % 16 != 0) text.push_back(0x90);
 
     // 7. User code
@@ -893,6 +905,15 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         else if (fix.funcName == "ulang_getcwd") targetHelper = getcwdOff;
         else if (fix.funcName == "ulang_getenv") targetHelper = getenvOff;
         else if (fix.funcName == "ulang_setenv") targetHelper = setenvOff;
+        else if (fix.funcName == "ulang_async_spawn") targetHelper = staticAsyncOff.spawnOff;
+        else if (fix.funcName == "ulang_async_yield") targetHelper = staticAsyncOff.yieldOff;
+        else if (fix.funcName == "ulang_async_wait") targetHelper = staticAsyncOff.waitOff;
+        else if (fix.funcName == "ulang_async_wait_all") targetHelper = staticAsyncOff.waitAllOff;
+        else if (fix.funcName == "ulang_async_get_result") targetHelper = staticAsyncOff.getResultOff;
+        else if (fix.funcName == "ulang_async_sleep") targetHelper = staticAsyncOff.sleepOff;
+        else if (fix.funcName == "ulang_async_is_done") targetHelper = staticAsyncOff.isDoneOff;
+        else if (fix.funcName == "ulang_async_cancel") targetHelper = staticAsyncOff.cancelOff;
+        else if (fix.funcName == "ulang_async_task_id") targetHelper = staticAsyncOff.taskIdOff;
         else return false;
 
         uint32_t absCallSite = userCodeStart + static_cast<uint32_t>(fix.insEnd);
@@ -984,6 +1005,7 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         put64(elf, 0); // free list head
         put64(elf, 0); // argc
         put64(elf, 0); // argv
+        put64(elf, 0); put64(elf, 0); put64(elf, 0); put64(elf, 0); // async sched slots
     }
 
     std::ofstream out(outputPath, std::ios::binary);
@@ -1122,7 +1144,8 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
     const uint64_t freeSlotVa = heapSlotVa + 8;
     const uint64_t argcSlotVa = freeSlotVa + 8;
     const uint64_t argvSlotVa = argcSlotVa + 8;
-    const uint32_t dataAreaSize = static_cast<uint32_t>((art.globals.size() + 4) * 8);
+    const uint64_t schedSlotBaseVa = argvSlotVa + 8;
+    const uint32_t dataAreaSize = static_cast<uint32_t>((art.globals.size() + 8) * 8);
 
     const uint32_t gotOffInRW = alignUp(dataAreaSize, 8u);
     const uint64_t gotVA = rwVirtBase + gotOffInRW;
@@ -1986,6 +2009,37 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
     a.pop(x64::X64Asm::RBX);
     a.ret();
 
+    uint64_t dErrValVa = 0, dErrFlagVa = 0, dErrTypeVa = 0;
+    bool dHasVal = false, dHasFlag = false, dHasType = false;
+    for (size_t gi = 0; gi < art.globals.size(); ++gi) {
+        if (art.globals[gi].name == "__ulang_error") { dErrValVa = dataBase + gi * 8; dHasVal = true; }
+        else if (art.globals[gi].name == "__ulang_error_flag") { dErrFlagVa = dataBase + gi * 8; dHasFlag = true; }
+        else if (art.globals[gi].name == "__ulang_error_type") { dErrTypeVa = dataBase + gi * 8; dHasType = true; }
+    }
+    AsyncHelperConfig dynAsyncCfg;
+    dynAsyncCfg.isWin64 = false;
+    dynAsyncCfg.allocOff = allocOff;
+    dynAsyncCfg.mmapAnonOff = mmapAnonOff;
+    dynAsyncCfg.munmapOff = munmapOff;
+    dynAsyncCfg.timeMsOff = timeMsOff;
+    dynAsyncCfg.sleepMsOff = sleepMsOff;
+    dynAsyncCfg.hasErrSlots = (dHasVal && dHasFlag && dHasType);
+    dynAsyncCfg.loadSchedSlot = [schedSlotBaseVa, &movLoadRip64](x64::X64Asm&, uint8_t reg, int idx) {
+        movLoadRip64(reg, schedSlotBaseVa + static_cast<uint64_t>(idx) * 8);
+    };
+    dynAsyncCfg.storeSchedSlot = [schedSlotBaseVa, &movStoreRip64](x64::X64Asm&, int idx, uint8_t reg) {
+        movStoreRip64(schedSlotBaseVa + static_cast<uint64_t>(idx) * 8, reg);
+    };
+    dynAsyncCfg.loadErrSlot = [dErrValVa, dErrFlagVa, dErrTypeVa, &movLoadRip64](x64::X64Asm&, uint8_t reg, int idx) {
+        uint64_t va = (idx == 0) ? dErrValVa : ((idx == 1) ? dErrFlagVa : dErrTypeVa);
+        movLoadRip64(reg, va);
+    };
+    dynAsyncCfg.storeErrSlot = [dErrValVa, dErrFlagVa, dErrTypeVa, &movStoreRip64](x64::X64Asm&, int idx, uint8_t reg) {
+        uint64_t va = (idx == 0) ? dErrValVa : ((idx == 1) ? dErrFlagVa : dErrTypeVa);
+        movStoreRip64(va, reg);
+    };
+    AsyncRuntimeOffsets dynAsyncOff = emitAsyncRuntimeHelpers(a, dynAsyncCfg);
+
     while (text.size() % 16 != 0) text.push_back(0x90);
 
     uint32_t userCodeStart = static_cast<uint32_t>(text.size());
@@ -2028,6 +2082,15 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_getcwd") targetHelper = getcwdOff;
         else if (fix.funcName == "ulang_getenv") targetHelper = getenvOff;
         else if (fix.funcName == "ulang_setenv") targetHelper = setenvOff;
+        else if (fix.funcName == "ulang_async_spawn") targetHelper = dynAsyncOff.spawnOff;
+        else if (fix.funcName == "ulang_async_yield") targetHelper = dynAsyncOff.yieldOff;
+        else if (fix.funcName == "ulang_async_wait") targetHelper = dynAsyncOff.waitOff;
+        else if (fix.funcName == "ulang_async_wait_all") targetHelper = dynAsyncOff.waitAllOff;
+        else if (fix.funcName == "ulang_async_get_result") targetHelper = dynAsyncOff.getResultOff;
+        else if (fix.funcName == "ulang_async_sleep") targetHelper = dynAsyncOff.sleepOff;
+        else if (fix.funcName == "ulang_async_is_done") targetHelper = dynAsyncOff.isDoneOff;
+        else if (fix.funcName == "ulang_async_cancel") targetHelper = dynAsyncOff.cancelOff;
+        else if (fix.funcName == "ulang_async_task_id") targetHelper = dynAsyncOff.taskIdOff;
         else {
             auto itExt = extMap.find(fix.funcName);
             if (itExt != extMap.end()) {
@@ -2173,6 +2236,7 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
 
     while (elf.size() < rwFileOff) elf.push_back(0);
     for (const auto& g : art.globals) put64(elf, g.initValue);
+    put64(elf, 0); put64(elf, 0); put64(elf, 0); put64(elf, 0);
     put64(elf, 0); put64(elf, 0); put64(elf, 0); put64(elf, 0);
     while (elf.size() < rwFileOff + gotOffInRW) elf.push_back(0);
     for (size_t i = 0; i < importSyms.size(); ++i) put64(elf, 0);

@@ -59,13 +59,24 @@ private:
 enum class TaskStatus {
     Ready,
     Running,
+    Suspended,
     Finished
+};
+
+struct FiberContext {
+    void* stackPtr;
+    void* stackBase;
+    size_t stackSize;
+    void* returnAddress;
 };
 
 struct FiberTask {
     uint64_t id;
     std::function<void()> work;
     TaskStatus status{TaskStatus::Ready};
+    FiberContext context;
+    void* result;
+    bool hasResult;
 };
 
 class AsyncScheduler {
@@ -75,11 +86,23 @@ public:
     // Spawns a task as a green thread / fiber
     uint64_t spawn(std::function<void()> task);
 
-    // Wait for all pending asynchronous tasks (equivalent to sync.WaitGroup / WaitAll)
+    // Yield control back to scheduler (cooperative multitasking)
+    void yield();
+
+    // Wait for a specific task to complete
+    void wait(uint64_t taskId);
+
+    // Wait for all pending asynchronous tasks
     void waitAll();
+
+    // Get result from a completed task
+    void* getResult(uint64_t taskId);
 
     // Reset scheduler state
     void reset();
+
+    // Schedule next ready task
+    void schedule();
 
 private:
     AsyncScheduler() = default;
@@ -87,14 +110,21 @@ private:
 
     std::vector<std::shared_ptr<FiberTask>> tasks_;
     uint64_t nextId_{1};
+    uint64_t currentTaskId_{0};
+    size_t currentTaskIndex_{0};
 };
 
 // C-ABI wrappers callable by native compiled binaries or runtime glue
 extern "C" {
     void* ulang_gc_alloc(size_t size);
     void  ulang_gc_collect();
-    void  ulang_async_spawn(void (*func)(void*), void* arg);
-    void  ulang_async_wait();
+    
+    // Async functions - now with real semantics
+    uint64_t ulang_async_spawn(void (*func)(void*), void* arg);
+    void ulang_async_yield();
+    void ulang_async_wait(uint64_t taskId);
+    void ulang_async_wait_all();
+    void* ulang_async_get_result(uint64_t taskId);
 }
 
 } // namespace ulang::runtime

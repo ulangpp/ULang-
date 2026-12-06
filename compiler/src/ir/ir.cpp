@@ -89,6 +89,11 @@ std::string_view opToString(Op op) {
     case Op::AsyncSpawn: return "async_spawn";
     case Op::AsyncYield: return "async_yield";
     case Op::AsyncAwait: return "async_await";
+    case Op::AsyncSleep: return "async_sleep";
+    case Op::AsyncWaitAll: return "async_wait_all";
+    case Op::AsyncTaskDone: return "async_done";
+    case Op::AsyncCancel: return "async_cancel";
+    case Op::AsyncTaskId: return "async_task_id";
     case Op::Copy:       return "copy";
     case Op::Add:        return "add";
     case Op::Sub:        return "sub";
@@ -325,13 +330,28 @@ std::string Instruction::toString() const {
         ss << "  " << dst.toString() << " = get_err_type";
         break;
     case Op::AsyncSpawn:
-        ss << "  " << dst.toString() << " = async_spawn @" << callName;
+        ss << "  " << dst.toString() << " = async_spawn @" << callName << " " << src1.toString();
         break;
     case Op::AsyncYield:
         ss << "  async_yield";
         break;
     case Op::AsyncAwait:
         ss << "  " << dst.toString() << " = async_await " << src1.toString();
+        break;
+    case Op::AsyncSleep:
+        ss << "  async_sleep " << src1.toString();
+        break;
+    case Op::AsyncWaitAll:
+        ss << "  async_wait_all";
+        break;
+    case Op::AsyncTaskDone:
+        ss << "  " << dst.toString() << " = async_done " << src1.toString();
+        break;
+    case Op::AsyncCancel:
+        ss << "  " << dst.toString() << " = async_cancel " << src1.toString();
+        break;
+    case Op::AsyncTaskId:
+        ss << "  " << dst.toString() << " = async_task_id";
         break;
     case Op::CpuLgdt:
         ss << "  cpu_lgdt [" << src1.toString() << "]";

@@ -127,7 +127,12 @@ enum class Op {
     // Async operations
     AsyncSpawn,
     AsyncYield,
-    AsyncAwait
+    AsyncAwait,
+    AsyncSleep,
+    AsyncWaitAll,
+    AsyncTaskDone,
+    AsyncCancel,
+    AsyncTaskId
 };
 
 std::string_view opToString(Op op);

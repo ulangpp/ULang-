@@ -63,6 +63,16 @@ private:
     TypePtr elem_;
 };
 
+class FutureType : public Type {
+public:
+    explicit FutureType(TypePtr elem) : elem_(std::move(elem)) {}
+    std::string toString() const override { return "Future[" + (elem_ ? elem_->toString() : "any") + "]"; }
+    const TypePtr& elem() const { return elem_; }
+
+private:
+    TypePtr elem_;
+};
+
 class MapType : public Type {
 public:
     MapType(TypePtr key, TypePtr val) : key_(std::move(key)), val_(std::move(val)) {}
@@ -90,6 +100,7 @@ public:
     TypePtr ret;
     bool variadic = false;
     bool dynamic = false;
+    bool isAsync = false;
 
     std::string toString() const override;
 };

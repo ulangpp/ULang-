@@ -49,6 +49,7 @@ g_fn_ResetEvent := 0
 g_fn_pthread_self := 0
 g_fn_pthread_create := 0
 g_fn_pthread_join := 0
+g_fn_pthread_tryjoin_np := 0
 g_fn_sched_yield := 0
 g_fn_pt_mutex_init := 0
 g_fn_pt_mutex_lock := 0
@@ -101,6 +102,7 @@ func th_ensure_init() -> bool {
     }
     g_fn_pthread_self = __native_dlsym(src, "pthread_self")
     g_fn_pthread_join = __native_dlsym(src, "pthread_join")
+    g_fn_pthread_tryjoin_np = __native_dlsym(src, "pthread_tryjoin_np")
     g_fn_pt_mutex_init = __native_dlsym(src, "pthread_mutex_init")
     g_fn_pt_mutex_lock = __native_dlsym(src, "pthread_mutex_lock")
     g_fn_pt_mutex_trylock = __native_dlsym(src, "pthread_mutex_trylock")
@@ -184,6 +186,9 @@ pub func new_thread(id: int) -> Thread {
 
 pub func join_thread(t: Thread) -> int {
     if t.handle == 0 {
+        if not t.is_alive {
+            return t.id
+        }
         t.is_alive = false
         return 0
     }
@@ -221,6 +226,40 @@ pub func join_thread(t: Thread) -> int {
     t.handle = 0
     t.is_alive = false
     return exitCode
+}
+
+pub func is_finished(t: Thread) -> bool {
+    if t.handle == 0 {
+        t.is_alive = false
+        return true
+    }
+    if not th_ensure_init() {
+        return true
+    }
+    if g_th_is_linux == 1 {
+        if g_fn_pthread_tryjoin_np != 0 {
+            retPtr := mem.alloc(8)
+            mem.write_u64(retPtr, 0, 0)
+            pTry := g_fn_pthread_tryjoin_np
+            rc := pTry(t.handle, retPtr)
+            val := mem.read_u64(retPtr, 0)
+            mem.free(retPtr)
+            if rc == 0 {
+                t.id = val
+                t.handle = 0
+                t.is_alive = false
+                return true
+            }
+            return false
+        }
+        return false
+    }
+    if g_fn_WaitForSingleObject == 0 {
+        return true
+    }
+    pWait := g_fn_WaitForSingleObject
+    res := pWait(t.handle, 0)
+    return res == 0
 }
 
 pub func new_lock() -> Lock {

@@ -66,6 +66,10 @@ public:
     std::unordered_map<std::string, std::vector<const ast::FuncDeclaration*>> funcDecls;
     std::unordered_map<std::string, std::string> typeSubst;
     std::unordered_map<std::string, Function*> specializations;
+    std::unordered_map<std::string, Function*> asyncBodyFunctions;
+    std::unordered_map<std::string, std::vector<Type>> asyncOrigParamTypes;
+    bool usesAsync{false};
+    int baCounter{0};
 
     // RAII: expressions registered by `defer`, replayed before every Ret.
     std::vector<ast::ExpressionPtr> deferredExprs;
@@ -206,8 +210,13 @@ public:
             auto savedLocals = locals;
             auto savedContinue = loopContinue;
             auto savedBreak = loopBreak;
-            lowerFunctionBody(fn, decl->params, decl->body ? decl->body->statements
-                                                          : std::vector<ast::StatementPtr>{}, false);
+            const auto& bodyStmts = decl->body ? decl->body->statements
+                                               : std::vector<ast::StatementPtr>{};
+            if (fn->isAsync) {
+                lowerAsyncFunction(fn, decl->params, bodyStmts, false);
+            } else {
+                lowerFunctionBody(fn, decl->params, bodyStmts, false);
+            }
             currentFn = savedFn;
             currentBlock = savedBlock;
             locals = std::move(savedLocals);
@@ -325,42 +334,147 @@ public:
         }
         auto fn = std::make_unique<Function>();
         fn->name = name;
-        fn->returnType = retType;
+        fn->returnType = isAsync ? Type::Ptr : retType;
         fn->isAsync = isAsync;
+        std::vector<Type> origParamTypes;
         for (size_t i = 0; i < params.size(); ++i) {
             Type pType = Type::I64;
             if (params[i]->typeAnnotation && !params[i]->typeAnnotation->types.empty()) {
                 pType = annotationToIR(params[i]->typeAnnotation->types[0]);
             }
+            origParamTypes.push_back(pType);
             fn->params.push_back(VReg{static_cast<int>(i), pType});
         }
         fn->nextVRegId = static_cast<int>(fn->params.size());
         Function* ptr = fn.get();
         functions[name] = ptr;
         irProg->functions.push_back(std::move(fn));
+
+        if (isAsync) {
+            auto bodyFn = std::make_unique<Function>();
+            bodyFn->name = "__async_body__" + name;
+            bodyFn->returnType = (retType == Type::Void) ? Type::I64 : retType;
+            bodyFn->isAsync = false;
+            bodyFn->params.push_back(VReg{0, Type::Ptr}); // argsPtr
+            bodyFn->nextVRegId = 1;
+            asyncBodyFunctions[name] = bodyFn.get();
+            asyncOrigParamTypes[name] = std::move(origParamTypes);
+            irProg->functions.push_back(std::move(bodyFn));
+        }
     }
 
-    void declareMethod(const std::string& mName, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const ast::TypeAnnotation* retAnn) {
+    void declareMethod(const std::string& mName, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const ast::TypeAnnotation* retAnn, bool isAsync = false) {
         Type retType = Type::Void;
         if (retAnn && !retAnn->types.empty()) {
             retType = annotationToIR(retAnn->types[0]);
         }
         auto fn = std::make_unique<Function>();
         fn->name = mName;
-        fn->returnType = retType;
+        fn->returnType = isAsync ? Type::Ptr : retType;
+        fn->isAsync = isAsync;
+        std::vector<Type> origParamTypes;
         // Param 0 is self (ptr)
+        origParamTypes.push_back(Type::Ptr);
         fn->params.push_back(VReg{0, Type::Ptr});
         for (size_t i = 0; i < params.size(); ++i) {
             Type pType = Type::I64;
             if (params[i]->typeAnnotation && !params[i]->typeAnnotation->types.empty()) {
                 pType = annotationToIR(params[i]->typeAnnotation->types[0]);
             }
+            origParamTypes.push_back(pType);
             fn->params.push_back(VReg{static_cast<int>(i + 1), pType});
         }
         fn->nextVRegId = static_cast<int>(fn->params.size());
         Function* ptr = fn.get();
         functions[mName] = ptr;
         irProg->functions.push_back(std::move(fn));
+
+        if (isAsync) {
+            auto bodyFn = std::make_unique<Function>();
+            bodyFn->name = "__async_body__" + mName;
+            bodyFn->returnType = (retType == Type::Void) ? Type::I64 : retType;
+            bodyFn->isAsync = false;
+            bodyFn->params.push_back(VReg{0, Type::Ptr}); // argsPtr
+            bodyFn->nextVRegId = 1;
+            asyncBodyFunctions[mName] = bodyFn.get();
+            asyncOrigParamTypes[mName] = std::move(origParamTypes);
+            irProg->functions.push_back(std::move(bodyFn));
+        }
+    }
+
+    void lowerAsyncFunction(Function* spawnerFn, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const std::vector<ast::StatementPtr>& body, bool isMethod) {
+        usesAsync = true;
+        Function* bodyFn = asyncBodyFunctions.at(spawnerFn->name);
+        const auto& origTypes = asyncOrigParamTypes.at(spawnerFn->name);
+
+        // 1. Spawner function: packs args into heap buffer and spawns fiber
+        currentFn = spawnerFn;
+        locals.clear();
+        currentBlock = spawnerFn->newBlock("entry");
+        int64_t bufSize = std::max<int64_t>(1, static_cast<int64_t>(spawnerFn->params.size())) * 8;
+        VReg sizeReg = emitIntConst(bufSize);
+        VReg argsBuf = spawnerFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::Alloc, argsBuf, sizeReg});
+        for (size_t i = 0; i < spawnerFn->params.size(); ++i) {
+            emit(Instruction{Op::Store, {}, argsBuf, spawnerFn->params[i], static_cast<int64_t>(i * 8)});
+        }
+        VReg taskPtr = spawnerFn->newVReg(Type::Ptr);
+        Instruction spawnInst;
+        spawnInst.op = Op::AsyncSpawn;
+        spawnInst.dst = taskPtr;
+        spawnInst.src1 = argsBuf;
+        spawnInst.callName = bodyFn->name;
+        emit(std::move(spawnInst));
+        emit(Instruction{Op::Ret, {}, taskPtr});
+
+        // 2. Body function: unpacks args from argsPtr and executes body inside fiber
+        auto savedDefers = deferredExprs;
+        auto savedScopes = destructibleScopes;
+        auto savedCatchTargets = catchTargets;
+        deferredExprs.clear();
+        catchTargets.clear();
+        destructibleScopes.clear();
+        destructibleScopes.push_back({});
+        currentFn = bodyFn;
+        locals.clear();
+        currentBlock = bodyFn->newBlock("entry");
+
+        VReg argsPtr = bodyFn->params[0];
+        if (isMethod) {
+            VReg selfReg = bodyFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::Load, selfReg, argsPtr, {}, 0});
+            locals["self"] = selfReg;
+            for (size_t i = 0; i < params.size(); ++i) {
+                Type pt = (i + 1 < origTypes.size()) ? origTypes[i + 1] : Type::I64;
+                VReg pReg = bodyFn->newVReg(pt);
+                emit(Instruction{Op::Load, pReg, argsPtr, {}, static_cast<int64_t>((i + 1) * 8)});
+                locals[params[i]->name] = pReg;
+            }
+        } else {
+            for (size_t i = 0; i < params.size(); ++i) {
+                Type pt = (i < origTypes.size()) ? origTypes[i] : Type::I64;
+                VReg pReg = bodyFn->newVReg(pt);
+                emit(Instruction{Op::Load, pReg, argsPtr, {}, static_cast<int64_t>(i * 8)});
+                locals[params[i]->name] = pReg;
+            }
+        }
+
+        for (const auto& stmt : body) {
+            lowerStatement(*stmt);
+        }
+
+        if (currentBlock && !isTerminated(currentBlock)) {
+            auto snapshot = snapshotActiveDestructors();
+            VReg zero = bodyFn->newVReg(bodyFn->returnType);
+            emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+            auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
+            retDestructors[inst.get()] = std::move(snapshot);
+            emit(std::move(inst));
+        }
+        emitDeferredExits(bodyFn);
+        deferredExprs = std::move(savedDefers);
+        destructibleScopes = std::move(savedScopes);
+        catchTargets = std::move(savedCatchTargets);
     }
 
     void lowerFunctionBody(Function* irFn, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const std::vector<ast::StatementPtr>& body, bool isMethod) {
@@ -484,9 +598,17 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 emit(std::move(jmp));
             }
         } else {
-            auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
-            retDestructors[inst.get()] = std::move(snapshot);
-            emit(std::move(inst));
+            if (currentFn && currentFn->returnType != Type::Void) {
+                VReg zero = currentFn->newVReg(currentFn->returnType);
+                emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
+                retDestructors[inst.get()] = std::move(snapshot);
+                emit(std::move(inst));
+            } else {
+                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
+                retDestructors[inst.get()] = std::move(snapshot);
+                emit(std::move(inst));
+            }
         }
         if (currentFn) currentBlock = currentFn->newBlock("after_throw");
         return;
@@ -669,9 +791,17 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             retDestructors[inst.get()] = std::move(snapshot);
             emit(std::move(inst));
         } else {
-            auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
-            retDestructors[inst.get()] = std::move(snapshot);
-            emit(std::move(inst));
+            if (currentFn && currentFn->returnType != Type::Void) {
+                VReg zero = currentFn->newVReg(currentFn->returnType);
+                emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
+                retDestructors[inst.get()] = std::move(snapshot);
+                emit(std::move(inst));
+            } else {
+                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
+                retDestructors[inst.get()] = std::move(snapshot);
+                emit(std::move(inst));
+            }
         }
     } else if (auto* s = dynamic_cast<const ast::ExpressionStatement*>(&stmt)) {
         if (auto* se = dynamic_cast<ast::StreamExpression*>(s->expression.get())) {
@@ -745,20 +875,160 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
     } else if (auto* s = dynamic_cast<const ast::BaForStatement*>(&stmt)) {
         lowerIterableLoop(s->variable, *s->iterable, s->body.get());
     } else if (auto* s = dynamic_cast<const ast::BaStatement*>(&stmt)) {
-        // Native builds run business-architecture blocks in the current
-        // execution context; there is no background scheduler in this backend.
-        if (s->body) lowerStatement(*s->body);
+        if (s->body) {
+            // Spawn background fiber if body does not mutate outer locals;
+            // capture any read outer locals by value into the fiber argument buffer.
+            std::unordered_set<std::string> outerReads;
+            bool mutatesOuter = false;
+            std::function<void(const ast::Node*)> scanNode = [&](const ast::Node* n) {
+                if (!n || mutatesOuter) return;
+                if (auto* id = dynamic_cast<const ast::Identifier*>(n)) {
+                    if (locals.count(id->value)) outerReads.insert(id->value);
+                    return;
+                }
+                if (auto* as = dynamic_cast<const ast::AssignExpression*>(n)) {
+                    if (auto* tid = dynamic_cast<const ast::Identifier*>(as->target.get())) {
+                        if (locals.count(tid->value)) { mutatesOuter = true; return; }
+                    }
+                    scanNode(as->target.get());
+                    scanNode(as->value.get());
+                    return;
+                }
+                if (auto* vd = dynamic_cast<const ast::VarDeclaration*>(n)) {
+                    scanNode(vd->value.get());
+                    return;
+                }
+                if (auto* bs = dynamic_cast<const ast::BlockStatement*>(n)) {
+                    for (const auto& st : bs->statements) scanNode(st.get());
+                } else if (auto* es = dynamic_cast<const ast::ExpressionStatement*>(n)) {
+                    scanNode(es->expression.get());
+                } else if (auto* ifs = dynamic_cast<const ast::IfStatement*>(n)) {
+                    scanNode(ifs->condition.get());
+                    scanNode(ifs->consequence.get());
+                    for (const auto& elif : ifs->elifBranches) {
+                        scanNode(elif.first.get());
+                        scanNode(elif.second.get());
+                    }
+                    scanNode(ifs->alternative.get());
+                } else if (auto* ws = dynamic_cast<const ast::WhileStatement*>(n)) {
+                    scanNode(ws->condition.get());
+                    scanNode(ws->body.get());
+                } else if (auto* fs = dynamic_cast<const ast::ForStatement*>(n)) {
+                    scanNode(fs->init.get());
+                    scanNode(fs->condition.get());
+                    scanNode(fs->update.get());
+                    scanNode(fs->body.get());
+                } else if (auto* fes = dynamic_cast<const ast::ForEachStatement*>(n)) {
+                    scanNode(fes->iterable.get());
+                    scanNode(fes->body.get());
+                } else if (auto* rs = dynamic_cast<const ast::ReturnStatement*>(n)) {
+                    scanNode(rs->value.get());
+                } else if (auto* as = dynamic_cast<const ast::AssertStatement*>(n)) {
+                    scanNode(as->condition.get());
+                } else if (auto* ce = dynamic_cast<const ast::CallExpression*>(n)) {
+                    scanNode(ce->function.get());
+                    for (const auto& a : ce->arguments) scanNode(a.get());
+                } else if (auto* inf = dynamic_cast<const ast::InfixExpression*>(n)) {
+                    scanNode(inf->left.get());
+                    scanNode(inf->right.get());
+                } else if (auto* pre = dynamic_cast<const ast::PrefixExpression*>(n)) {
+                    scanNode(pre->right.get());
+                } else if (auto* de = dynamic_cast<const ast::DotExpression*>(n)) {
+                    scanNode(de->left.get());
+                } else if (auto* ie = dynamic_cast<const ast::IndexExpression*>(n)) {
+                    scanNode(ie->left.get());
+                    scanNode(ie->index.get());
+                } else if (auto* ll = dynamic_cast<const ast::ListLiteral*>(n)) {
+                    for (const auto& el : ll->elements) scanNode(el.get());
+                } else if (auto* se = dynamic_cast<const ast::StreamExpression*>(n)) {
+                    scanNode(se->source.get());
+                    scanNode(se->target.get());
+                }
+            };
+            scanNode(s->body.get());
+
+            if (mutatesOuter) {
+                lowerStatement(*s->body);
+            } else {
+                usesAsync = true;
+                std::vector<std::string> capNames(outerReads.begin(), outerReads.end());
+                std::string baName = "__ba_task_" + std::to_string(baCounter++);
+                auto baFn = std::make_unique<Function>();
+                baFn->name = baName;
+                baFn->returnType = Type::I64;
+                baFn->params.push_back(VReg{0, Type::Ptr});
+                baFn->nextVRegId = 1;
+                Function* baFnPtr = baFn.get();
+                irProg->functions.push_back(std::move(baFn));
+
+                VReg argsBuf = emitIntConst(0);
+                if (!capNames.empty()) {
+                    argsBuf = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::Alloc, argsBuf, emitIntConst(static_cast<int64_t>(capNames.size() * 8))});
+                    for (size_t i = 0; i < capNames.size(); ++i) {
+                        emit(Instruction{Op::Store, {}, argsBuf, locals.at(capNames[i]), static_cast<int64_t>(i * 8)});
+                    }
+                }
+                VReg taskOut = currentFn->newVReg(Type::Ptr);
+                Instruction sp;
+                sp.op = Op::AsyncSpawn;
+                sp.dst = taskOut;
+                sp.src1 = argsBuf;
+                sp.callName = baName;
+                emit(std::move(sp));
+
+                Function* savedFn = currentFn;
+                Block* savedBlock = currentBlock;
+                auto savedLocals = locals;
+                auto savedDefers = deferredExprs;
+                auto savedScopes = destructibleScopes;
+                auto savedCatch = catchTargets;
+                auto savedCont = loopContinue;
+                auto savedBrk = loopBreak;
+
+                currentFn = baFnPtr;
+                locals.clear();
+                deferredExprs.clear();
+                catchTargets.clear();
+                destructibleScopes.clear();
+                destructibleScopes.push_back({});
+                loopContinue.clear();
+                loopBreak.clear();
+                currentBlock = baFnPtr->newBlock("entry");
+                for (size_t i = 0; i < capNames.size(); ++i) {
+                    Type ct = savedLocals.at(capNames[i]).type;
+                    VReg capReg = baFnPtr->newVReg(ct);
+                    emit(Instruction{Op::Load, capReg, baFnPtr->params[0], {}, static_cast<int64_t>(i * 8)});
+                    locals[capNames[i]] = capReg;
+                }
+                lowerStatement(*s->body);
+                if (currentBlock && !isTerminated(currentBlock)) {
+                    auto snap = snapshotActiveDestructors();
+                    VReg zero = emitIntConst(0);
+                    auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
+                    retDestructors[inst.get()] = std::move(snap);
+                    emit(std::move(inst));
+                }
+                emitDeferredExits(baFnPtr);
+
+                currentFn = savedFn;
+                currentBlock = savedBlock;
+                locals = std::move(savedLocals);
+                deferredExprs = std::move(savedDefers);
+                destructibleScopes = std::move(savedScopes);
+                catchTargets = std::move(savedCatch);
+                loopContinue = std::move(savedCont);
+                loopBreak = std::move(savedBrk);
+            }
+        }
     } else if (auto* s = dynamic_cast<const ast::ThreadsStatement*>(&stmt)) {
-        // The freestanding/native runtime has no worker pool yet, so a
-        // `threads` block is executed sequentially instead of being dropped.
+        // Threads blocks execute sequentially unless explicit OS threads are spawned.
         if (s->body) lowerStatement(*s->body);
     } else if (auto* s = dynamic_cast<const ast::TxStatement*>(&stmt)) {
-        // Transactions execute their body in order.  A parser-provided
-        // rollback block (when present) is only reachable through an error
-        // path, so it is not emitted inline here.
         if (s->body) lowerStatement(*s->body);
     } else if (dynamic_cast<const ast::WaitStatement*>(&stmt)) {
-        // Sequential execution has no barrier to wait on.
+        usesAsync = true;
+        emit(Instruction{Op::AsyncWaitAll});
     } else if (dynamic_cast<const ast::WatchStatement*>(&stmt) ||
                dynamic_cast<const ast::TestStatement*>(&stmt) ||
                dynamic_cast<const ast::MockStatement*>(&stmt)) {
@@ -4454,6 +4724,39 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 }
             }
 
+            // Future[T] methods: is_done(), is_cancelled(), cancel(), await()
+            auto itLeftT = checker.types().find(dot->left.get());
+            if (itLeftT != checker.types().end()) {
+                if (auto* futT = dynamic_cast<typecheck::FutureType*>(itLeftT->second.get())) {
+                    usesAsync = true;
+                    VReg futReg = lowerExpression(*dot->left);
+                    if (dot->field == "is_done") {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::AsyncTaskDone, dst, futReg});
+                        return dst;
+                    }
+                    if (dot->field == "is_cancelled") {
+                        VReg statusReg = currentFn->newVReg(Type::I64);
+                        emit(Instruction{Op::Load, statusReg, futReg, {}, 8});
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::Eq, dst, statusReg, emitIntConst(4)});
+                        return dst;
+                    }
+                    if (dot->field == "cancel") {
+                        VReg dst = currentFn->newVReg(Type::I8);
+                        emit(Instruction{Op::AsyncCancel, dst, futReg});
+                        return dst;
+                    }
+                    if (dot->field == "await") {
+                        Type retIR = futT->elem() ? typeToIR(futT->elem()) : Type::I64;
+                        if (retIR == Type::Void) retIR = Type::I64;
+                        VReg dst = currentFn->newVReg(retIR);
+                        emit(Instruction{Op::AsyncAwait, dst, futReg});
+                        return dst;
+                    }
+                }
+            }
+
             // Method call: receiver.method(...)
             VReg rcvReg = lowerExpression(*dot->left);
             std::string typeName;
@@ -4841,6 +5144,57 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             emit(Instruction{Op::BitNot, dst, args[0]});
             return dst;
         }
+        if (fnName == "__async_yield" && args.empty()) {
+            usesAsync = true;
+            emit(Instruction{Op::AsyncYield});
+            return emitIntConst(0);
+        }
+        if (fnName == "__async_sleep_ms" && args.size() == 1) {
+            usesAsync = true;
+            emit(Instruction{Op::AsyncSleep, {}, args[0]});
+            return emitIntConst(0);
+        }
+        if (fnName == "__async_spawn" && (args.size() == 1 || args.size() == 2)) {
+            usesAsync = true;
+            VReg dst = currentFn->newVReg(Type::Ptr);
+            VReg argReg = (args.size() == 2) ? args[1] : emitIntConst(0);
+            Instruction sp;
+            sp.op = Op::AsyncSpawn;
+            sp.dst = dst;
+            sp.src1 = argReg;
+            sp.src2 = args[0];
+            emit(std::move(sp));
+            return dst;
+        }
+        if (fnName == "__async_await" && args.size() == 1) {
+            usesAsync = true;
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::AsyncAwait, dst, args[0]});
+            return dst;
+        }
+        if (fnName == "__async_wait_all" && args.empty()) {
+            usesAsync = true;
+            emit(Instruction{Op::AsyncWaitAll});
+            return emitIntConst(0);
+        }
+        if (fnName == "__async_is_done" && args.size() == 1) {
+            usesAsync = true;
+            VReg dst = currentFn->newVReg(Type::I8);
+            emit(Instruction{Op::AsyncTaskDone, dst, args[0]});
+            return dst;
+        }
+        if (fnName == "__async_cancel" && args.size() == 1) {
+            usesAsync = true;
+            VReg dst = currentFn->newVReg(Type::I8);
+            emit(Instruction{Op::AsyncCancel, dst, args[0]});
+            return dst;
+        }
+        if (fnName == "__async_task_id" && args.empty()) {
+            usesAsync = true;
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::AsyncTaskId, dst});
+            return dst;
+        }
 
         // Indirect call through a function-valued local/global: f := bump; f()
         if (!functions.count(fnName)) {
@@ -4938,8 +5292,38 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         return errObj;
     }
     if (auto* expr = dynamic_cast<const ast::AwaitExpression*>(&e)) {
+        usesAsync = true;
         VReg awaitable = lowerExpression(*expr->expression);
-        VReg result = currentFn->newVReg(awaitable.type);
+        Type resIR = awaitable.type;
+        bool isTaskPtr = (awaitable.type == Type::Ptr);
+        const auto& chkTypes = checker.types();
+        auto itExprT = chkTypes.find(expr->expression.get());
+        if (itExprT != chkTypes.end() && itExprT->second) {
+            if (auto* futT = dynamic_cast<typecheck::FutureType*>(itExprT->second.get())) {
+                resIR = futT->elem() ? typeToIR(futT->elem()) : Type::I64;
+                if (resIR == Type::Void) resIR = Type::I64;
+                isTaskPtr = true;
+            } else if (itExprT->second == typecheck::getVoid() || itExprT->second == typecheck::getNull()) {
+                return awaitable;
+            } else if (auto* st = dynamic_cast<typecheck::StructType*>(itExprT->second.get())) {
+                if (st->name == "Task") {
+                    // std.asyncio.Task struct -> call asyncio.run_until_complete
+                    if (functions.count("asyncio.run_until_complete")) {
+                        VReg dst = currentFn->newVReg(Type::I64);
+                        Instruction ci{Op::Call};
+                        ci.dst = dst;
+                        ci.callName = "asyncio.run_until_complete";
+                        ci.args = {awaitable};
+                        emit(std::move(ci));
+                        return dst;
+                    }
+                }
+            }
+        }
+        if (!isTaskPtr) {
+            return awaitable;
+        }
+        VReg result = currentFn->newVReg(resIR);
         Instruction awaitInst;
         awaitInst.op = Op::AsyncAwait;
         awaitInst.dst = result;
@@ -5010,7 +5394,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
                 for (const auto& m : s->methods) {
                     if (m && m->func) {
                         std::string mName = s->name + "." + m->func->name;
-                        ctx.declareMethod(mName, m->func->params, m->func->returnType.get());
+                        ctx.declareMethod(mName, m->func->params, m->func->returnType.get(), m->func->isAsync);
                     }
                 }
             }
@@ -5025,14 +5409,22 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
                 Function* irFn = fIt->second;
                 if (s->isExternDll || !s->body) continue;
                 ctx.currentModule = s->moduleName;
-                ctx.lowerFunctionBody(irFn, s->params, s->body->statements, false);
+                if (irFn->isAsync) {
+                    ctx.lowerAsyncFunction(irFn, s->params, s->body->statements, false);
+                } else {
+                    ctx.lowerFunctionBody(irFn, s->params, s->body->statements, false);
+                }
                 ctx.currentModule.clear();
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
                 for (const auto& m : s->methods) {
                     if (m && m->func) {
                         std::string mName = s->name + "." + m->func->name;
                         Function* irFn = ctx.functions[mName];
-                        ctx.lowerFunctionBody(irFn, m->func->params, m->func->body->statements, true);
+                        if (irFn->isAsync) {
+                            ctx.lowerAsyncFunction(irFn, m->func->params, m->func->body->statements, true);
+                        } else {
+                            ctx.lowerFunctionBody(irFn, m->func->params, m->func->body->statements, true);
+                        }
                     }
                 }
             }
@@ -5098,6 +5490,16 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog, const typecheck::Ch
                 callInst.dst = entryRetReg;
             }
             ctx.emit(std::move(callInst));
+            if (userMain->isAsync && entryRetReg.id >= 0) {
+                ctx.usesAsync = true;
+                VReg awaitedRet = entryPtr->newVReg(Type::I64);
+                ctx.emit(Instruction{Op::AsyncAwait, awaitedRet, entryRetReg});
+                entryRetReg = awaitedRet;
+            }
+        }
+
+        if (ctx.usesAsync && ctx.currentBlock && !ctx.isTerminated(ctx.currentBlock)) {
+            ctx.emit(Instruction{Op::AsyncWaitAll});
         }
 
         if (ctx.currentBlock && !ctx.isTerminated(ctx.currentBlock)) {
