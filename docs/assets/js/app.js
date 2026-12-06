@@ -178,9 +178,11 @@
     const items = [
       { title: "Язык: Структура и синтаксис блоков", sub: "language.html#structure", url: "language.html#structure" },
       { title: "Язык: Переменные, const и constexpr", sub: "language.html#variables", url: "language.html#variables" },
+      { title: "Язык: Dunder-переменные (__version__, __os__, __line__, ...)", sub: "language.html#dunder", url: "language.html#dunder" },
       { title: "Язык: Система типов и Union types", sub: "language.html#types", url: "language.html#types" },
       { title: "Язык: Операторы и потоки (?>>>, >>, ..=)", sub: "language.html#operators", url: "language.html#operators" },
-      { title: "Язык: Управляющие конструкции и match", sub: "language.html#control", url: "language.html#control" },
+      { title: "Язык: Условия (if, elif, else, match)", sub: "language.html#conditions", url: "language.html#conditions" },
+      { title: "Язык: Циклы (for, foreach, while, loop, break, continue)", sub: "language.html#loops", url: "language.html#loops" },
       { title: "Язык: Функции, Generics [T], перегрузка и TCO", sub: "language.html#functions", url: "language.html#functions" },
       { title: "Язык: Структуры, классы, интерфейсы и операторы", sub: "language.html#oop", url: "language.html#oop" },
       { title: "Язык: Ресурсы (defer/RAII) и try/catch/finally", sub: "language.html#errors", url: "language.html#errors" },
@@ -280,7 +282,10 @@
         if (!q) return true;
         return m.name.toLowerCase().includes(q) ||
           m.desc.toLowerCase().includes(q) ||
-          m.funcs.some(function (f) { return f.toLowerCase().includes(q); });
+          m.funcs.some(function (f) {
+            if (typeof f === "string") return f.toLowerCase().includes(q);
+            return f.sig.toLowerCase().includes(q) || (f.doc && f.doc.toLowerCase().includes(q));
+          });
       });
 
       if (countEl) countEl.textContent = "Модулей: " + list.length + " из " + window.ULANG_STDLIB.length;
@@ -291,8 +296,20 @@
 
       container.innerHTML = list.map(function (m) {
         const sigs = m.funcs.map(function (fn) {
-          return "<li>" + highlightULang(fn) + "</li>";
+          if (typeof fn === "string") {
+            return "<li>" + highlightULang(fn) + "</li>";
+          }
+          return "<li>" + highlightULang(fn.sig) +
+            (fn.doc ? ' <span style="font-family:var(--sans-serif-font-stack);opacity:0.82">— ' + escHtml(fn.doc) + "</span>" : "") +
+            "</li>";
         }).join("");
+        const structsHtml = Array.isArray(m.structs) && m.structs.length
+          ? '<p style="margin:6px 0 4px"><strong>Структуры / типы:</strong> ' +
+            m.structs.map(function (st) { return "<code>" + escHtml(st) + "</code>"; }).join(", ") + "</p>"
+          : "";
+        const notesHtml = m.notes
+          ? '<div class="admonition note"><p class="admonition-title">Примечание</p><p>' + escHtml(m.notes) + "</p></div>"
+          : "";
         const ex = m.example
           ? '<div class="highlight-block"><div class="code-block-caption">Пример: ' + escHtml(m.name) + '</div>' +
             '<div class="highlight"><pre data-lang="ulang">' + escHtml(m.example) + "</pre></div></div>"
@@ -301,10 +318,19 @@
         return '<dl class="py module" id="' + escHtml(slug) + '">' +
           '<dt><code>' + escHtml(m.name) + '</code> <span style="font-weight:normal;font-size:85%">(' + escHtml(m.source) + ', ' + m.funcs.length + ' API)</span>' +
           '<a class="headerlink" href="#' + escHtml(slug) + '" title="Ссылка на этот раздел">¶</a></dt>' +
-          '<dd><p>' + escHtml(m.desc) + '</p><ul class="sig-list">' + sigs + "</ul>" + ex + "</dd></dl>";
+          '<dd><p>' + escHtml(m.desc) + "</p>" + structsHtml + '<ul class="sig-list">' + sigs + "</ul>" + notesHtml + ex + "</dd></dl>";
       }).join("");
 
       enhanceCodeBlocks(container);
+
+      const sbList = document.getElementById("stdlib-sidebar-list");
+      if (sbList) {
+        sbList.innerHTML = list.map(function (m) {
+          const slug = "mod-" + m.name.replace(/[^a-zA-Z0-9]/g, "-");
+          return '<li><a href="#' + escHtml(slug) + '">' + escHtml(m.name) + "</a></li>";
+        }).join("");
+        wireSmoothAnchorLinks(sbList);
+      }
     }
 
     tabs.forEach(function (btn) {
@@ -360,6 +386,14 @@
       }).join("");
 
       enhanceCodeBlocks(container);
+
+      const exList = document.getElementById("examples-sidebar-list");
+      if (exList) {
+        exList.innerHTML = list.map(function (ex) {
+          return '<li><a href="#' + escHtml(ex.id) + '">' + escHtml(ex.title) + "</a></li>";
+        }).join("");
+        wireSmoothAnchorLinks(exList);
+      }
     }
 
     tabs.forEach(function (btn) {
@@ -373,8 +407,46 @@
     render();
   }
 
+  function focusAndHighlightTarget(id) {
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    const flashEl = target.querySelector("h1, h2, h3, dt") || target;
+    flashEl.classList.remove("section-flash");
+    void flashEl.offsetWidth;
+    flashEl.classList.add("section-flash");
+    setTimeout(function () { flashEl.classList.remove("section-flash"); }, 2000);
+  }
+
+  function wireSmoothAnchorLinks(root) {
+    const scope = root || document;
+    scope.querySelectorAll('a[href^="#"]').forEach(function (a) {
+      if (a.dataset.smoothWired === "1") return;
+      a.dataset.smoothWired = "1";
+      a.addEventListener("click", function (e) {
+        const href = a.getAttribute("href");
+        if (!href || href.length < 2) return;
+        const id = decodeURIComponent(href.slice(1));
+        const target = document.getElementById(id);
+        if (!target) return;
+        e.preventDefault();
+        history.pushState(null, "", "#" + encodeURIComponent(id));
+        focusAndHighlightTarget(id);
+        const menuWrapper = document.querySelector(".menu-wrapper");
+        if (menuWrapper) menuWrapper.classList.remove("open");
+      });
+    });
+  }
+
   // === Sidebar collapse & Mobile menu & ScrollSpy ===
   function setupNavigation() {
+    wireSmoothAnchorLinks(document);
+    if (window.location.hash && window.location.hash.length > 1) {
+      setTimeout(function () {
+        focusAndHighlightTarget(decodeURIComponent(window.location.hash.slice(1)));
+      }, 60);
+    }
     document.querySelectorAll(".theme-selector").forEach(function (sel) {
       sel.addEventListener("change", function () {
         applyThemeMode(sel.value);

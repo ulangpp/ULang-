@@ -87,7 +87,8 @@
 
 html {
   background-color: #ffffff;
-  scroll-padding-top: 12px;
+  scroll-behavior: smooth;
+  scroll-padding-top: 16px;
 }
 
 [data-theme="dark"] html,
@@ -335,12 +336,39 @@ div.sphinxsidebar ul {
   margin: 6px 0 12px;
   padding-inline-start: 16px;
 }
+div.sphinxsidebar ul ul {
+  margin: 3px 0 6px;
+  padding-inline-start: 14px;
+  font-size: 94%;
+}
 div.sphinxsidebar li {
   margin-bottom: 0.35em;
 }
 div.sphinxsidebar a.active {
   font-weight: bold;
   text-decoration: underline;
+}
+
+/* Smooth target highlight when jumping via sidebar or search */
+@keyframes targetFlashLight {
+  0%   { background-color: #fff3b0; }
+  70%  { background-color: #fff8d6; }
+  100% { background-color: transparent; }
+}
+@keyframes targetFlashDark {
+  0%   { background-color: #3d351b; }
+  70%  { background-color: #2e2a1a; }
+  100% { background-color: transparent; }
+}
+.section-flash {
+  animation: targetFlashLight 1.9s ease-out;
+  border-radius: 4px;
+}
+[data-theme="dark"] .section-flash {
+  animation: targetFlashDark 1.9s ease-out;
+}
+:target {
+  scroll-margin-top: 16px;
 }
 
 #sidebarbutton {
@@ -791,11 +819,22 @@ ul.search li {
 div.footer {
   color: #555555;
   width: auto;
-  padding: 9px 0;
+  padding: 10px 0 14px;
   margin-inline-end: 10px;
   text-align: end;
-  font-size: 78%;
-  line-height: 150%;
+  font-size: 80%;
+  line-height: 155%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.footer-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: bold;
 }
 div.footer a {
   color: #555555;
