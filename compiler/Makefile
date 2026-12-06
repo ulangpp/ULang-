@@ -19,7 +19,6 @@ CORE_SRCS = \
 	src/dunder/dunder.cpp \
 	src/mod/mod.cpp \
 	src/mod/dll_mod.cpp \
-	src/pkg/lib_mgr.cpp \
 	src/typecheck/builtins_table.cpp \
 	src/typecheck/types.cpp \
 	src/typecheck/typecheck.cpp \
