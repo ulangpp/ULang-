@@ -78,8 +78,9 @@
         <p class="logo"><a href="index.html"><img class="logo" src="assets/logo.png" alt="ULang++"></a></p>
         <h3>Оглавление</h3>
         <ul>
-          <li><a href="#install">1. Сборка компилятора</a></li>
-          <li><a href="#commands">2. Подробный разбор команд CLI</a>
+          <li><a href="#installer">1. Инсталляторы (Win / Linux)</a></li>
+          <li><a href="#install">2. Сборка из исходников</a></li>
+          <li><a href="#commands">3. Подробный разбор команд CLI</a>
             <ul>
               <li><a href="#cmd-build">build — компиляция</a></li>
               <li><a href="#cmd-run">run — сборка и запуск</a></li>
@@ -90,10 +91,10 @@
               <li><a href="#cmd-help">version / --help / --help-all</a></li>
             </ul>
           </li>
-          <li><a href="#targets">3. Платформы и архитектуры</a></li>
-          <li><a href="#dll">4. Сборка DLL / .so</a></li>
-          <li><a href="#pkg">5. Пакеты ulang-lib</a></li>
-          <li><a href="#pipeline">6. Конвейер компиляции</a></li>
+          <li><a href="#targets">4. Платформы и архитектуры</a></li>
+          <li><a href="#dll">5. Сборка DLL / .so</a></li>
+          <li><a href="#pkg">6. Пакеты ulang-lib</a></li>
+          <li><a href="#pipeline">7. Конвейер компиляции</a></li>
         </ul>
         <h3>Предыдущий / Следующий</h3>
         <p class="topless"><a href="examples.html">← Примеры программ</a></p>
@@ -110,8 +111,50 @@
           <h1 id="cli-top">CLI, сборка и кросс-компиляция<a class="headerlink" href="#cli-top" title="Ссылка">¶</a></h1>
           <p>Компилятор ULang++ запускается через единый исполняемый файл <code>ulang++</code> (а также полные алиасы <code>u++</code> и <code>upp</code>). Формат вызова: <code>ulang++ &lt;command&gt; [options] &lt;file.upp&gt;</code>.</p>
 
+          <section id="installer">
+            <h2>1. Официальные инсталляторы (Windows GUI и Linux)<a class="headerlink" href="#installer" title="Ссылка">¶</a></h2>
+            <p>Для быстрой установки без ручной настройки <code>PATH</code> и библиотек используйте готовый графический инсталлятор <code>ULangSetup.exe</code> (на Windows) или скрипт <code>installer/install.sh</code> (на Linux).</p>
+
+            <h3 id="installer-win">Windows: графический инсталлятор <code>ULangSetup.exe</code><a class="headerlink" href="#installer-win" title="Ссылка">¶</a></h3>
+            <p>Установщик написан целиком на самом языке ULang++ (<a href="https://github.com/ulangpp/ULang-/blob/master/installer/ULangSetup.upp" target="_blank" rel="noopener"><code>installer/ULangSetup.upp</code></a>), скомпилирован с флагом <code>--gui</code> и содержит встроенный самораспаковывающийся архив (<code>ULANGPK1</code>).</p>
+            <ul>
+              <li><strong>Что устанавливается:</strong> компилятор <code>ulang++.exe</code> (плюс копии <code>u++.exe</code>, <code>upp.exe</code>), пакетный менеджер <code>ulang-lib.exe</code> / <code>ulib.exe</code>, все скомпилированные библиотеки <code>std/*.dll</code>, расширение для VS Code / Cursor (<code>vscode/</code>), иконка <code>ULang++_FILE-ICO.ico</code> и файлы документации.</li>
+              <li><strong>Пути установки:</strong> для всех пользователей — <code>C:\Program Files\ULang++ 2.4.4</code> (при необходимости запрашивает права администратора), для текущего пользователя — <code>%LOCALAPPDATA%\Programs\ULang++\ULang244</code>.</li>
+              <li><strong>Настраиваемые опции (Welcome / Customize):</strong> автоматическое добавление папки установки в <code>PATH</code>, установка <code>std/*.dll</code>, установка расширения VS Code / Cursor и регистрация ассоциации <code>.upp</code> (иконка + автопоиск VS Code, Sublime Text или Notepad++).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Запуск или пересборка ULangSetup.exe (PowerShell)</div>
+              <div class="highlight"><pre data-lang="powershell"># Вариант 1: запустить готовый ULangSetup.exe из корня репозитория
+Start-Process .\ULangSetup.exe -Verb RunAs
+
+# Вариант 2: пересобрать компилятор и сам инсталлятор из исходников
+powershell -ExecutionPolicy Bypass -File compiler/build.ps1
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
+Start-Process .\ULangSetup.exe -Verb RunAs</pre></div>
+            </div>
+
+            <h3 id="installer-linux">Linux: скрипт <code>installer/install.sh</code><a class="headerlink" href="#installer-linux" title="Ссылка">¶</a></h3>
+            <p>Скрипт при необходимости сам собирает компилятор, <code>ulang-lib</code>, <code>libulang.so</code> и модули <code>std/*.so</code>, затем устанавливает их в систему.</p>
+            <ul>
+              <li><code>--prefix DIR</code> — каталог установки (по умолчанию <code>/usr/local</code>: бинарники в <code>DIR/bin/</code>, библиотеки и <code>std/*.so</code> в <code>DIR/lib/ulang/</code>; при префиксе <code>/usr/local</code> прописывает <code>/etc/ld.so.conf.d/ulang.conf</code> и вызывает <code>ldconfig</code>).</li>
+              <li><code>--no-vscode</code> — пропустить установку расширения VS Code в <code>~/.vscode/extensions/ulang.ulang-2.4.4</code>.</li>
+              <li><code>--uninstall</code> — полностью удалить бинарники, библиотеки <code>lib/ulang</code>, расширение VS Code и MIME-тип <code>text/x-ulang</code> (<code>*.upp</code>).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Установка и удаление в Linux</div>
+              <div class="highlight"><pre data-lang="bash"># Установка в /usr/local
+sudo bash installer/install.sh
+
+# Пользовательская установка без расширения VS Code
+bash installer/install.sh --prefix "$HOME/.local" --no-vscode
+
+# Удаление
+sudo bash installer/install.sh --uninstall</pre></div>
+            </div>
+          </section>
+
           <section id="install">
-            <h2>1. Сборка компилятора из исходников<a class="headerlink" href="#install" title="Ссылка">¶</a></h2>
+            <h2>2. Сборка компилятора из исходников<a class="headerlink" href="#install" title="Ссылка">¶</a></h2>
             <p>Компилятор написан на C++17 без сторонних зависимостей (требуется только <code>g++</code>). Скрипт сборки создаёт компилятор <code>ulang++</code>, его копии <code>u++</code>/<code>upp</code> и тестовый набор <code>ulang_tests</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Windows (PowerShell)</div>
@@ -126,7 +169,7 @@ bash scripts/build_std_so.sh</pre></div>
           </section>
 
           <section id="commands">
-            <h2>2. Подробный разбор всех команд CLI<a class="headerlink" href="#commands" title="Ссылка">¶</a></h2>
+            <h2>3. Подробный разбор всех команд CLI<a class="headerlink" href="#commands" title="Ссылка">¶</a></h2>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th>Команда</th><th>Синтаксис</th><th>Коды выхода</th><th>Краткое назначение</th></tr></thead>
@@ -219,7 +262,7 @@ ulang++ lex --dump app.upp</pre></div>
           </section>
 
           <section id="targets">
-            <h2>3. Целевые платформы и архитектуры<a class="headerlink" href="#targets" title="Ссылка">¶</a></h2>
+            <h2>4. Целевые платформы и архитектуры<a class="headerlink" href="#targets" title="Ссылка">¶</a></h2>
             <p>Встроенные линкеры (<code>pe_writer</code>, <code>pe_arm64_writer</code>, <code>efi_writer</code>, <code>elf_writer</code>, <code>elf32_writer</code>, <code>elf64_arm64_writer</code>) генерируют бинарные форматы напрямую без внешних инструментов.</p>
             <div class="responsive-table__container">
               <table class="docutils">
@@ -243,7 +286,7 @@ ulang++ lex --dump app.upp</pre></div>
           </section>
 
           <section id="dll">
-            <h2>4. Сборка разделяемых библиотек (<code>--dll</code>)<a class="headerlink" href="#dll" title="Ссылка">¶</a></h2>
+            <h2>5. Сборка разделяемых библиотек (<code>--dll</code>)<a class="headerlink" href="#dll" title="Ссылка">¶</a></h2>
             <p>Флаг <code>--dll</code> (или расширение <code>.dll</code>/<code>.so</code> в <code>-o</code>) экспортирует все функции модуля с модификатором <code>pub</code>. На Windows создаётся полноценная PE32+ DLL с таблицей экспортов (EAT), секцией релокаций (<code>.reloc</code>) и точкой входа <code>DllMain</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Экспорт функций в DLL / .so</div>
@@ -253,7 +296,7 @@ ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></d
           </section>
 
           <section id="pkg">
-            <h2>5. Пакетный менеджер <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Ссылка">¶</a></h2>
+            <h2>6. Пакетный менеджер <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Ссылка">¶</a></h2>
             <p>Локальный офлайн-установщик библиотек из <code>tools/lib_installer.upp</code> (без удалённых серверов). Устанавливает многомодульные пакеты в системную директорию <code>ProgramData/ULangLibs/libs/</code> (Windows) или <code>/var/lib/ULangLibs/libs/</code> (Linux), автоматически компилируя нативные модули <code>.dll</code>/<code>.so</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Сборка и команды ulang-lib</div>
@@ -268,7 +311,7 @@ ulang-lib uninstall my_pkg</pre></div>
           </section>
 
           <section id="pipeline">
-            <h2>6. Конвейер компиляции<a class="headerlink" href="#pipeline" title="Ссылка">¶</a></h2>
+            <h2>7. Конвейер компиляции<a class="headerlink" href="#pipeline" title="Ссылка">¶</a></h2>
             <ol>
               <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — токенизация, суффиксы, строки и кавычки.</li>
               <li><strong>Parser</strong> (<code>compiler/src/parser/</code>) — построение AST.</li>

@@ -78,8 +78,9 @@
         <p class="logo"><a href="index.html"><img class="logo" src="../assets/logo.png" alt="ULang++"></a></p>
         <h3>Table of Contents</h3>
         <ul>
-          <li><a href="#install">1. Building from Source</a></li>
-          <li><a href="#commands">2. CLI Commands Reference</a>
+          <li><a href="#installer">1. Installers (Win / Linux)</a></li>
+          <li><a href="#install">2. Building from Source</a></li>
+          <li><a href="#commands">3. CLI Commands Reference</a>
             <ul>
               <li><a href="#cmd-build">build — native compilation</a></li>
               <li><a href="#cmd-run">run — compile and execute</a></li>
@@ -90,10 +91,10 @@
               <li><a href="#cmd-help">version / --help / --help-all</a></li>
             </ul>
           </li>
-          <li><a href="#targets">3. Targets &amp; Architectures</a></li>
-          <li><a href="#dll">4. Building DLL / .so</a></li>
-          <li><a href="#pkg">5. ulang-lib Packages</a></li>
-          <li><a href="#pipeline">6. Compilation Pipeline</a></li>
+          <li><a href="#targets">4. Targets &amp; Architectures</a></li>
+          <li><a href="#dll">5. Building DLL / .so</a></li>
+          <li><a href="#pkg">6. ulang-lib Packages</a></li>
+          <li><a href="#pipeline">7. Compilation Pipeline</a></li>
         </ul>
         <h3>Previous / Next</h3>
         <p class="topless"><a href="examples.html">← Code Examples</a></p>
@@ -110,8 +111,50 @@
           <h1 id="cli-top">CLI, Build &amp; Cross-Compilation<a class="headerlink" href="#cli-top" title="Permalink">¶</a></h1>
           <p>The ULang++ compiler is invoked via the single executable <code>ulang++</code> (or its full aliases <code>u++</code> and <code>upp</code>). Invocation syntax: <code>ulang++ &lt;command&gt; [options] &lt;file.upp&gt;</code>.</p>
 
+          <section id="installer">
+            <h2>1. Official Installers (Windows GUI &amp; Linux)<a class="headerlink" href="#installer" title="Permalink">¶</a></h2>
+            <p>For quick setup without manually configuring <code>PATH</code> or stdlib libraries, use the pre-built Windows GUI installer <code>ULangSetup.exe</code> or the Linux shell script <code>installer/install.sh</code>.</p>
+
+            <h3 id="installer-win">Windows: <code>ULangSetup.exe</code> GUI Installer<a class="headerlink" href="#installer-win" title="Permalink">¶</a></h3>
+            <p>The setup wizard is written purely in ULang++ itself (<a href="https://github.com/ulangpp/ULang-/blob/master/installer/ULangSetup.upp" target="_blank" rel="noopener"><code>installer/ULangSetup.upp</code></a>), compiled with <code>--gui</code>, and embeds a self-extracting payload archive (<code>ULANGPK1</code>).</p>
+            <ul>
+              <li><strong>Included payload:</strong> compiler executables (<code>ulang++.exe</code>, <code>u++.exe</code>, <code>upp.exe</code>), offline package manager (<code>ulang-lib.exe</code>, <code>ulib.exe</code>), compiled stdlib modules (<code>std/*.dll</code>), VS Code / Cursor language extension (<code>vscode/</code>), <code>ULang++_FILE-ICO.ico</code>, and license/docs files.</li>
+              <li><strong>Install paths:</strong> system-wide for all users in <code>C:\Program Files\ULang++ 2.4.4</code> (prompts for elevation when needed), or per-user in <code>%LOCALAPPDATA%\Programs\ULang++\ULang244</code>.</li>
+              <li><strong>Configurable options (Welcome / Customize):</strong> add install directory to <code>PATH</code>, install <code>std/*.dll</code>, install VS Code / Cursor extension, and register <code>.upp</code> file icon &amp; editor association (auto-detects VS Code, Sublime Text, or Notepad++).</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Run or rebuild ULangSetup.exe (PowerShell)</div>
+              <div class="highlight"><pre data-lang="powershell"># Option 1: run the pre-built ULangSetup.exe from repo root
+Start-Process .\ULangSetup.exe -Verb RunAs
+
+# Option 2: rebuild compiler and graphical installer from source
+powershell -ExecutionPolicy Bypass -File compiler/build.ps1
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
+Start-Process .\ULangSetup.exe -Verb RunAs</pre></div>
+            </div>
+
+            <h3 id="installer-linux">Linux: <code>installer/install.sh</code> Script<a class="headerlink" href="#installer-linux" title="Permalink">¶</a></h3>
+            <p>Builds the compiler, <code>ulang-lib</code>, <code>libulang.so</code>, and <code>std/*.so</code> modules if missing, then installs them cleanly onto the system.</p>
+            <ul>
+              <li><code>--prefix DIR</code> — installation prefix (defaults to <code>/usr/local</code>: binaries in <code>DIR/bin/</code>, libraries and <code>std/*.so</code> in <code>DIR/lib/ulang/</code>; writes <code>/etc/ld.so.conf.d/ulang.conf</code> and runs <code>ldconfig</code> when prefix is <code>/usr/local</code>).</li>
+              <li><code>--no-vscode</code> — skip installing the VS Code extension under <code>~/.vscode/extensions/ulang.ulang-2.4.4</code>.</li>
+              <li><code>--uninstall</code> — remove installed binaries, <code>lib/ulang</code>, VS Code extension, and <code>text/x-ulang</code> (<code>*.upp</code>) MIME metadata.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Installing and uninstalling on Linux</div>
+              <div class="highlight"><pre data-lang="bash"># System-wide install to /usr/local
+sudo bash installer/install.sh
+
+# User-local install without VS Code extension
+bash installer/install.sh --prefix "$HOME/.local" --no-vscode
+
+# Clean uninstall
+sudo bash installer/install.sh --uninstall</pre></div>
+            </div>
+          </section>
+
           <section id="install">
-            <h2>1. Building the Compiler from Source<a class="headerlink" href="#install" title="Permalink">¶</a></h2>
+            <h2>2. Building the Compiler from Source<a class="headerlink" href="#install" title="Permalink">¶</a></h2>
             <p>The compiler is written in dependency-free C++17 (only <code>g++</code> is required). The build script compiles <code>ulang++</code>, its aliases <code>u++</code>/<code>upp</code>, and the test suite <code>ulang_tests</code>.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Windows (PowerShell)</div>
@@ -126,7 +169,7 @@ bash scripts/build_std_so.sh</pre></div>
           </section>
 
           <section id="commands">
-            <h2>2. Detailed CLI Commands Reference<a class="headerlink" href="#commands" title="Permalink">¶</a></h2>
+            <h2>3. Detailed CLI Commands Reference<a class="headerlink" href="#commands" title="Permalink">¶</a></h2>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th>Command</th><th>Syntax</th><th>Exit codes</th><th>Summary</th></tr></thead>
@@ -219,7 +262,7 @@ ulang++ lex --dump app.upp</pre></div>
           </section>
 
           <section id="targets">
-            <h2>3. Target Platforms &amp; Architectures<a class="headerlink" href="#targets" title="Permalink">¶</a></h2>
+            <h2>4. Target Platforms &amp; Architectures<a class="headerlink" href="#targets" title="Permalink">¶</a></h2>
             <p>Built-in linkers (<code>pe_writer</code>, <code>pe_arm64_writer</code>, <code>efi_writer</code>, <code>elf_writer</code>, <code>elf32_writer</code>, <code>elf64_arm64_writer</code>) emit binary formats directly with no external toolchain needed.</p>
             <div class="responsive-table__container">
               <table class="docutils">
@@ -243,7 +286,7 @@ ulang++ lex --dump app.upp</pre></div>
           </section>
 
           <section id="dll">
-            <h2>4. Building Shared Libraries (<code>--dll</code>)<a class="headerlink" href="#dll" title="Permalink">¶</a></h2>
+            <h2>5. Building Shared Libraries (<code>--dll</code>)<a class="headerlink" href="#dll" title="Permalink">¶</a></h2>
             <p>The <code>--dll</code> flag (or <code>.dll</code>/<code>.so</code> extension on <code>-o</code>) exports all module functions marked with <code>pub</code>. On Windows it builds a full PE32+ DLL with an Export Address Table (EAT), <code>.reloc</code> section, and <code>DllMain</code> entry point.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Exporting functions into DLL / .so</div>
@@ -253,7 +296,7 @@ ulang++ build --dll --target linux/amd64 -o libmath_ext.so math_ext.upp</pre></d
           </section>
 
           <section id="pkg">
-            <h2>5. Package Manager <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Permalink">¶</a></h2>
+            <h2>6. Package Manager <code>ulang-lib</code> (<code>ulang.pkg</code>)<a class="headerlink" href="#pkg" title="Permalink">¶</a></h2>
             <p>Local offline library installer from <code>tools/lib_installer.upp</code> (no remote servers required). Installs multi-module packages into <code>ProgramData/ULangLibs/libs/</code> (Windows) or <code>/var/lib/ULangLibs/libs/</code> (Linux), automatically compiling native <code>.dll</code>/<code>.so</code> modules.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Building and running ulang-lib</div>
@@ -268,7 +311,7 @@ ulang-lib uninstall my_pkg</pre></div>
           </section>
 
           <section id="pipeline">
-            <h2>6. Compilation Pipeline<a class="headerlink" href="#pipeline" title="Permalink">¶</a></h2>
+            <h2>7. Compilation Pipeline<a class="headerlink" href="#pipeline" title="Permalink">¶</a></h2>
             <ol>
               <li><strong>Lexer</strong> (<code>compiler/src/lexer/</code>) — tokenization, unit suffixes, strings, and quotes.</li>
               <li><strong>Parser</strong> (<code>compiler/src/parser/</code>) — AST construction.</li>
