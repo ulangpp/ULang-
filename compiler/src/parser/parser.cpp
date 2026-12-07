@@ -86,26 +86,26 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
     precedences_[token::TILDE]            = TIMEOUT;
 
     // Register prefix parse functions
-    registerPrefix(token::IDENT, [this] { return parseIdentifier(); });
-    registerPrefix(token::INT, [this] { return parseIntegerLiteral(); });
-    registerPrefix(token::FLOAT, [this] { return parseFloatLiteral(); });
-    registerPrefix(token::STRING, [this] { return parseStringLiteral(); });
-    registerPrefix(token::FSTRING, [this] { return parseFStringLiteral(); });
-    registerPrefix(token::TRUE, [this] { return parseBooleanLiteral(); });
-    registerPrefix(token::FALSE, [this] { return parseBooleanLiteral(); });
-    registerPrefix(token::NULL_TOKEN, [this] { return parseNullLiteral(); });
-    registerPrefix(token::BANG, [this] { return parsePrefixExpression(); });
-    registerPrefix(token::MINUS, [this] { return parsePrefixExpression(); });
-    registerPrefix(token::NOT, [this] { return parsePrefixExpression(); });
-    registerPrefix(token::LPAREN, [this] { return parseGroupedExpression(); });
-    registerPrefix(token::LBRACKET, [this] { return parseListLiteral(); });
-    registerPrefix(token::LBRACE, [this] { return parseMapLiteral(); });
-    registerPrefix(token::ERR, [this] { return parseErrExpression(); });
-    registerPrefix(token::PIPE_TYPE, [this] { return parseLambdaExpression(); });
-    registerPrefix(token::AWAIT, [this] { return parseAwaitExpression(); });
-    registerPrefix(token::RANGE, [this] { return parsePrefixRangeLiteral(); });
-    registerPrefix(token::DOTDOT, [this] { return parsePrefixRangeLiteral(); });
-    registerPrefix(token::DOTDOTEQ, [this] { return parsePrefixRangeLiteral(); });
+    registerPrefix(token::IDENT, &Parser::parseIdentifier);
+    registerPrefix(token::INT, &Parser::parseIntegerLiteral);
+    registerPrefix(token::FLOAT, &Parser::parseFloatLiteral);
+    registerPrefix(token::STRING, &Parser::parseStringLiteral);
+    registerPrefix(token::FSTRING, &Parser::parseFStringLiteral);
+    registerPrefix(token::TRUE, &Parser::parseBooleanLiteral);
+    registerPrefix(token::FALSE, &Parser::parseBooleanLiteral);
+    registerPrefix(token::NULL_TOKEN, &Parser::parseNullLiteral);
+    registerPrefix(token::BANG, &Parser::parsePrefixExpression);
+    registerPrefix(token::MINUS, &Parser::parsePrefixExpression);
+    registerPrefix(token::NOT, &Parser::parsePrefixExpression);
+    registerPrefix(token::LPAREN, &Parser::parseGroupedExpression);
+    registerPrefix(token::LBRACKET, &Parser::parseListLiteral);
+    registerPrefix(token::LBRACE, &Parser::parseMapLiteral);
+    registerPrefix(token::ERR, &Parser::parseErrExpression);
+    registerPrefix(token::PIPE_TYPE, &Parser::parseLambdaExpression);
+    registerPrefix(token::AWAIT, &Parser::parseAwaitExpression);
+    registerPrefix(token::RANGE, &Parser::parsePrefixRangeLiteral);
+    registerPrefix(token::DOTDOT, &Parser::parsePrefixRangeLiteral);
+    registerPrefix(token::DOTDOTEQ, &Parser::parsePrefixRangeLiteral);
 
     // Built-in type keywords as prefix identifiers
     token::Kind typeTokens[] = {
@@ -114,35 +114,36 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
         token::TYPE_BLOB, token::TYPE_SECRET, token::TYPE_JSON
     };
     for (auto tt : typeTokens) {
-        registerPrefix(tt, [this] { return parseTypeIdentifier(); });
+        registerPrefix(tt, &Parser::parseTypeIdentifier);
     }
 
     // Register infix parse functions
-    registerInfix(token::PLUS, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::MINUS, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::ASTERISK, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::SLASH, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::PERCENT, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::POWER, [this](auto left) { return parsePowerExpression(left); });
+    registerInfix(token::PLUS, &Parser::parseInfixExpression);
+    registerInfix(token::MINUS, &Parser::parseInfixExpression);
+    registerInfix(token::ASTERISK, &Parser::parseInfixExpression);
+    registerInfix(token::SLASH, &Parser::parseInfixExpression);
+    registerInfix(token::PERCENT, &Parser::parseInfixExpression);
+    registerInfix(token::POWER, &Parser::parsePowerExpression);
 
-    registerInfix(token::EQ, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::STRICT_EQ, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::NOT_EQ, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::LT, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::GT, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::LT_EQ, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::GT_EQ, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::LTE, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::GTE, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::IN, [this](auto left) { return parseInfixExpression(left); });
+    registerInfix(token::EQ, &Parser::parseInfixExpression);
+    registerInfix(token::STRICT_EQ, &Parser::parseInfixExpression);
+    registerInfix(token::NOT_EQ, &Parser::parseInfixExpression);
+    registerInfix(token::LT, &Parser::parseInfixExpression);
+    registerInfix(token::GT, &Parser::parseInfixExpression);
+    registerInfix(token::LT_EQ, &Parser::parseInfixExpression);
+    registerInfix(token::GT_EQ, &Parser::parseInfixExpression);
+    registerInfix(token::LTE, &Parser::parseInfixExpression);
+    registerInfix(token::GTE, &Parser::parseInfixExpression);
+    registerInfix(token::IN, &Parser::parseInfixExpression);
 
-    registerInfix(token::AND, [this](auto left) { return parseInfixExpression(left); });
-    registerInfix(token::OR, [this](auto left) { return parseInfixExpression(left); });
+    registerInfix(token::AND, &Parser::parseInfixExpression);
+    registerInfix(token::OR, &Parser::parseInfixExpression);
 
-    registerInfix(token::ASSIGN, [this](auto left) { return parseAssignExpression(left); });
-    registerInfix(token::PIPE, [this](auto left) { return parsePipeExpression(left); });
-    registerInfix(token::PIPE_ARROW, [this](auto left) { return parsePipeExpression(left); });
-    registerInfix(token::TILDE, [this](auto left) { return parseTimeoutExpression(left); });
+    registerInfix(token::ASSIGN, &Parser::parseAssignExpression);
+    registerInfix(token::PIPE, &Parser::parsePipeExpression);
+    registerInfix(token::PIPE_ARROW, &Parser::parsePipeExpression);
+    registerInfix(token::TILDE, &Parser::parseTimeoutExpression);
+
 
     token::Kind streamTokens[] = {
         token::STREAM_OUT, token::STREAM_APPEND, token::STREAM_OVERWRITE,
@@ -151,16 +152,16 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
         token::STREAM_ERR_CAPTURE, token::STREAM_ASYNC, token::STREAM_THREAD
     };
     for (auto st : streamTokens) {
-        registerInfix(st, [this](auto left) { return parseStreamExpression(left); });
+        registerInfix(st, &Parser::parseStreamExpression);
     }
 
-    registerInfix(token::RANGE, [this](auto left) { return parseRangeExpression(left); });
-    registerInfix(token::DOTDOT, [this](auto left) { return parseRangeExpression(left); });
-    registerInfix(token::DOTDOTEQ, [this](auto left) { return parseRangeExpression(left); });
+    registerInfix(token::RANGE, &Parser::parseRangeExpression);
+    registerInfix(token::DOTDOT, &Parser::parseRangeExpression);
+    registerInfix(token::DOTDOTEQ, &Parser::parseRangeExpression);
 
-    registerInfix(token::LPAREN, [this](auto left) { return parseCallExpression(left); });
-    registerInfix(token::LBRACKET, [this](auto left) { return parseIndexExpression(left); });
-    registerInfix(token::DOT, [this](auto left) { return parseDotExpression(left); });
+    registerInfix(token::LPAREN, &Parser::parseCallExpression);
+    registerInfix(token::LBRACKET, &Parser::parseIndexExpression);
+    registerInfix(token::DOT, &Parser::parseDotExpression);
 
     // Read initial tokens skipping comments
     curToken_ = l_->nextToken();

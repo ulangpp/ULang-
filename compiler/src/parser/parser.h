@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -48,8 +49,8 @@ public:
     std::string diagnosticReport(const std::string& filename, const std::string& source, bool useColor = false) const;
 
 private:
-    using PrefixParseFn = std::function<ast::ExpressionPtr()>;
-    using InfixParseFn = std::function<ast::ExpressionPtr(ast::ExpressionPtr)>;
+    using PrefixParseFn = ast::ExpressionPtr (Parser::*)();
+    using InfixParseFn = ast::ExpressionPtr (Parser::*)(ast::ExpressionPtr);
 
     void nextToken();
     bool curTokenIs(token::Kind t) const;
@@ -151,9 +152,9 @@ private:
     bool constexprModifier_ = false;
     int continuationDedents_ = 0;
 
-    std::map<token::Kind, PrefixParseFn> prefixParseFns_;
-    std::map<token::Kind, InfixParseFn> infixParseFns_;
-    std::map<token::Kind, int> precedences_;
+    std::unordered_map<token::Kind, PrefixParseFn> prefixParseFns_;
+    std::unordered_map<token::Kind, InfixParseFn> infixParseFns_;
+    std::unordered_map<token::Kind, int> precedences_;
 };
 
 } // namespace ulang::parser
