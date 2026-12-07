@@ -2261,14 +2261,14 @@ ast::ExpressionPtr Parser::parseExpression(int precedence) {
         noPrefixParseFnError(curToken_.type);
         return nullptr;
     }
-    auto leftExp = it->second();
+    auto leftExp = (this->*it->second)();
 
     while (!peekTokenIs(token::NEWLINE) && !peekTokenIs(token::EOF_TOKEN) && precedence < peekPrecedence()) {
         auto infixIt = infixParseFns_.find(peekToken_.type);
         if (infixIt == infixParseFns_.end()) return leftExp;
 
         nextToken();
-        leftExp = infixIt->second(leftExp);
+        leftExp = (this->*infixIt->second)(leftExp);
     }
 
     return leftExp;
