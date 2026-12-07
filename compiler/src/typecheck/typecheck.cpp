@@ -559,7 +559,8 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         for (const auto& alt : ifStmt->alternatives) {
             if (alt) {
                 condition(alt->condition, sc);
-                block(alt->body, sc);
+                auto altScope = std::make_shared<Scope>(sc);
+                block(alt->body, altScope);
             }
         }
         if (ifStmt->elseBlock) block(ifStmt->elseBlock, elseScope);
