@@ -940,9 +940,20 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
     inAsyncFunc_ = oldAsync;
 }
 
-TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr&, const std::shared_ptr<Scope>& sc) {
-    return expr(e, sc);
+TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr& expected, const std::shared_ptr<Scope>& sc) {
+    TypePtr actual = expr(e, sc);
+    if (!expected || expected == getInvalid() || actual == getInvalid() || isEscapeHatch(actual) || isEscapeHatch(expected)) {
+        return actual;
+    }
+    if (!assignable(expected, actual)) {
+        addError(tokenOf(e.get()),
+                 "cannot convert '" + actual->toString() + "' to '" + expected->toString() + "'",
+                 "specify an explicit cast or change the initializer");
+        return expected;
+    }
+    return actual;
 }
+
 
 TypePtr Checker::expr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc) {
     if (!e) return getInvalid();
