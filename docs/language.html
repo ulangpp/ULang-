@@ -95,6 +95,7 @@
           <li><a href="#literals">2. Строки, кавычки, скобки и числа</a>
             <ul>
               <li><a href="#strings-quotes">Виды кавычек и строк</a></li>
+              <li><a href="#strings-fstrings">F-строки</a></li>
               <li><a href="#numbers-suffixes">Числа и суффиксы</a></li>
               <li><a href="#brackets-syntax">Скобки и разделители</a></li>
             </ul>
@@ -227,6 +228,36 @@ println(s1)
 println(s2 + " | " + s3)
 println(path_win + " | " + regex_pat)
 println(msg)</pre></div>
+            </div>
+
+            <h3 id="strings-fstrings">F-строки (форматированные строки)<a class="headerlink" href="#strings-fstrings" title="Ссылка">¶</a></h3>
+            <p>Форматированная строка (<strong>f-string</strong>) — это обычный строковый литерал, в котором выражения подставляются в текст через фигурные скобки <code>{expr}</code>. Префикс <code>f</code> (или <code>F</code>) включает интерполяцию, а префикс <code>r</code>/<code>R</code> в сочетании с <code>f</code>/<code>F</code> делает строку «сырой» — без обработки escape-последовательностей. Интерполяция поддерживается в обычных (<code>f"..."</code>), одинарных (<code>F'...'</code>) и тройных кавычках (<code>f"""..."""</code>).</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Синтаксис</th><th>Название</th><th>Обработка escape (<code>\</code>)</th><th>Интерполяция <code>{expr}</code></th></tr></thead>
+                <tbody>
+                  <tr><td><code>f"..."</code> / <code>F'...'</code> / <code>f"""..."""</code></td><td>Форматированная строка</td><td>Да</td><td>Да</td></tr>
+                  <tr><td><code>rf"..."</code> / <code>fr"..."</code> (+ <code>"""</code>)</td><td>Сырая f-строка</td><td>Нет (сырая)</td><td>Да</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>Интерполяция задаётся выражением в фигурных скобках: <code>f"Привет, {name}!"</code>.</li>
+              <li>Вложенные фигурные скобки в выражении допускаются (например, вызов функции: <code>f"{upper(name)}"</code>); для вывода литеральных фигурных скобок используйте удвоение: <code>{{</code> и <code>}}</code>.</li>
+              <li>Сырая f-строка (<code>rf"..."</code> / <code>fr"..."</code>) не обрабатывает escape-последовательности, но интерполяцию выполняет.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Примеры F-строк</div>
+              <div class="highlight"><pre data-lang="ulang">age := 30
+name := "ULang++"
+msg := f"Язык: {name}, длина имени: {len(name)}, возраст: {age}"
+
+greet := f"Привет, {name}!"
+braces := f"Символ {{ и }} — литеральные скобки"
+
+println(msg)
+println(greet)
+println(braces)</pre></div>
             </div>
 
             <h3 id="numbers-suffixes">Числовые литералы и суффиксы<a class="headerlink" href="#numbers-suffixes" title="Ссылка">¶</a></h3>

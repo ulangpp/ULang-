@@ -95,6 +95,7 @@
           <li><a href="#literals">2. Strings, Quotes, Brackets &amp; Numbers</a>
             <ul>
               <li><a href="#strings-quotes">Quotes &amp; String Literals</a></li>
+              <li><a href="#strings-fstrings">F-Strings</a></li>
               <li><a href="#numbers-suffixes">Numbers &amp; Suffixes</a></li>
               <li><a href="#brackets-syntax">Brackets &amp; Delimiters</a></li>
             </ul>
@@ -227,6 +228,36 @@ println(s1)
 println(s2 + " | " + s3)
 println(path_win + " | " + regex_pat)
 println(msg)</pre></div>
+            </div>
+
+            <h3 id="strings-fstrings">F-Strings (Formatted Strings)<a class="headerlink" href="#strings-fstrings" title="Permalink">¶</a></h3>
+            <p>An f-string (formatted string) is a string literal that embeds expressions directly into the text via curly braces. The <code>f</code>/<code>F</code> prefix enables interpolation, and the <code>r</code>/<code>R</code> prefix combined with <code>f</code>/<code>F</code> produces a raw string that skips escape-sequence processing. Interpolation works in double quotes (<code>f"..."</code>), single quotes (<code>F'...'</code>), and triple quotes (<code>f"""..."""</code>).</p>
+            <div class="responsive-table__container">
+              <table class="docutils">
+                <thead><tr><th>Syntax</th><th>Name</th><th>Escape processing (<code>\</code>)</th><th>Interpolation <code>{expr}</code></th></tr></thead>
+                <tbody>
+                  <tr><td><code>f"..."</code> / <code>F'...'</code> / <code>f"""..."""</code></td><td>Formatted string</td><td>Yes</td><td>Yes</td></tr>
+                  <tr><td><code>rf"..."</code> / <code>fr"..."</code> (+ <code>"""</code>)</td><td>Raw f-string</td><td>No (raw)</td><td>Yes</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>Interpolation is written as an expression inside curly braces: <code>f"Hello, {name}!"</code>.</li>
+              <li>Nested braces in expressions are supported (e.g., function calls: <code>f"{upper(name)}"</code>); double braces (<code>{{</code> and <code>}}</code>) emit literal brace characters.</li>
+              <li>Raw f-strings (<code>rf"..."</code> / <code>fr"..."</code>) skip escape sequences but still interpolate.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">F-string examples</div>
+              <div class="highlight"><pre data-lang="ulang">age := 30
+name := "ULang++"
+msg := f"Language: {name}, name length: {len(name)}, age: {age}"
+
+greet := f"Hello, {name}!"
+braces := f"Symbol {{ and }} — literal braces"
+
+println(msg)
+println(greet)
+println(braces)</pre></div>
             </div>
 
             <h3 id="numbers-suffixes">Numeric Literals &amp; Unit Suffixes<a class="headerlink" href="#numbers-suffixes" title="Permalink">¶</a></h3>
