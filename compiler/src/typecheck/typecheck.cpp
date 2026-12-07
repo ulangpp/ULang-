@@ -1722,7 +1722,7 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
         }
         std::vector<std::pair<std::string, TypePtr>> kwTypes;
         for (const auto& pair : call->kwargs) {
-            kwTypes.emplace_back(pair.first, typeOf(pair.second));
+            kwTypes.emplace_back(pair.first, expr(pair.second, sc));
         }
         return checkCallableInvocation(fnT, argTypes, kwTypes, call->token, id->value);
     }
