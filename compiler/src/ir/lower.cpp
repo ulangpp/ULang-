@@ -81,6 +81,10 @@ public:
     // Mutable top-level variables: name -> slot index in irProg->globals.
     std::unordered_map<std::string, uint32_t> globalIndex;
 
+    // Top-level string constants folded from literals, concatenations and
+    // f-string (formatted string) initializers, e.g. `msg := f"Hi {name}"`.
+    std::unordered_map<std::string, std::string> moduleStrConsts;
+
     // Generic functions and overloads are resolved at call sites and lowered
     // on demand into mangled, monomorphized IR functions.
     std::unordered_map<std::string, std::vector<const ast::FuncDeclaration*>> funcDecls;
@@ -554,6 +558,7 @@ public:
     static bool isConstInitializer(const ast::Expression& expr);
     static int64_t evalLiteralInit(const ast::Expression& expr);
     static int64_t evalConstExpr(const ast::Expression& expr, bool& ok);
+    bool tryFoldStringInit(const ast::Expression& expr, std::string& out) const;
     VReg lowerExpression(const ast::Expression& expr);
     void lowerIfStatement(const ast::IfStatement& s);
     void lowerWhileStatement(const ast::WhileStatement& s);
@@ -2599,6 +2604,49 @@ bool LoweringContext::isConstInitializer(const ast::Expression& e) {
     return false;
 }
 
+bool LoweringContext::tryFoldStringInit(const ast::Expression& e, std::string& out) const {
+    if (auto* lit = dynamic_cast<const ast::StringLiteral*>(&e)) {
+        out = lit->value;
+        return true;
+    }
+    if (auto* in = dynamic_cast<const ast::InfixExpression*>(&e)) {
+        if (!in->left || !in->right || in->op != "+") return false;
+        std::string l, r;
+        if (!tryFoldStringInit(*in->left, l)) return false;
+        if (!tryFoldStringInit(*in->right, r)) return false;
+        out = l + r;
+        return true;
+    }
+    if (auto* call = dynamic_cast<const ast::CallExpression*>(&e)) {
+        auto* fnId = dynamic_cast<const ast::Identifier*>(call->function.get());
+        if (!fnId) return false;
+        if (fnId->value == "string") {
+            if (call->arguments.empty()) return false;
+            return tryFoldStringInit(*call->arguments[0], out);
+        }
+        if (fnId->value == "len") {
+            if (call->arguments.empty()) return false;
+            std::string inner;
+            if (!tryFoldStringInit(*call->arguments[0], inner)) return false;
+            out = std::to_string(inner.size());
+            return true;
+        }
+        return false;
+    }
+    if (auto* id = dynamic_cast<const ast::Identifier*>(&e)) {
+        auto it = moduleStrConsts.find(id->value);
+        if (it != moduleStrConsts.end()) { out = it->second; return true; }
+        auto cm = moduleConsts.find(id->value);
+        if (cm != moduleConsts.end()) { return tryFoldStringInit(*cm->second, out); }
+        auto cv = constexprValues.find(id->value);
+        if (cv != constexprValues.end()) { out = std::to_string(cv->second); return true; }
+        return false;
+    }
+    if (auto* n = dynamic_cast<const ast::IntegerLiteral*>(&e)) { out = std::to_string(n->value); return true; }
+    if (auto* b = dynamic_cast<const ast::BooleanLiteral*>(&e)) { out = b->value ? "true" : "false"; return true; }
+    return false;
+}
+
 std::vector<std::pair<std::string, std::string>> LoweringContext::snapshotActiveDestructors() const {
     std::vector<std::pair<std::string, std::string>> out;
     for (auto frame = destructibleScopes.rbegin(); frame != destructibleScopes.rend(); ++frame) {
@@ -2783,6 +2831,11 @@ void LoweringContext::collectModuleConstants(const ast::Program& prog) {
             moduleConsts[vd->name->value] = vd->value.get();
             continue;
         }
+        std::string foldedStr;
+        if (vd->value && tryFoldStringInit(*vd->value, foldedStr) && !assignedNames.count(vd->name->value)) {
+            moduleStrConsts[vd->name->value] = foldedStr;
+            continue;
+        }
         GlobalVar g;
         g.name = vd->name->value;
         g.initValue = lit ? static_cast<uint64_t>(evalLiteralInit(*vd->value)) : 0;
@@ -2852,6 +2905,16 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             if (cv != constexprValues.end()) {
                 VReg dst = currentFn->newVReg(Type::I64);
                 emit(Instruction{Op::ConstInt, dst, {}, {}, cv->second});
+                return dst;
+            }
+            auto sc = moduleStrConsts.find(expr->value);
+            if (sc != moduleStrConsts.end()) {
+                VReg dst = currentFn->newVReg(Type::Ptr);
+                Instruction in;
+                in.op = Op::ConstStr;
+                in.dst = dst;
+                in.strVal = sc->second;
+                emit(std::move(in));
                 return dst;
             }
             auto c = moduleConsts.find(expr->value);
