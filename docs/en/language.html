@@ -592,7 +592,7 @@ class Admin extends User {
             <p>ULang++ combines stream capture operators, cooperative <code>async / await</code> fibers, structured background blocks <code>ba ... wait</code>, the <code>std.asyncio</code> module (channels and mutexes), and <code>try / catch / finally / throw</code> exception handling.</p>
 
             <h3 id="pipelines">Stream Operators &amp; Functional Pipeline (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>|&gt;</code>)<a class="headerlink" href="#pipelines" title="Permalink">¶</a></h3>
-            <p>At the lexer and parser level (<code>token.h</code>, <code>parser.cpp</code>), ULang++ recognizes several stream and pipeline operators. Below is their exact behavior in compiler version <strong>2.4.4</strong>:</p>
+            <p>At the lexer and parser level (<code>token.h</code>, <code>parser.cpp</code>), ULang++ recognizes several stream and pipeline operators. A pipeline is a chain of operations over data, executed left to right: the result of each step becomes the input of the next. The <code>|&gt;</code> operator is the functional pipeline, passing the left expression as the first argument of the right function (<code>g(f(x), k)</code>). Stream operators (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>~</code>) operate on the value-stream level: they capture results into variables, capture errors, or redirect streams between sources and sinks. Below is their exact behavior in compiler version <strong>2.4.4</strong>:</p>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th>Operator</th><th>Syntax &amp; Semantics</th><th>Status in AOT 2.4.4</th></tr></thead>
@@ -605,6 +605,7 @@ class Admin extends User {
                 </tbody>
               </table>
             </div>
+            <p>A pipeline in ULang++ is a chain of operations over data, executed left to right: the result of each step becomes the input of the next. The <code>|&gt;</code> operator is the functional pipeline, passing the left expression as the first argument of the right function (<code>g(f(x), k)</code>). Stream operators (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>~</code>) operate on the value-stream level: they capture results into variables, capture errors, or redirect streams between sources and sinks. A typical pipeline chain: data source → transform step (<code>|&gt;</code>) → write/read sink (<code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&lt;&lt;</code>) → error control (<code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>).</p>
             <div class="highlight-block">
               <div class="code-block-caption">Stream value capture with &gt;&gt;&gt;</div>
               <div class="highlight"><pre data-lang="ulang">func main() -> int {
@@ -613,6 +614,25 @@ class Admin extends User {
     println("captured=" + string(captured) + ", val=" + string(val))
     // Output: captured=42, val=42
     return 0
+}</pre></div>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Functional Pipeline with |&gt; and Function Composition</div>
+              <div class="highlight"><pre data-lang="ulang">func double(x: int) -> int {
+    return x * 2
+}
+func add(x: int, y: int) -> int {
+    return x + y
+}
+func to_str(x: int) -> string {
+    return "Result: " + string(x)
+}
+
+val := 10 |> double
+res := 5 |> double |> add(3) |> to_str
+
+println(res)
+// Output: Result: 13
 }</pre></div>
             </div>
 

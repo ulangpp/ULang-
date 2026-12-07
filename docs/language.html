@@ -592,7 +592,7 @@ class Admin extends User {
             <p>В ULang++ объединены потоковые операторы захвата значений/ошибок, кооперативные файберы <code>async / await</code>, фоновые блоки <code>ba ... wait</code>, стандартный модуль <code>std.asyncio</code> (каналы и мьютексы) и обработка исключений <code>try / catch / finally / throw</code>.</p>
 
             <h3 id="pipelines">Потоковые операторы и функциональный конвейер (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>|&gt;</code>)<a class="headerlink" href="#pipelines" title="Ссылка">¶</a></h3>
-            <p>На уровне лексера и парсера (<code>token.h</code>, <code>parser.cpp</code>) ULang++ поддерживает несколько потоковых и конвейерных операторов. Ниже — их точное поведение в компиляторе <strong>2.4.4</strong>:</p>
+            <p>На уровне лексера и парсера (<code>token.h</code>, <code>parser.cpp</code>) ULang++ поддерживает несколько потоковых и конвейерных операторов. Конвейер — это цепочка операций над данными, выполняемая слева направо: результат каждого шага становится входом следующего. Оператор <code>|&gt;</code> — функциональный конвейер: выражение слева передаётся как первый аргумент функции справа (<code>g(f(x), k)</code>). Операторы потока (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>~</code>) работают на уровне потока значений: захватывают результат в переменную, перехватывают ошибку или перенаправляют потоки данных между источниками и приёмниками. Ниже — их точное поведение в компиляторе <strong>2.4.4</strong>:</p>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th>Оператор</th><th>Синтаксис и назначение</th><th>Статус в AOT 2.4.4</th></tr></thead>
@@ -605,6 +605,7 @@ class Admin extends User {
                 </tbody>
               </table>
             </div>
+            <p>Конвейер в ULang++ — это цепочка операций над данными, выполняемая слева направо: результат каждого шага становится входом следующего. Оператор <code>|&gt;</code> — функциональный конвейер, где выражение слева передаётся как первый аргумент функции справа (<code>g(f(x), k)</code>). Операторы потока (<code>&gt;&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>, <code>&gt;!</code>, <code>&gt;&gt;</code>, <code>&lt;&lt;</code>, <code>&amp;&gt;&gt;</code>, <code>&amp;&amp;&gt;&gt;</code>, <code>?&gt;&gt;</code>, <code>~</code>) работают на уровне потока значений: захватывают результат в переменную, перехватывают ошибку или перенаправляют потоки данных между источниками и приёмниками. Типовая схема конвейера: источник данных → операция преобразования (<code>|&gt;</code>) → запись/приём (<code>&gt;&gt;</code>, <code>&gt;!</code>, <code>&lt;&lt;</code>) → контроль ошибок (<code>?&gt;&gt;</code>, <code>?&gt;&gt;&gt;</code>).</p>
             <div class="highlight-block">
               <div class="code-block-caption">Потоковый захват &gt;&gt;&gt; и композиция</div>
               <div class="highlight"><pre data-lang="ulang">func main() -> int {
@@ -613,6 +614,25 @@ class Admin extends User {
     println("captured=" + string(captured) + ", val=" + string(val))
     // Вывод: captured=42, val=42
     return 0
+}</pre></div>
+            </div>
+            <div class="highlight-block">
+              <div class="code-block-caption">Функциональный конвейер |&gt; и композиция функций</div>
+              <div class="highlight"><pre data-lang="ulang">func double(x: int) -> int {
+    return x * 2
+}
+func add(x: int, y: int) -> int {
+    return x + y
+}
+func to_str(x: int) -> string {
+    return "Результат: " + string(x)
+}
+
+val := 10 |> double
+res := 5 |> double |> add(3) |> to_str
+
+println(res)
+// Вывод: Результат: 13
 }</pre></div>
             </div>
 
