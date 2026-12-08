@@ -20,7 +20,8 @@ using namespace ulang::parser;
 namespace {
 
 std::pair<std::shared_ptr<Program>, std::vector<std::string>> parse(const std::string& src) {
-    auto l = std::make_unique<lexer::Lexer>(src);
+    auto srcBuf = std::make_shared<std::string>(src);
+    auto l = std::make_unique<lexer::Lexer>(srcBuf);
     Parser p(std::move(l));
     auto prog = p.parseProgram();
     std::vector<std::string> msgs;

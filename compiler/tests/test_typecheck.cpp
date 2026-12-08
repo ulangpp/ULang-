@@ -18,7 +18,8 @@ using namespace ulang::typecheck;
 namespace {
 
 std::vector<std::string> check(const std::string& src) {
-    auto l = std::make_unique<lexer::Lexer>(src);
+    auto srcBuf = std::make_shared<std::string>(src);
+    auto l = std::make_unique<lexer::Lexer>(srcBuf);
     parser::Parser p(std::move(l));
     auto prog = p.parseProgram();
     MT_CHECK_EQ(p.syntaxErrors().size(), 0u);

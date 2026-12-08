@@ -144,8 +144,18 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
         ulang::parser::Parser modP(std::move(modLex));
         auto modProg = modP.parseProgram();
         if (modProg && modP.syntaxErrors().empty()) {
+            // Retain the module's source buffer and string pool so that
+            // Token::literal (string_view) views from its tokens remain valid.
+            modP.attachToProgram(modProg);
             if (!loadImportedModules(modProg, modFile, loaded, dllOnlyStd, isWinTarget, errorOut)) {
                 return false;
+            }
+            // Move the module's retained buffers into the parent program.
+            for (auto& b : modProg->sourceBuffers) {
+                prog->sourceBuffers.push_back(std::move(b));
+            }
+            for (auto& p : modProg->stringPools) {
+                prog->stringPools.push_back(std::move(p));
             }
             for (auto& s : modProg->statements) {
                 if (auto* fn = dynamic_cast<ulang::ast::FuncDeclaration*>(s.get())) {
@@ -332,7 +342,7 @@ bool readFile(const std::string& path, std::string& out) {
     return true;
 }
 
-std::string hexEncode(const std::string& bytes) {
+std::string hexEncode(std::string_view bytes) {
     static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
     out.reserve(bytes.size() * 2);
@@ -379,13 +389,13 @@ int handleLex(const std::vector<std::string>& args) {
         return usage();
     }
 
-    std::string source;
-    if (!readFile(path, source)) {
+    auto source = std::make_shared<std::string>();
+    if (!readFile(path, *source)) {
         std::cerr << "ulang++ lex: cannot read '" << path << "'\n";
         return 1;
     }
 
-    ulang::lexer::Lexer lexer(std::move(source));
+    ulang::lexer::Lexer lexer(source);
     const auto tokens = lexer.tokenize();
     if (dump) {
         dumpTokens(tokens);
@@ -415,8 +425,8 @@ int handleParse(const std::vector<std::string>& args) {
         return usage();
     }
 
-    std::string source;
-    if (!readFile(path, source)) {
+    auto source = std::make_shared<std::string>();
+    if (!readFile(path, *source)) {
         std::cerr << "ulang++ parse: cannot read '" << path << "'\n";
         return 1;
     }
@@ -426,7 +436,7 @@ int handleParse(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, true);
+        std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
     }
 
@@ -456,8 +466,8 @@ int handleCheck(const std::vector<std::string>& args) {
         return usage();
     }
 
-    std::string source;
-    if (!readFile(path, source)) {
+    auto source = std::make_shared<std::string>();
+    if (!readFile(path, *source)) {
         std::cerr << "ulang++ check: cannot read '" << path << "'\n";
         return 1;
     }
@@ -467,7 +477,7 @@ int handleCheck(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, true);
+        std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
     }
 
@@ -486,10 +496,10 @@ int handleCheck(const std::vector<std::string>& args) {
         return 1;
     }
 
-    ulang::typecheck::Checker c(path, source);
+    ulang::typecheck::Checker c(path, *source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, true);
+        std::cerr << ulang::diag::formatReport(path, *source, errs, true);
         return 1;
     }
 
@@ -517,8 +527,8 @@ int handleIR(const std::vector<std::string>& args) {
         return usage();
     }
 
-    std::string source;
-    if (!readFile(path, source)) {
+    auto source = std::make_shared<std::string>();
+    if (!readFile(path, *source)) {
         std::cerr << "ulang++ ir: cannot read '" << path << "'\n";
         return 1;
     }
@@ -528,7 +538,7 @@ int handleIR(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, true);
+        std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
     }
 
@@ -540,10 +550,10 @@ int handleIR(const std::vector<std::string>& args) {
         return 1;
     }
 
-    ulang::typecheck::Checker c(path, source);
+    ulang::typecheck::Checker c(path, *source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, true);
+        std::cerr << ulang::diag::formatReport(path, *source, errs, true);
         return 1;
     }
 
@@ -628,8 +638,8 @@ int handleBuild(const std::vector<std::string>& args) {
         }
     }
 
-    std::string source;
-    if (!readFile(path, source)) {
+    auto source = std::make_shared<std::string>();
+    if (!readFile(path, *source)) {
         std::cerr << "ulang++ build: cannot read '" << path << "'\n";
         return 1;
     }
@@ -638,7 +648,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, true);
+        std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
     }
 
@@ -659,10 +669,10 @@ int handleBuild(const std::vector<std::string>& args) {
         return 1;
     }
 
-    ulang::typecheck::Checker c(path, source);
+    ulang::typecheck::Checker c(path, *source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, true);
+        std::cerr << ulang::diag::formatReport(path, *source, errs, true);
         return 1;
     }
 

@@ -285,7 +285,7 @@ inline constexpr std::string_view SuffixGB = "GB";
 
 struct Token {
     Kind type = Kind::Illegal;
-    std::string literal;
+    std::string_view literal;  // Non-owning view into the source buffer / arena.
     int line = 0;
     int column = 0;
 

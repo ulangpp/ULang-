@@ -48,9 +48,17 @@ public:
     const std::vector<std::shared_ptr<diag::SyntaxError>>& syntaxErrors() const { return syntaxErrors_; }
     std::string diagnosticReport(const std::string& filename, const std::string& source, bool useColor = false) const;
 
+    // Transfers ownership of the source buffer and string pool into the given
+    // Program so that string_view literals remain valid after the Parser dies.
+    void attachToProgram(std::shared_ptr<ast::Program> program);
+
 private:
     using PrefixParseFn = ast::ExpressionPtr (Parser::*)();
     using InfixParseFn = ast::ExpressionPtr (Parser::*)(ast::ExpressionPtr);
+
+    std::unordered_map<token::Kind, PrefixParseFn> prefixParseFns_;
+    std::unordered_map<token::Kind, InfixParseFn> infixParseFns_;
+    std::unordered_map<token::Kind, int> precedences_;
 
     void nextToken();
     bool curTokenIs(token::Kind t) const;
@@ -146,6 +154,11 @@ private:
 
     std::unique_ptr<lexer::Lexer> ownedLexer_;
     lexer::Lexer* l_ = nullptr;
+    // Retained ownership of the source buffer and decoded-string arena so that
+    // Token::literal (string_view) views remain valid for the lifetime of the
+    // Parser and the AST it produces.
+    std::shared_ptr<const std::string> sourceBuffer_;
+    std::shared_ptr<std::deque<std::string>> stringPool_;
     token::Token curToken_;
     token::Token peekToken_;
     std::vector<std::string> errors_;
@@ -153,9 +166,6 @@ private:
     bool constexprModifier_ = false;
     int continuationDedents_ = 0;
 
-    std::unordered_map<token::Kind, PrefixParseFn> prefixParseFns_;
-    std::unordered_map<token::Kind, InfixParseFn> infixParseFns_;
-    std::unordered_map<token::Kind, int> precedences_;
 };
 
 } // namespace ulang::parser

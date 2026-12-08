@@ -22,7 +22,7 @@ std::string join(const std::vector<std::string>& list, const std::string& sep) {
 } // namespace
 
 std::string Program::tokenLiteral() const {
-    if (!token.literal.empty()) return token.literal;
+    if (!token.literal.empty()) return std::string(token.literal);
     if (!statements.empty() && statements[0]) return statements[0]->tokenLiteral();
     return "";
 }

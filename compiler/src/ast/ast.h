@@ -4,9 +4,11 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "token/token.h"
@@ -107,7 +109,7 @@ public:
     std::vector<std::string> types;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -119,15 +121,26 @@ public:
     ExpressionPtr arg;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
 // Program is the root node of every ULang++ abstract syntax tree.
+// It retains ownership of all source buffers (main file + recursively imported
+// modules) and all decoded string pools so that Token::literal (string_view)
+// and any string_pool views remain valid for the lifetime of the Program.
 class Program : public Statement {
 public:
     token::Token token;
     std::vector<StatementPtr> statements;
+
+    // Shared ownership of source buffers: main file + every imported module.
+    // Kept as shared_ptr<const string> so Token::literal views stay valid.
+    std::vector<std::shared_ptr<const std::string>> sourceBuffers;
+
+    // Arenas of decoded strings (STRING/FSTRING/etc. results from the lexer).
+    // std::deque is used so that string addresses never invalidate on growth.
+    std::vector<std::shared_ptr<std::deque<std::string>>> stringPools;
 
     void statementNode() override {}
     std::string tokenLiteral() const override;
@@ -141,7 +154,7 @@ public:
     std::string value;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return value; }
 };
 
@@ -158,7 +171,7 @@ public:
     bool isConstexpr = false;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -171,7 +184,7 @@ public:
     ExpressionPtr defaultValue;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -182,7 +195,7 @@ public:
     std::vector<StatementPtr> statements;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -208,7 +221,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -223,7 +236,7 @@ public:
     bool isConst = false;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -237,7 +250,7 @@ public:
     std::vector<std::shared_ptr<StructField>> fields;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -248,7 +261,7 @@ public:
     std::string visibility;
     std::shared_ptr<FuncDeclaration> func;
 
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string name() const { return func ? func->name : ""; }
     std::string toString() const override;
 };
@@ -267,7 +280,7 @@ public:
     std::vector<std::shared_ptr<StructDeclaration>> nestedStructs;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -279,7 +292,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -293,7 +306,7 @@ public:
     std::shared_ptr<BlockStatement> elseBlock;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -305,7 +318,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -318,7 +331,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -331,7 +344,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -342,7 +355,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -353,7 +366,7 @@ public:
     ExpressionPtr value;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -363,7 +376,7 @@ public:
     token::Token token;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "break"; }
 };
 
@@ -373,7 +386,7 @@ public:
     token::Token token;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "continue"; }
 };
 
@@ -384,7 +397,7 @@ public:
     ExpressionPtr expression;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -400,7 +413,7 @@ public:
     bool isInclude = false;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -412,7 +425,7 @@ public:
     std::shared_ptr<BlockStatement> handler;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -424,7 +437,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -436,7 +449,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -450,7 +463,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -464,7 +477,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -475,7 +488,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -488,7 +501,7 @@ public:
     std::shared_ptr<BlockStatement> rollback;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -498,7 +511,7 @@ public:
     token::Token token;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "wait"; }
 };
 
@@ -509,7 +522,7 @@ public:
     ExpressionPtr condition;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -520,7 +533,7 @@ public:
     ExpressionPtr expression;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "defer " + (expression ? expression->toString() : ""); }
 };
 
@@ -531,7 +544,7 @@ public:
     ExpressionPtr value;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "throw " + (value ? value->toString() : ""); }
 };
 
@@ -546,7 +559,7 @@ public:
     std::shared_ptr<BlockStatement> finallyBody;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "try/catch"; }
 };
 
@@ -558,7 +571,7 @@ public:
     std::shared_ptr<BlockStatement> body;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -571,7 +584,7 @@ public:
     std::shared_ptr<BlockStatement> defaultCase;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -582,8 +595,8 @@ public:
     int64_t value = 0;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
-    std::string toString() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
+    std::string toString() const override { return std::string(token.literal); }
 };
 
 // FloatLiteral represents a floating-point constant value.
@@ -593,8 +606,8 @@ public:
     double value = 0.0;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
-    std::string toString() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
+    std::string toString() const override { return std::string(token.literal); }
 };
 
 // StringLiteral represents a string literal value.
@@ -604,8 +617,8 @@ public:
     std::string value;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
-    std::string toString() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
+    std::string toString() const override { return std::string(token.literal); }
 };
 
 // BooleanLiteral represents a boolean true or false literal.
@@ -615,8 +628,8 @@ public:
     bool value = false;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
-    std::string toString() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
+    std::string toString() const override { return std::string(token.literal); }
 };
 
 // NullLiteral represents a null literal constant.
@@ -625,7 +638,7 @@ public:
     token::Token token;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "null"; }
 };
 
@@ -636,7 +649,7 @@ public:
     std::vector<ExpressionPtr> elements;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -647,7 +660,7 @@ public:
     ExpressionPtr key;
     ExpressionPtr value;
 
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -658,7 +671,7 @@ public:
     std::vector<std::shared_ptr<MapPair>> pairs;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -670,7 +683,7 @@ public:
     ExpressionPtr right;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -683,7 +696,7 @@ public:
     ExpressionPtr right;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -696,7 +709,7 @@ public:
     std::map<std::string, ExpressionPtr> kwargs;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -708,7 +721,7 @@ public:
     ExpressionPtr index;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -720,7 +733,7 @@ public:
     std::string field;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -732,7 +745,7 @@ public:
     ExpressionPtr value;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -745,7 +758,7 @@ public:
     ExpressionPtr target;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -757,7 +770,7 @@ public:
     ExpressionPtr right;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -769,7 +782,7 @@ public:
     ExpressionPtr duration;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -780,7 +793,7 @@ public:
     ExpressionPtr prompt;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -792,7 +805,7 @@ public:
     ExpressionPtr body;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -804,7 +817,7 @@ public:
     ExpressionPtr code;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -817,7 +830,7 @@ public:
     bool inclusive = false;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -829,7 +842,7 @@ public:
     std::vector<ExpressionPtr> args;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -840,7 +853,7 @@ public:
     std::string name;
     ExpressionPtr value;
 
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -854,7 +867,7 @@ public:
     std::vector<std::shared_ptr<Decorator>> decorators;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -866,7 +879,7 @@ public:
     std::vector<std::shared_ptr<FuncParam>> params;
     std::shared_ptr<TypeAnnotation> returnType;
 
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -880,7 +893,7 @@ public:
     std::vector<std::shared_ptr<Decorator>> decorators;
 
     void statementNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 
@@ -891,7 +904,7 @@ public:
     ExpressionPtr expression;
 
     void expressionNode() override {}
-    std::string tokenLiteral() const override { return token.literal; }
+    std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
 

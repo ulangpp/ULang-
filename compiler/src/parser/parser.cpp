@@ -40,8 +40,11 @@ std::string trimSpace(const std::string& s) {
 } // namespace
 
 Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
-    : ownedLexer_(std::move(lexer)), l_(ownedLexer_.get()) {
-    
+    : ownedLexer_(std::move(lexer)),
+      l_(ownedLexer_.get()),
+      sourceBuffer_(l_->sourceBuffer()),
+      stringPool_(l_->stringPool()) {
+
     // Register precedences
     precedences_[token::STREAM_OUT]       = STREAM;
     precedences_[token::STREAM_APPEND]    = STREAM;
@@ -176,6 +179,8 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
 
 Parser::Parser(lexer::Lexer* lexer) : Parser(std::unique_ptr<lexer::Lexer>(nullptr)) {
     l_ = lexer;
+    sourceBuffer_ = l_->sourceBuffer();
+    stringPool_ = l_->stringPool();
     curToken_ = l_->nextToken();
     while (curToken_.type == token::COMMENT) {
         curToken_ = l_->nextToken();
@@ -210,7 +215,16 @@ std::shared_ptr<ast::Program> Parser::parseProgram() {
         }
     }
 
+    // Retain source buffer and string pool in the Program so that
+    // Token::literal (string_view) views stay valid after the Parser dies.
+    attachToProgram(program);
+
     return program;
+}
+
+void Parser::attachToProgram(std::shared_ptr<ast::Program> program) {
+    if (sourceBuffer_) program->sourceBuffers.push_back(sourceBuffer_);
+    if (stringPool_) program->stringPools.push_back(stringPool_);
 }
 
 void Parser::nextToken() {
@@ -246,35 +260,35 @@ void Parser::peekError(token::Kind t) {
     std::string msg, suggestion;
     switch (t) {
     case token::RPAREN:
-        msg = "expected ')' to close parenthesis, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected ')' to close parenthesis, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "did you forget a closing ')'?";
         break;
     case token::RBRACKET:
-        msg = "expected ']' to close list or index, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected ']' to close list or index, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "did you forget a closing ']'?";
         break;
     case token::RBRACE:
-        msg = "expected '}' to close block or map, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected '}' to close block or map, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "did you forget a closing '}'?";
         break;
     case token::COLON:
-        msg = "expected ':' before block or in type annotation, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected ':' before block or in type annotation, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "block headers and type annotations require ':'";
         break;
     case token::ASSIGN:
-        msg = "expected '=' after declaration, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected '=' after declaration, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "variable declarations require an initial value: 'x: type = value;' or 'x := value;'";
         break;
     case token::IN:
-        msg = "expected 'in' in for-loop, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected 'in' in for-loop, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "for-loops use the syntax 'for <item> in <iterable>:'";
         break;
     case token::LPAREN:
-        msg = "expected '(' after function or call, got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected '(' after function or call, got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "enclose arguments or parameter lists in parentheses '(...)'";
         break;
     default:
-        msg = "expected next token to be " + std::string(token::kindName(t)) + ", got \"" + tok.literal + "\" (" + std::string(token::kindName(tok.type)) + ")";
+        msg = "expected next token to be " + std::string(token::kindName(t)) + ", got \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(tok.type)) + ")";
         suggestion = "expected '" + std::string(token::kindName(t)) + "' here";
         break;
     }
@@ -316,7 +330,7 @@ bool Parser::expectBlockBrace(const std::string& contextName) {
     err->line = curToken_.line;
     err->column = col;
     err->message = "expected '{' after " + contextName;
-    err->token = curToken_.literal;
+    err->token = std::string(curToken_.literal);
     err->length = 1;
     err->suggestion = "add '{' after '" + contextName + "' to begin the block";
     syntaxErrors_.push_back(err);
@@ -371,11 +385,11 @@ void Parser::noPrefixParseFnError(token::Kind t) {
         suggestion = "check block indentation: indentation decreased to an invalid level";
         break;
     case token::ILLEGAL:
-        msg = "illegal character \"" + tok.literal + "\"";
+        msg = "illegal character \"" + std::string(tok.literal) + "\"";
         suggestion = "remove or replace the invalid character";
         break;
     default:
-        msg = "unexpected token \"" + tok.literal + "\" (" + std::string(token::kindName(t)) + ")";
+        msg = "unexpected token \"" + std::string(tok.literal) + "\" (" + std::string(token::kindName(t)) + ")";
         suggestion = "check the syntax around this token";
         break;
     }
@@ -610,11 +624,11 @@ ast::StatementPtr Parser::parseStatementInternal() {
                 nextToken(); // (
                 if (peekTokenIs(token::IDENT)) {
                     nextToken();
-                    s->catchParam = curToken_.literal;
+                    s->catchParam = std::string(curToken_.literal);
                     if (peekTokenIs(token::COLON)) {
                         nextToken(); // ':'
                         nextToken(); // type name
-                        s->catchType = curToken_.literal;
+                        s->catchType = std::string(curToken_.literal);
                     }
                 }
                 if (!expectPeek(token::RPAREN)) return nullptr;
@@ -654,7 +668,7 @@ ast::StatementPtr Parser::parseStatementInternal() {
             if (!visibility.empty() || isConst) {
                 return parseTypedVarDeclaration(visibility, isConst, decorators);
             }
-            reportAt(curToken_, "declare variables as 'name: " + curToken_.literal + " = value;'",
+            reportAt(curToken_, "declare variables as 'name: " + std::string(curToken_.literal) + " = value;'",
                      "C-style declarations are not supported");
             while (!peekTokenIs(token::NEWLINE) && !peekTokenIs(token::EOF_TOKEN) && !peekTokenIs(token::DEDENT)) {
                 nextToken();
@@ -673,7 +687,7 @@ ast::StatementPtr Parser::parseStatementInternal() {
         }
         if (!visibility.empty() || isConst) {
             reportAt(curToken_, "write 'public int: x = 10;', 'private int: x = 10;' or 'const int: x = 10;'",
-                     "modifier \"" + curToken_.literal + "\" must be followed by a variable declaration");
+                     "modifier \"" + std::string(curToken_.literal) + "\" must be followed by a variable declaration");
             consumeStatementEnd();
             return nullptr;
         }
@@ -682,7 +696,7 @@ ast::StatementPtr Parser::parseStatementInternal() {
     default:
         if (!visibility.empty() || isConst) {
             reportAt(curToken_, "write 'public int: x = 10;', 'private int: x = 10;' or 'const int: x = 10;'",
-                     "modifier \"" + curToken_.literal + "\" must be followed by a variable declaration");
+                     "modifier \"" + std::string(curToken_.literal) + "\" must be followed by a variable declaration");
             consumeStatementEnd();
             return nullptr;
         }
@@ -745,11 +759,11 @@ std::shared_ptr<ast::Decorator> Parser::parseDecorator() {
 
     if (!curTokenIs(token::IDENT)) {
         reportAt(curToken_, "provide a decorator name: '@memoize' or '@timeout(5s)'",
-                 "expected identifier after '@', got \"" + curToken_.literal + "\"");
+                 "expected identifier after '@', got \"" + std::string(curToken_.literal) + "\"");
         return nullptr;
     }
 
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
     ast::ExpressionPtr arg;
 
     if (peekTokenIs(token::LPAREN)) {
@@ -774,7 +788,7 @@ std::shared_ptr<ast::VarDeclaration> Parser::parseVarDeclaration(const std::vect
     auto tok = curToken_;
     auto name = std::make_shared<ast::Identifier>();
     name->token = tok;
-    name->value = tok.literal;
+    name->value = std::string(tok.literal);
 
     std::shared_ptr<ast::TypeAnnotation> typeAnnotation;
     ast::ExpressionPtr value;
@@ -821,7 +835,7 @@ std::shared_ptr<ast::VarDeclaration> Parser::parseTypedVarDeclaration(const std:
     }
     if (!peekTokenIs(token::IDENT) && !token::isTypeKeyword(peekToken_.type)) {
         reportAt(curToken_, "write '" + firstModifier(visibility, isConst) + " int: x = 10;'",
-                 "expected variable name after type \"" + typeAnnotation->toString() + "\", got \"" + peekToken_.literal + "\"");
+                 "expected variable name after type \"" + typeAnnotation->toString() + "\", got \"" + std::string(peekToken_.literal) + "\"");
         consumeStatementEnd();
         return nullptr;
     }
@@ -830,7 +844,7 @@ std::shared_ptr<ast::VarDeclaration> Parser::parseTypedVarDeclaration(const std:
     auto nameTok = curToken_;
     auto name = std::make_shared<ast::Identifier>();
     name->token = nameTok;
-    name->value = nameTok.literal;
+    name->value = std::string(nameTok.literal);
 
     ast::ExpressionPtr value;
     if (peekTokenIs(token::ASSIGN)) {
@@ -871,10 +885,10 @@ std::shared_ptr<ast::FuncDeclaration> Parser::parseFuncDeclaration(bool isPublic
     bool isOperator = token::isOperatorKind(curToken_.type);
     if (!curTokenIs(token::IDENT) && !token::isTypeKeyword(curToken_.type) && !isOperator) {
         reportAt(curToken_, "provide a valid function name, e.g. 'func calculate():'",
-                 "expected function name after '" + tok.literal + "', got \"" + curToken_.literal + "\"");
+                 "expected function name after '" + std::string(tok.literal) + "', got \"" + std::string(curToken_.literal) + "\"");
         return nullptr;
     }
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
 
     // Optional generic type parameters: func identity[T](x: T) -> T
     std::vector<std::string> typeParams;
@@ -882,7 +896,7 @@ std::shared_ptr<ast::FuncDeclaration> Parser::parseFuncDeclaration(bool isPublic
         nextToken(); // '[' becomes current
         nextToken(); // first type parameter
         while (!curTokenIs(token::RBRACKET) && !curTokenIs(token::EOF_TOKEN)) {
-            if (curTokenIs(token::IDENT)) typeParams.push_back(curToken_.literal);
+            if (curTokenIs(token::IDENT)) typeParams.push_back(std::string(curToken_.literal));
             nextToken();
             if (curTokenIs(token::COMMA)) nextToken();
         }
@@ -974,7 +988,7 @@ std::vector<std::shared_ptr<ast::FuncParam>> Parser::parseFuncParams() {
 
     while (!curTokenIs(token::RPAREN) && !curTokenIs(token::EOF_TOKEN)) {
         auto paramTok = curToken_;
-        std::string paramName = paramTok.literal;
+        std::string paramName = std::string(paramTok.literal);
         auto param = std::make_shared<ast::FuncParam>();
         param->token = paramTok;
         param->name = paramName;
@@ -984,7 +998,7 @@ std::vector<std::shared_ptr<ast::FuncParam>> Parser::parseFuncParams() {
             nextToken(); // type start
             param->typeAnnotation = parseTypeAnnotation();
         } else if (peekTokenIs(token::IDENT) || token::isTypeKeyword(peekToken_.type)) {
-            reportAt(peekToken_, "write parameter types with a colon: '" + paramName + ": " + peekToken_.literal + "'",
+            reportAt(peekToken_, "write parameter types with a colon: '" + paramName + ": " + std::string(peekToken_.literal) + "'",
                      "missing ':' before type annotation for parameter '" + paramName + "'");
             nextToken();
             param->typeAnnotation = parseTypeAnnotation();
@@ -1027,11 +1041,11 @@ std::shared_ptr<ast::StructDeclaration> Parser::parseStructDeclaration(bool isPu
 
     if (!curTokenIs(token::IDENT)) {
         reportAt(curToken_, "provide a struct name, e.g. 'struct User:'",
-                 "expected struct name after 'struct', got \"" + curToken_.literal + "\"");
+                 "expected struct name after 'struct', got \"" + std::string(curToken_.literal) + "\"");
         return nullptr;
     }
 
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
     bool isBraced = false;
 
     skipPeekNewlines();
@@ -1073,7 +1087,7 @@ std::shared_ptr<ast::StructDeclaration> Parser::parseStructDeclaration(bool isPu
         bool fieldIsConst = false;
         parseVarModifiers(fieldVisibility, fieldIsConst);
         auto fieldTok = curToken_;
-        std::string fieldName = fieldTok.literal;
+        std::string fieldName = std::string(fieldTok.literal);
 
         std::shared_ptr<ast::TypeAnnotation> typeAnnot;
         ast::ExpressionPtr defaultVal;
@@ -1088,7 +1102,7 @@ std::shared_ptr<ast::StructDeclaration> Parser::parseStructDeclaration(bool isPu
             }
             nextToken();
             fieldTok = curToken_;
-            fieldName = fieldTok.literal;
+            fieldName = std::string(fieldTok.literal);
         } else if (peekTokenIs(token::COLON)) {
             nextToken(); // ':'
             nextToken(); // type start
@@ -1148,11 +1162,11 @@ std::shared_ptr<ast::ClassDeclaration> Parser::parseClassDeclaration(bool isPubl
 
     if (!curTokenIs(token::IDENT)) {
         reportAt(curToken_, "provide a class name, e.g. 'class User:'",
-                 "expected class name after 'class', got \"" + curToken_.literal + "\"");
+                 "expected class name after 'class', got \"" + std::string(curToken_.literal) + "\"");
         return nullptr;
     }
 
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
     std::string parent;
     token::Token parentTok;
 
@@ -1162,7 +1176,7 @@ std::shared_ptr<ast::ClassDeclaration> Parser::parseClassDeclaration(bool isPubl
         if (!curTokenIs(token::IDENT)) {
             reportAt(curToken_, "write 'class Child extends Parent:'", "expected a base class name after 'extends'");
         } else {
-            parent = curToken_.literal;
+            parent = std::string(curToken_.literal);
             parentTok = curToken_;
         }
     }
@@ -1269,7 +1283,7 @@ std::shared_ptr<ast::EnumDeclaration> Parser::parseEnumDeclaration(bool isPublic
         reportAt(curToken_, "provide an enum name, e.g. 'enum Status {'", "expected enum name");
         return nullptr;
     }
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
 
     bool isBraced = false;
     skipPeekNewlines();
@@ -1309,7 +1323,7 @@ std::shared_ptr<ast::EnumDeclaration> Parser::parseEnumDeclaration(bool isPublic
         }
 
         auto varTok = curToken_;
-        std::string varName = varTok.literal;
+        std::string varName = std::string(varTok.literal);
         ast::ExpressionPtr varVal;
 
         if (peekTokenIs(token::ASSIGN)) {
@@ -1353,7 +1367,7 @@ std::shared_ptr<ast::InterfaceDeclaration> Parser::parseInterfaceDeclaration(boo
         reportAt(curToken_, "provide an interface name, e.g. 'interface Greeter {'", "expected interface name");
         return nullptr;
     }
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
 
     bool isBraced = false;
     skipPeekNewlines();
@@ -1396,7 +1410,7 @@ std::shared_ptr<ast::InterfaceDeclaration> Parser::parseInterfaceDeclaration(boo
                 nextToken();
                 continue;
             }
-            std::string mName = curToken_.literal;
+            std::string mName = std::string(curToken_.literal);
             if (!expectPeek(token::LPAREN)) continue;
             auto params = parseFuncParams();
             std::shared_ptr<ast::TypeAnnotation> retType;
@@ -1444,7 +1458,7 @@ ast::ExpressionPtr Parser::parseAwaitExpression() {
 
 std::shared_ptr<ast::StructField> Parser::parseClassField(const std::string& visibility, bool isConst) {
     auto fieldTok = curToken_;
-    std::string fieldName = fieldTok.literal;
+    std::string fieldName = std::string(fieldTok.literal);
 
     std::shared_ptr<ast::TypeAnnotation> typeAnnot;
     ast::ExpressionPtr defaultVal;
@@ -1459,7 +1473,7 @@ std::shared_ptr<ast::StructField> Parser::parseClassField(const std::string& vis
         }
         nextToken();
         fieldTok = curToken_;
-        fieldName = fieldTok.literal;
+        fieldName = std::string(fieldTok.literal);
     } else if (peekTokenIs(token::COLON)) {
         nextToken(); // ':'
         nextToken(); // type start
@@ -1542,7 +1556,7 @@ std::shared_ptr<ast::BlockStatement> Parser::parseBlockStatement() {
         err->line = tok.line;
         err->column = tok.column;
         err->message = "expected an indented block";
-        err->token = tok.literal;
+        err->token = std::string(tok.literal);
         err->length = static_cast<int>(tok.literal.length());
         err->suggestion = "indent the block body by 4 spaces or 1 tab";
         syntaxErrors_.push_back(err);
@@ -1700,12 +1714,12 @@ std::shared_ptr<ast::ForStatement> Parser::parseForStatement() {
         return nullptr;
     }
 
-    std::string varName = curToken_.literal;
+    std::string varName = std::string(curToken_.literal);
     if (peekTokenIs(token::COMMA)) {
         nextToken(); // ','
         varName += ", ";
         nextToken(); // next ident
-        varName += curToken_.literal;
+        varName += std::string(curToken_.literal);
     }
 
     if (!expectPeek(token::IN)) return nullptr;
@@ -1731,12 +1745,12 @@ std::shared_ptr<ast::ForEachStatement> Parser::parseForEachStatement() {
         return nullptr;
     }
 
-    std::string varName = curToken_.literal;
+    std::string varName = std::string(curToken_.literal);
     if (peekTokenIs(token::COMMA)) {
         nextToken();
         varName += ", ";
         nextToken();
-        varName += curToken_.literal;
+        varName += std::string(curToken_.literal);
     }
 
     if (!expectPeek(token::IN)) return nullptr;
@@ -1807,15 +1821,15 @@ std::shared_ptr<ast::UseStatement> Parser::parseUseStatement() {
     std::string alias;
 
     if (curTokenIs(token::STRING)) {
-        modulePath = curToken_.literal;
+        modulePath = std::string(curToken_.literal);
     } else {
-        modulePath = curToken_.literal;
+        modulePath = std::string(curToken_.literal);
         while (peekTokenIs(token::DOT) || peekTokenIs(token::SLASH)) {
             nextToken();
-            modulePath += curToken_.literal;
+            modulePath += std::string(curToken_.literal);
             if (peekTokenIs(token::IDENT) || token::isTypeKeyword(peekToken_.type) || token::isKeyword(peekToken_.type)) {
                 nextToken();
-                modulePath += curToken_.literal;
+                modulePath += std::string(curToken_.literal);
             }
         }
     }
@@ -1826,7 +1840,7 @@ std::shared_ptr<ast::UseStatement> Parser::parseUseStatement() {
         while (!peekTokenIs(token::RPAREN) && !peekTokenIs(token::EOF_TOKEN)) {
             nextToken();
             skipNewlines();
-            symbols.push_back(curToken_.literal);
+            symbols.push_back(std::string(curToken_.literal));
             skipPeekNewlines();
             if (peekTokenIs(token::COMMA)) {
                 nextToken();
@@ -1841,7 +1855,7 @@ std::shared_ptr<ast::UseStatement> Parser::parseUseStatement() {
     if (peekTokenIs(token::AS)) {
         nextToken(); // 'as'
         nextToken(); // alias
-        alias = curToken_.literal;
+        alias = std::string(curToken_.literal);
     }
 
     consumeStatementEnd();
@@ -1895,7 +1909,7 @@ std::shared_ptr<ast::WatchStatement> Parser::parseWatchStatement() {
 std::shared_ptr<ast::TestStatement> Parser::parseTestStatement() {
     auto testTok = curToken_;
     nextToken();
-    std::string name = curToken_.literal;
+    std::string name = std::string(curToken_.literal);
     if (peekTokenIs(token::COLON)) nextToken();
     auto body = parseBlockStatement();
 
@@ -1982,12 +1996,12 @@ ast::StatementPtr Parser::parseBaStatement() {
     if (peekTokenIs(token::FOR)) {
         nextToken(); // 'for'
         nextToken(); // variable
-        std::string varName = curToken_.literal;
+        std::string varName = std::string(curToken_.literal);
         if (peekTokenIs(token::COMMA)) {
             nextToken();
             varName += ", ";
             nextToken();
-            varName += curToken_.literal;
+            varName += std::string(curToken_.literal);
         }
 
         if (!expectPeek(token::IN)) return nullptr;
@@ -2228,14 +2242,14 @@ std::shared_ptr<ast::TypeAnnotation> Parser::parseTypeAnnotationWithUnion(bool a
     std::vector<std::string> types;
 
     for (;;) {
-        std::string typeStr = curToken_.literal;
+        std::string typeStr = std::string(curToken_.literal);
 
         while (peekTokenIs(token::DOT)) {
             nextToken(); // '.'
             typeStr += ".";
             if (peekTokenIs(token::IDENT) || token::isTypeKeyword(peekToken_.type)) {
                 nextToken();
-                typeStr += curToken_.literal;
+                typeStr += std::string(curToken_.literal);
             }
         }
 
@@ -2253,7 +2267,7 @@ std::shared_ptr<ast::TypeAnnotation> Parser::parseTypeAnnotationWithUnion(bool a
                     typeStr += "]";
                     if (depth == 0) break;
                 } else {
-                    typeStr += curToken_.literal;
+                    typeStr += std::string(curToken_.literal);
                     if (peekTokenIs(token::COMMA)) {
                         nextToken();
                         typeStr += ", ";
@@ -2322,14 +2336,14 @@ ast::ExpressionPtr Parser::parseIdentifier() {
     }
     auto id = std::make_shared<ast::Identifier>();
     id->token = curToken_;
-    id->value = curToken_.literal;
+    id->value = std::string(curToken_.literal);
     return id;
 }
 
 ast::ExpressionPtr Parser::parseTypeIdentifier() {
     auto id = std::make_shared<ast::Identifier>();
     id->token = curToken_;
-    id->value = curToken_.literal;
+    id->value = std::string(curToken_.literal);
     return id;
 }
 
@@ -2337,7 +2351,7 @@ ast::ExpressionPtr Parser::parseIntegerLiteral() {
     auto lit = std::make_shared<ast::IntegerLiteral>();
     lit->token = curToken_;
 
-    std::string raw = curToken_.literal;
+    std::string raw = std::string(curToken_.literal);
     std::string cleaned = raw;
     const char* suffixes[] = {"ms", "s", "m", "h", "KB", "MB", "GB"};
     for (const char* suffix : suffixes) {
@@ -2366,7 +2380,7 @@ ast::ExpressionPtr Parser::parseIntegerLiteral() {
             lit->value = static_cast<int64_t>(fVal);
         } catch (...) {
             errors_.push_back("line " + std::to_string(curToken_.line) + ", col " + std::to_string(curToken_.column) +
-                              ": could not parse \"" + curToken_.literal + "\" as integer");
+                              ": could not parse \"" + std::string(curToken_.literal) + "\" as integer");
             return nullptr;
         }
     }
@@ -2378,7 +2392,7 @@ ast::ExpressionPtr Parser::parseFloatLiteral() {
     auto lit = std::make_shared<ast::FloatLiteral>();
     lit->token = curToken_;
 
-    std::string raw = curToken_.literal;
+    std::string raw = std::string(curToken_.literal);
     std::string cleaned = raw;
     const char* suffixes[] = {"ms", "s", "m", "h", "KB", "MB", "GB"};
     for (const char* suffix : suffixes) {
@@ -2393,7 +2407,7 @@ ast::ExpressionPtr Parser::parseFloatLiteral() {
         lit->value = std::stod(cleaned);
     } catch (...) {
         errors_.push_back("line " + std::to_string(curToken_.line) + ", col " + std::to_string(curToken_.column) +
-                          ": could not parse \"" + curToken_.literal + "\" as float");
+                          ": could not parse \"" + std::string(curToken_.literal) + "\" as float");
         return nullptr;
     }
 
@@ -2403,13 +2417,13 @@ ast::ExpressionPtr Parser::parseFloatLiteral() {
 ast::ExpressionPtr Parser::parseStringLiteral() {
     auto lit = std::make_shared<ast::StringLiteral>();
     lit->token = curToken_;
-    lit->value = curToken_.literal;
+    lit->value = std::string(curToken_.literal);
     return lit;
 }
 
 ast::ExpressionPtr Parser::parseFStringLiteral() {
     auto tok = curToken_;
-    const std::string& s = tok.literal;
+    std::string_view s = tok.literal;
     std::vector<FStringPart> parts;
     std::string lit;
     size_t i = 0;
@@ -2451,7 +2465,7 @@ ast::ExpressionPtr Parser::parseFStringLiteral() {
                 reportAt(tok, "f-string", "unclosed '{' in f-string");
                 return nullptr;
             }
-            std::string exprStr = s.substr(start, i - start);
+            std::string exprStr(s.substr(start, i - start));
             i++; // skip '}'
             parts.push_back({true, trimSpace(exprStr)});
             continue;
@@ -2491,7 +2505,8 @@ ast::ExpressionPtr Parser::parseFStringLiteral() {
                 reportAt(tok, "f-string", "empty expression in f-string '{}'");
                 return nullptr;
             }
-            auto subLex = std::make_unique<lexer::Lexer>(part.text);
+            auto subSrc = std::make_shared<std::string>(part.text);
+            auto subLex = std::make_unique<lexer::Lexer>(subSrc);
             Parser subP(std::move(subLex));
             auto expr = subP.parseExpression(LOWEST);
             if (!subP.errors().empty()) {
@@ -2538,7 +2553,7 @@ ast::ExpressionPtr Parser::parseNullLiteral() {
 
 ast::ExpressionPtr Parser::parsePrefixExpression() {
     auto tok = curToken_;
-    std::string op = curToken_.literal;
+    std::string op = std::string(curToken_.literal);
     nextToken();
     auto right = parseExpression(PREFIX);
 
@@ -2683,7 +2698,7 @@ ast::ExpressionPtr Parser::parseLambdaExpression() {
     std::vector<std::shared_ptr<ast::FuncParam>> params;
     while (!curTokenIs(token::PIPE_TYPE) && !curTokenIs(token::EOF_TOKEN)) {
         auto paramTok = curToken_;
-        std::string paramName = paramTok.literal;
+        std::string paramName = std::string(paramTok.literal);
         auto param = std::make_shared<ast::FuncParam>();
         param->token = paramTok;
         param->name = paramName;
@@ -2778,7 +2793,7 @@ std::vector<ast::ExpressionPtr> Parser::parseExpressionList(token::Kind end) {
 
 ast::ExpressionPtr Parser::parseInfixExpression(ast::ExpressionPtr left) {
     auto tok = curToken_;
-    std::string op = curToken_.literal;
+    std::string op = std::string(curToken_.literal);
     int precedence = curPrecedence();
 
     nextToken();
@@ -2802,7 +2817,7 @@ ast::ExpressionPtr Parser::parsePowerExpression(ast::ExpressionPtr left) {
     auto infix = std::make_shared<ast::InfixExpression>();
     infix->token = tok;
     infix->left = left;
-    infix->op = tok.literal;
+    infix->op = std::string(tok.literal);
     infix->right = right;
     return infix;
 }
@@ -2848,7 +2863,7 @@ ast::ExpressionPtr Parser::parseTimeoutExpression(ast::ExpressionPtr left) {
 
 ast::ExpressionPtr Parser::parseStreamExpression(ast::ExpressionPtr left) {
     auto tok = curToken_;
-    std::string op = tok.literal;
+    std::string op = std::string(tok.literal);
     nextToken();
     skipExpressionContinuation();
     auto target = parseExpression(STREAM);
@@ -2903,7 +2918,7 @@ std::pair<std::vector<ast::ExpressionPtr>, std::map<std::string, ast::Expression
 
     while (!curTokenIs(token::RPAREN) && !curTokenIs(token::EOF_TOKEN)) {
         if (curTokenIs(token::IDENT) && peekTokenIs(token::ASSIGN)) {
-            std::string kwName = curToken_.literal;
+            std::string kwName = std::string(curToken_.literal);
             nextToken(); // '='
             nextToken(); // value
             auto val = parseExpression(LOWEST);
@@ -2973,11 +2988,11 @@ ast::ExpressionPtr Parser::parseDotExpression(ast::ExpressionPtr left) {
 
     if (!curTokenIs(token::IDENT) && !token::isKeyword(curToken_.type) && !token::isTypeKeyword(curToken_.type)) {
         reportAt(curToken_, "provide a valid field or method name, e.g. 'obj.property'",
-                 "expected identifier after '.', got \"" + curToken_.literal + "\"");
+                 "expected identifier after '.', got \"" + std::string(curToken_.literal) + "\"");
         return nullptr;
     }
 
-    std::string fieldName = curToken_.literal;
+    std::string fieldName = std::string(curToken_.literal);
     auto dot = std::make_shared<ast::DotExpression>();
     dot->token = tok;
     dot->left = left;

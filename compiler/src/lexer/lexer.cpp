@@ -11,10 +11,10 @@ namespace {
 using token::Kind;
 using token::Token;
 
-inline Token make(Kind kind, std::string literal, int line, int column) {
+inline Token make(Kind kind, std::string_view literal, int line, int column) {
     Token tok;
     tok.type = kind;
-    tok.literal = std::move(literal);
+    tok.literal = literal;
     tok.line = line;
     tok.column = column;
     return tok;
@@ -22,15 +22,27 @@ inline Token make(Kind kind, std::string literal, int line, int column) {
 
 } // namespace
 
-Lexer::Lexer(std::string input) : input_(std::move(input)) {
+Lexer::Lexer(std::shared_ptr<std::string> input)
+    : input_(std::move(input)), view_(*input_),
+      stringPool_(std::make_shared<std::deque<std::string>>()) {
     // Skip a UTF-8 byte order mark: editors on Windows add it by default and
-    // it is not part of the program.
-    if (input_.size() >= 3 && static_cast<unsigned char>(input_[0]) == 0xEF &&
-        static_cast<unsigned char>(input_[1]) == 0xBB &&
-        static_cast<unsigned char>(input_[2]) == 0xBF) {
-        input_.erase(0, 3);
+    // it is not part of the program.  Recompute view_ after erasing the BOM.
+    if (input_->size() >= 3 && static_cast<unsigned char>((*input_)[0]) == 0xEF &&
+        static_cast<unsigned char>((*input_)[1]) == 0xBB &&
+        static_cast<unsigned char>((*input_)[2]) == 0xBF) {
+        input_->erase(0, 3);
+        view_ = *input_;
     }
     readChar();
+}
+
+Lexer::Lexer(std::string input)
+    : Lexer(std::make_shared<std::string>(std::move(input))) {
+}
+
+std::string_view Lexer::poolString(std::string s) {
+    stringPool_->push_back(std::move(s));
+    return std::string_view(stringPool_->back());
 }
 
 std::vector<Token> Lexer::tokenize() {
@@ -273,13 +285,9 @@ Token Lexer::nextToken() {
             readChar();
             readChar();
             readChar();
-        } else if (pendingIllegalAmp_) {
-            pendingIllegalAmp_ = false;
-            tok = make(Kind::Illegal, std::string(1, ch_), line, col);
-            readChar();
         } else if (peekChar() == '&') {
             pendingIllegalAmp_ = true;
-            tok = make(Kind::Illegal, std::string(1, ch_), line, col);
+            tok = make(Kind::Illegal, view_.substr(pos_, 1), line, col);
             readChar();
         } else {
             tok = make(Kind::Ampersand, "&", line, col);
@@ -300,7 +308,7 @@ Token Lexer::nextToken() {
             readChar();
             readChar();
         } else {
-            tok = make(Kind::Illegal, std::string(1, ch_), line, col);
+            tok = make(Kind::Illegal, view_.substr(pos_, 1), line, col);
             readChar();
         }
         break;
@@ -443,9 +451,9 @@ Token Lexer::nextToken() {
             return tok;
         }
         {
-            std::string literal = readIdentifier();
+            std::string_view literal = readIdentifier();
             Kind kind = token::lookupIdent(literal);
-            return make(kind, std::move(literal), line, col);
+            return make(kind, literal, line, col);
         }
 
     case 'f':
@@ -473,52 +481,10 @@ Token Lexer::nextToken() {
             return tok;
         }
         {
-            std::string literal = readIdentifier();
+            std::string_view literal = readIdentifier();
             Kind kind = token::lookupIdent(literal);
             return make(kind, std::move(literal), line, col);
         }
-
-    case '#': {
-        // Preprocessor-style include directive: `#include <std.io>` (or
-        // `#include "std.io"`).  The whole directive becomes one Include
-        // token whose literal is the module path.
-        readChar(); // consume '#'
-        std::string directive = readIdentifier();
-        if (directive != "include") {
-            tok = make(Kind::Illegal, "#" + directive, line, col);
-            break;
-        }
-        skipWhitespace();
-        std::string path;
-        if (ch_ == '<') {
-            readChar();
-            while (ch_ != '>' && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
-                path.push_back(ch_);
-                readChar();
-            }
-            if (ch_ == '>') readChar();
-        } else if (ch_ == '"' || ch_ == '\'') {
-            const char quote = ch_;
-            readChar();
-            while (ch_ != quote && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
-                path.push_back(ch_);
-                readChar();
-            }
-            if (ch_ == quote) readChar();
-        } else {
-            tok = make(Kind::Illegal, "#include", line, col);
-            break;
-        }
-        const std::size_t first = path.find_first_not_of(" \t");
-        const std::size_t last = path.find_last_not_of(" \t");
-        if (first == std::string::npos) {
-            path.clear();
-        } else {
-            path = path.substr(first, last - first + 1);
-        }
-        tok = make(Kind::Include, std::move(path), line, col);
-        break;
-    }
 
     case 0:
         if (indentStack_.size() > 1) {
@@ -537,15 +503,15 @@ Token Lexer::nextToken() {
 
     default:
         if (isLetter(ch_)) {
-            std::string literal = readIdentifier();
+            std::string_view literal = readIdentifier();
             Kind kind = token::lookupIdent(literal);
-            return make(kind, std::move(literal), line, col);
+            return make(kind, literal, line, col);
         }
         if (isDigit(ch_)) {
             auto [literal, kind] = readNumber();
             return make(kind, std::move(literal), line, col);
         }
-        tok = make(Kind::Illegal, std::string(1, ch_), line, col);
+        tok = make(Kind::Illegal, view_.substr(pos_, 1), line, col);
         readChar();
         break;
     }
@@ -554,10 +520,10 @@ Token Lexer::nextToken() {
 }
 
 void Lexer::readChar() {
-    if (readPos_ >= input_.size()) {
+    if (readPos_ >= input_->size()) {
         ch_ = 0;
     } else {
-        ch_ = input_[readPos_];
+        ch_ = (*input_)[readPos_];
     }
     pos_ = readPos_;
     ++readPos_;
@@ -565,10 +531,10 @@ void Lexer::readChar() {
 }
 
 char Lexer::peekChar() const {
-    if (readPos_ >= input_.size()) {
+    if (readPos_ >= input_->size()) {
         return 0;
     }
-    return input_[readPos_];
+    return (*input_)[readPos_];
 }
 
 char Lexer::peekCharN(int n) const {
@@ -576,10 +542,10 @@ char Lexer::peekCharN(int n) const {
         return 0;
     }
     const std::size_t target = pos_ + static_cast<std::size_t>(n);
-    if (target >= input_.size()) {
+    if (target >= input_->size()) {
         return 0;
     }
-    return input_[target];
+    return (*input_)[target];
 }
 
 void Lexer::skipWhitespace() {
@@ -635,15 +601,15 @@ void Lexer::skipBlockComment() {
     }
 }
 
-std::string Lexer::readIdentifier() {
+std::string_view Lexer::readIdentifier() {
     const std::size_t startPos = pos_;
     while (isLetter(ch_) || isDigit(ch_)) {
         readChar();
     }
-    return input_.substr(startPos, pos_ - startPos);
+    return view_.substr(startPos, pos_ - startPos);
 }
 
-std::pair<std::string, Kind> Lexer::readNumber() {
+std::pair<std::string_view, Kind> Lexer::readNumber() {
     const std::size_t startPos = pos_;
     bool isFloat = false;
 
@@ -682,11 +648,10 @@ std::pair<std::string, Kind> Lexer::readNumber() {
         readChar();
     }
 
-    std::string literal = input_.substr(startPos, pos_ - startPos);
-    return {std::move(literal), isFloat ? Kind::Float : Kind::Int};
+    return {view_.substr(startPos, pos_ - startPos), isFloat ? Kind::Float : Kind::Int};
 }
 
-std::pair<std::string, Kind> Lexer::readFloatStartingWithDot() {
+std::pair<std::string_view, Kind> Lexer::readFloatStartingWithDot() {
     const std::size_t startPos = pos_;
     readChar(); // consume '.'
     while (isDigit(ch_)) {
@@ -716,11 +681,10 @@ std::pair<std::string, Kind> Lexer::readFloatStartingWithDot() {
         readChar();
     }
 
-    std::string literal = input_.substr(startPos, pos_ - startPos);
-    return {std::move(literal), Kind::Float};
+    return {view_.substr(startPos, pos_ - startPos), Kind::Float};
 }
 
-std::string Lexer::readString(char quote) {
+std::string_view Lexer::readString(char quote) {
     std::string out;
     for (;;) {
         readChar();
@@ -753,10 +717,10 @@ std::string Lexer::readString(char quote) {
     if (ch_ == quote) {
         readChar();
     }
-    return out;
+    return poolString(std::move(out));
 }
 
-std::string Lexer::readTripleString(char quote, bool isRaw) {
+std::string_view Lexer::readTripleString(char quote, bool isRaw) {
     // Consume the three opening quotes.
     readChar();
     readChar();
@@ -839,10 +803,10 @@ std::string Lexer::readTripleString(char quote, bool isRaw) {
             readChar();
         }
     }
-    return out;
+    return poolString(std::move(out));
 }
 
-std::string Lexer::readRawStringQuote(char quote) {
+std::string_view Lexer::readRawStringQuote(char quote) {
     readChar(); // consume opening quote
     std::string out;
     for (;;) {
@@ -882,10 +846,10 @@ std::string Lexer::readRawStringQuote(char quote) {
     if (ch_ == quote) {
         readChar();
     }
-    return out;
+    return poolString(std::move(out));
 }
 
-std::string Lexer::readRawString() {
+std::string_view Lexer::readRawString() {
     readChar(); // consume opening '`'
     std::string out;
     for (;;) {
@@ -913,7 +877,7 @@ std::string Lexer::readRawString() {
     if (ch_ == '`') {
         readChar();
     }
-    return out;
+    return poolString(std::move(out));
 }
 
 bool isLetter(char ch) {

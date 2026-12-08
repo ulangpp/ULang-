@@ -505,7 +505,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         outgoingBytes = (abi_ == ABI::Win64 ? 32 : 0) + maxExtraCallArgs * 8;
     }
     ctx.frameSize = numStackSlots * 8 + outgoingBytes;
-    int32_t stackMod = ((useFramePtr ? 0 : 8) + savedBytes + ctx.frameSize) % 16;
+    int32_t stackMod = ((useFramePtr ? 8 : 0) + savedBytes + ctx.frameSize) % 16;
     if (stackMod != 0) {
         ctx.frameSize += (16 - stackMod);
     }

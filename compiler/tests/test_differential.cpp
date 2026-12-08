@@ -70,7 +70,7 @@ std::string readFile(const std::string& path, bool& ok) {
     return ss.str();
 }
 
-std::string hexEncode(const std::string& bytes) {
+std::string hexEncode(const std::string_view bytes) {
     static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
     out.reserve(bytes.size() * 2);
