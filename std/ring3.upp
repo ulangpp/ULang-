@@ -5,6 +5,7 @@
 
 #include <std.env>
 #include <std.fs>
+#include <std.multiprocessing>
 #include <std.process>
 #include <std.threading>
 #include <std.time>
@@ -80,4 +81,36 @@ pub func thread_current_id() -> int {
 pub func thread_yield() -> int {
     threading.yield_thread()
     return 0
+}
+
+pub func process_spawn(cmd: string) -> Process {
+    return multiprocessing.spawn_process(cmd)
+}
+
+pub func process_alive(p: Process) -> bool {
+    return multiprocessing.is_alive(p)
+}
+
+pub func process_join(p: Process) -> int {
+    return multiprocessing.join_process(p)
+}
+
+pub func process_terminate(p: Process) -> bool {
+    return multiprocessing.terminate(p)
+}
+
+pub func process_cpu_count() -> int {
+    return multiprocessing.cpu_count()
+}
+
+pub func thread_spawn(entry: any, arg: int) -> Thread {
+    return threading.spawn(entry, arg)
+}
+
+pub func thread_join(t: Thread) -> int {
+    return threading.join_thread(t)
+}
+
+pub func thread_is_finished(t: Thread) -> bool {
+    return threading.is_finished(t)
 }

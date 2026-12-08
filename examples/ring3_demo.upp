@@ -10,5 +10,7 @@ func main() {
     println("ring3 file_size README.md: " + string(ring3.file_size("README.md")))
     println("ring3 join_path: " + ring3.join_path("/tmp", "x.upp"))
     println("ring3 uptime_ms: " + string(ring3.uptime_ms()))
+    println("ring3 cpu_count: " + string(ring3.process_cpu_count()))
+    println("ring3 thread_id: " + string(ring3.thread_current_id()))
     ring3.sleep_ms(1)
 }
