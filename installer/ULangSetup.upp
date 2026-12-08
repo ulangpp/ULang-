@@ -1,9 +1,9 @@
-use std.mem
-use std.io
-use std.env
-use std.cli
-use std.list
-use std.string
+#include <std.mem>
+#include <std.io>
+#include <std.env>
+#include <std.cli>
+#include <std.list>
+#include <std.string>
 
 g_k32 := 0
 g_u32 := 0

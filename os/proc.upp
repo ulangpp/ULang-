@@ -1,10 +1,10 @@
 // Process Manager, Tracked Allocator, OOM-Killer & Live Monitor
-use std.mem
-use std.cpu
-use std.string
-use bits
-use hw
-use console
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <console>
 
 g_proc_table := 0
 g_proc_max := 16

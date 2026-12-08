@@ -3,7 +3,7 @@
 //
 // std/bz2.upp - Run-Length + LZ77 Block Compression & Decompression
 
-use std.string
+#include <std.string>
 
 // Format: "UBZ1" + [tag=0 byte] or [tag=1..255 runLen byte] (RLE0/byte runs)
 pub func compress(data: string) -> string {

@@ -3,9 +3,9 @@
 //
 // std/files.upp - High-level File & Directory Inspection API (backed by std.fs)
 
-use std.io
-use std.fs
-use std.string
+#include <std.io>
+#include <std.fs>
+#include <std.string>
 
 pub func exists(path: string) -> bool {
     return fs.exists(path)

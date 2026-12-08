@@ -6,9 +6,9 @@
 // std.time, std.path, std.crypto
 // ==========================================
 
-use std.time
-use std.path
-use std.crypto
+#include <std.time>
+#include <std.path>
+#include <std.crypto>
 
 println("=== ULang++ Extended Standard Library ===")
 

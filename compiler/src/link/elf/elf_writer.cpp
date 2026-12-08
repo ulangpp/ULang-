@@ -502,6 +502,12 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     a.pop(x64::X64Asm::RBX);
     a.ret();
 
+    // ulang_float_to_str(xmm0 = value) -> RAX
+    uint32_t floatToStrOff = x64::emitFloatToStrHelper(a, allocOff, x64::X64Asm::RDI);
+
+    // ulang_str_to_float(rdi = string) -> rax (double bits)
+    uint32_t strToFloatOff = x64::emitStrToFloatHelper(a, strPtrOff);
+
     // 11. Linux File I/O & CLI arguments (SysV x86-64 syscalls)
     // ulang_file_exists(rdi = path) -> rax (0/1)
     a.align16();
@@ -992,6 +998,8 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         else if (fix.funcName == "ulang_str_ptr") targetHelper = strPtrOff;
         else if (fix.funcName == "ulang_str_to_int") targetHelper = strToIntOff;
         else if (fix.funcName == "ulang_int_to_str") targetHelper = intToStrOff;
+        else if (fix.funcName == "ulang_float_to_str") targetHelper = floatToStrOff;
+        else if (fix.funcName == "ulang_str_to_float") targetHelper = strToFloatOff;
         else if (fix.funcName == "ulang_file_exists") targetHelper = fileExistsOff;
         else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
         else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;
@@ -1611,6 +1619,12 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
     a.pop(x64::X64Asm::RBX);
     a.ret();
 
+    // ulang_float_to_str(xmm0 = value) -> RAX
+    uint32_t floatToStrOff = x64::emitFloatToStrHelper(a, allocOff, x64::X64Asm::RDI);
+
+    // ulang_str_to_float(rdi = string) -> rax (double bits)
+    uint32_t strToFloatOff = x64::emitStrToFloatHelper(a, strPtrOff);
+
     a.align16();
     uint32_t fileExistsOff = static_cast<uint32_t>(a.pos());
     a.callTo(strPtrOff);
@@ -2164,6 +2178,8 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_str_ptr") targetHelper = strPtrOff;
         else if (fix.funcName == "ulang_str_to_int") targetHelper = strToIntOff;
         else if (fix.funcName == "ulang_int_to_str") targetHelper = intToStrOff;
+        else if (fix.funcName == "ulang_float_to_str") targetHelper = floatToStrOff;
+        else if (fix.funcName == "ulang_str_to_float") targetHelper = strToFloatOff;
         else if (fix.funcName == "ulang_file_exists") targetHelper = fileExistsOff;
         else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
         else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;

@@ -87,6 +87,16 @@ private:
     TypePtr val_;
 };
 
+class RefType : public Type {
+public:
+    explicit RefType(TypePtr inner) : inner_(std::move(inner)) {}
+    std::string toString() const override { return (inner_ ? inner_->toString() : "any") + "&"; }
+    const TypePtr& inner() const { return inner_; }
+
+private:
+    TypePtr inner_;
+};
+
 struct Param {
     std::string name;
     TypePtr type;

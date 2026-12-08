@@ -3,7 +3,7 @@
 
 // Native System Alert
 // Interactive example: opens a native dialog window.
-use std.gui
+#include <std.gui>
 
 println("Открываю системное диалоговое окно...")
 gui.alert("ULang++ System", "Привет! Это нативное всплывающее окно из языка ULang++!")

@@ -3,9 +3,9 @@
 //
 // std/http.upp - Production HTTP/1.1 & HTTPS Client (WinHTTP) + Lightweight HTTP Server
 
-use std.mem
-use std.string
-use std.net
+#include <std.mem>
+#include <std.string>
+#include <std.net>
 
 struct HttpResponse {
     status: int

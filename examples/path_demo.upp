@@ -5,8 +5,8 @@
 // ULang++: Демонстрация управления системным и процессным PATH
 // ============================================================
 
-use std.env
-use std.path
+#include <std.env>
+#include <std.path>
 
 println("=== 1. Просмотр текущего process-level PATH ===")
 current_path := env.get_path()

@@ -1,8 +1,8 @@
 // ATA/IDE PIO Disk Driver (Primary & Secondary Channels, LBA28)
-use std.mem
-use std.cpu
-use std.string
-use bits
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
 
 // Drive info table: 4 drives * 64 bytes each
 //   +0  (u64): present (0 = none, 1 = ATA HDD, 2 = ATAPI CDROM)

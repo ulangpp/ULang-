@@ -3,8 +3,8 @@
 //
 // std/logging.upp - Structured Leveled Logger with Timestamps & File Sink
 
-use std.io
-use std.datetime
+#include <std.io>
+#include <std.datetime>
 
 DEBUG := 10
 INFO := 20

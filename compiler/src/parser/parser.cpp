@@ -571,6 +571,8 @@ ast::StatementPtr Parser::parseStatementInternal() {
     case token::USE:
     case token::IMPORT:
         return parseUseStatement();
+    case token::INCLUDE:
+        return parseIncludeStatement();
     case token::WATCH:
         return parseWatchStatement();
     case token::TEST:
@@ -1852,6 +1854,30 @@ std::shared_ptr<ast::UseStatement> Parser::parseUseStatement() {
     return stmt;
 }
 
+std::shared_ptr<ast::UseStatement> Parser::parseIncludeStatement() {
+    auto includeTok = curToken_;
+    // The lexer has already folded the path into the token literal.
+    auto stmt = std::make_shared<ast::UseStatement>();
+    stmt->token = includeTok;
+    stmt->path = includeTok.literal;
+    stmt->isInclude = true;
+
+    // Optional alias: `#include <std.io> as io`
+    if (peekTokenIs(token::AS)) {
+        nextToken(); // 'as'
+        nextToken(); // alias
+        if (curTokenIs(token::IDENT) || curTokenIs(token::STRING)) {
+            stmt->alias = curToken_.literal;
+        }
+    }
+
+    // C-style includes conventionally end with a semicolon. Keep ordinary
+    // ULang++ statements newline-terminated while accepting it here.
+    if (peekTokenIs(token::SEMICOLON)) nextToken();
+    consumeStatementEnd();
+    return stmt;
+}
+
 std::shared_ptr<ast::WatchStatement> Parser::parseWatchStatement() {
     auto watchTok = curToken_;
     nextToken(); // target start
@@ -2235,6 +2261,11 @@ std::shared_ptr<ast::TypeAnnotation> Parser::parseTypeAnnotationWithUnion(bool a
                 }
                 nextToken();
             }
+        }
+
+        if (peekTokenIs(token::AMPERSAND)) {
+            nextToken(); // '&'
+            typeStr += "&";
         }
 
         types.push_back(typeStr);

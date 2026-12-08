@@ -1,23 +1,23 @@
 // ULang++ Bare-Metal x86_64 Operating System Kernel Entrypoint
-use std.mem
-use std.cpu
-use std.string
-use bits
-use hw
-use video
-use i18n
-use console
-use ata
-use fs
-use net
-use web
-use installer
-use pe_exec
-use upp
-use proc
-use wifi
-use gui
-use shell
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <video>
+#include <i18n>
+#include <console>
+#include <ata>
+#include <fs>
+#include <net>
+#include <web>
+#include <installer>
+#include <pe_exec>
+#include <upp>
+#include <proc>
+#include <wifi>
+#include <gui>
+#include <shell>
 
 func boot_splash() {
     con_hide_cursor()

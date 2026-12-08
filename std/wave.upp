@@ -3,9 +3,9 @@
 //
 // std/wave.upp - RIFF / WAVE PCM Audio File Header Reader & Writer
 
-use std.mem
-use std.io
-use std.string
+#include <std.mem>
+#include <std.io>
+#include <std.string>
 
 struct WaveFile {
     channels: int

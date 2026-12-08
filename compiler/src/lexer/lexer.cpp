@@ -273,8 +273,16 @@ Token Lexer::nextToken() {
             readChar();
             readChar();
             readChar();
-        } else {
+        } else if (pendingIllegalAmp_) {
+            pendingIllegalAmp_ = false;
             tok = make(Kind::Illegal, std::string(1, ch_), line, col);
+            readChar();
+        } else if (peekChar() == '&') {
+            pendingIllegalAmp_ = true;
+            tok = make(Kind::Illegal, std::string(1, ch_), line, col);
+            readChar();
+        } else {
+            tok = make(Kind::Ampersand, "&", line, col);
             readChar();
         }
         break;
@@ -469,6 +477,48 @@ Token Lexer::nextToken() {
             Kind kind = token::lookupIdent(literal);
             return make(kind, std::move(literal), line, col);
         }
+
+    case '#': {
+        // Preprocessor-style include directive: `#include <std.io>` (or
+        // `#include "std.io"`).  The whole directive becomes one Include
+        // token whose literal is the module path.
+        readChar(); // consume '#'
+        std::string directive = readIdentifier();
+        if (directive != "include") {
+            tok = make(Kind::Illegal, "#" + directive, line, col);
+            break;
+        }
+        skipWhitespace();
+        std::string path;
+        if (ch_ == '<') {
+            readChar();
+            while (ch_ != '>' && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
+                path.push_back(ch_);
+                readChar();
+            }
+            if (ch_ == '>') readChar();
+        } else if (ch_ == '"' || ch_ == '\'') {
+            const char quote = ch_;
+            readChar();
+            while (ch_ != quote && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
+                path.push_back(ch_);
+                readChar();
+            }
+            if (ch_ == quote) readChar();
+        } else {
+            tok = make(Kind::Illegal, "#include", line, col);
+            break;
+        }
+        const std::size_t first = path.find_first_not_of(" \t");
+        const std::size_t last = path.find_last_not_of(" \t");
+        if (first == std::string::npos) {
+            path.clear();
+        } else {
+            path = path.substr(first, last - first + 1);
+        }
+        tok = make(Kind::Include, std::move(path), line, col);
+        break;
+    }
 
     case 0:
         if (indentStack_.size() > 1) {

@@ -3,7 +3,7 @@
 //
 // std/ini.upp - INI / CFG configuration parser & serializer
 
-use std.string
+#include <std.string>
 
 struct Section {
     name: string

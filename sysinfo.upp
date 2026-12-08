@@ -1,5 +1,5 @@
-    use std.mem
-use std.string
+    #include <std.mem>
+#include <std.string>
 
 func main() {
     println("==========================================")

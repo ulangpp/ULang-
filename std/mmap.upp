@@ -3,7 +3,7 @@
 //
 // std/mmap.upp - Native Virtual Page Allocation (Win32 VirtualAlloc / Linux sys_mmap)
 
-use std.mem
+#include <std.mem>
 
 struct MMapRegion {
     addr: int

@@ -15,9 +15,11 @@ struct SyntaxError {
     int line = 0;
     int column = 0;
     std::string message;
+    std::string code;
     std::string token;
     int length = 1;
     std::string suggestion;
+    bool isWarning = false;
 
     std::string error() const;
 };

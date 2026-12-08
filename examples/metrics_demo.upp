@@ -5,7 +5,7 @@
 // ULang++: Демонстрация Prometheus/OpenMetrics метрик для мониторинга
 // ==============================================================================
 
-use std.metrics
+#include <std.metrics>
 
 println("=== ULang++: Prometheus Metrics Demo ===")
 

@@ -1,11 +1,11 @@
 // Hard Disk Installer for ULang++ OS (writes MBR hdboot + kernel + ULangFS)
-use std.mem
-use std.string
-use bits
-use hw
-use console
-use ata
-use fs
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <console>
+#include <ata>
+#include <fs>
 
 func inst_boot_magic() -> int {
     return mem.read_u32(20480, 0)

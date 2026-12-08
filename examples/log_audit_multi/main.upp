@@ -1,0 +1,22 @@
+#include <ingest>
+#include <analyze>
+#include <format_report>
+#include <std.time>
+
+func main() {
+    started := time.time_ms()
+    csv_data := "service,latency_ms\napi,120.0\napi,135.5\napi,99.25\nworker,210.0\nworker,190.5\ncache,12.0\ncache,15.75\n"
+    samples := ingest.read_latencies(csv_data)
+    if len(samples) == 0 {
+        println("no measurements found")
+        return
+    }
+    stats := analyze.summarize(samples)
+    println("=== ULang++ API latency audit (multi-module) ===")
+    println("samples: " + string(len(samples)))
+    println("mean: " + string(stats[0]) + " ms")
+    println("median: " + string(stats[1]) + " ms")
+    println("95% CI: +/- " + string(stats[5]) + " ms")
+    println(format_report.build_report(samples, stats))
+    println("elapsed: " + string(time.time_ms() - started) + " ms")
+}

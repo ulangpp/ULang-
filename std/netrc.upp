@@ -3,7 +3,7 @@
 //
 // std/netrc.upp - .netrc authentication configuration parser
 
-use std.string
+#include <std.string>
 
 struct NetrcEntry {
     machine: string

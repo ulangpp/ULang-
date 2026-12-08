@@ -65,6 +65,7 @@ enum class Kind : std::uint16_t {
     TildeGt,        // "~>"   (also TILDE_ARROW)
     Tilde,          // "~"
     At,             // "@"
+    Ampersand,      // "&"
     PipeType,       // "|"
     Range,          // ".."   (also DOTDOT)
     RangeInclusive, // "..="
@@ -127,6 +128,7 @@ enum class Kind : std::uint16_t {
     Case,
     Err,
     Import,
+    Include, // "#include <module>" directive
     Enum,
     Interface,
     Trait,
@@ -195,6 +197,7 @@ inline constexpr Kind TILDE_ARROW = Kind::TildeGt;
 inline constexpr Kind TILDE_GT = Kind::TildeGt;
 inline constexpr Kind TILDE = Kind::Tilde;
 inline constexpr Kind AT = Kind::At;
+inline constexpr Kind AMPERSAND = Kind::Ampersand;
 inline constexpr Kind PIPE_TYPE = Kind::PipeType;
 inline constexpr Kind RANGE = Kind::Range;
 inline constexpr Kind DOTDOT = Kind::Range;
@@ -254,6 +257,7 @@ inline constexpr Kind MATCH = Kind::Match;
 inline constexpr Kind CASE = Kind::Case;
 inline constexpr Kind ERR = Kind::Err;
 inline constexpr Kind IMPORT = Kind::Import;
+inline constexpr Kind INCLUDE = Kind::Include;
 inline constexpr Kind ENUM = Kind::Enum;
 inline constexpr Kind INTERFACE = Kind::Interface;
 inline constexpr Kind TRAIT = Kind::Trait;

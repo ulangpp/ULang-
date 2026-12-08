@@ -3,9 +3,9 @@
 //
 // std/datetime.upp - Cross-Platform UTC/Local DateTime, ISO-8601 & Unix Timestamps
 
-use std.mem
-use std.string
-use std.time
+#include <std.mem>
+#include <std.string>
+#include <std.time>
 
 struct DateTime {
     year: int

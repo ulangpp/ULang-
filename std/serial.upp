@@ -3,7 +3,7 @@
 //
 // std/serial.al - Hardware serial communications (UART / COM Ports)
 
-use std.cpu
+#include <std.cpu>
 
 struct SerialPort {
     port: int

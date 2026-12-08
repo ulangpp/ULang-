@@ -1,19 +1,19 @@
 // Interactive OS Shell, Built-in Text Editor, System & Network Utilities
-use std.mem
-use std.cpu
-use std.string
-use bits
-use hw
-use console
-use ata
-use fs
-use net
-use installer
-use pe_exec
-use upp
-use video
-use proc
-use wifi
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <console>
+#include <ata>
+#include <fs>
+#include <net>
+#include <installer>
+#include <pe_exec>
+#include <upp>
+#include <video>
+#include <proc>
+#include <wifi>
 
 func sh_parse_drive(name: string) -> int {
     t := string.lower(string.trim(name))

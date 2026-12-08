@@ -1,11 +1,11 @@
 // 802.11 Wi-Fi Subsystem (PCI Wireless Detection + SoftMAC wlan0 Bridge over eth0)
-use std.mem
-use std.string
-use bits
-use hw
-use console
-use fs
-use net
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <console>
+#include <fs>
+#include <net>
 
 g_wifi_hw_present := 0
 g_wifi_pci_vid := 0

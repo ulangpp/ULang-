@@ -307,6 +307,7 @@ struct Arm64RuntimeTable {
     uint32_t concatOff{0};
     uint32_t strToIntOff{0};
     uint32_t intToStrOff{0};
+    uint32_t floatToStrOff{0};
     uint32_t sinOff{0};
     uint32_t cosOff{0};
     uint32_t tanOff{0};
@@ -338,6 +339,7 @@ struct Arm64RuntimeTable {
         if (name == "ulang_concat_str") return concatOff;
         if (name == "ulang_str_to_int") return strToIntOff;
         if (name == "ulang_int_to_str") return intToStrOff;
+        if (name == "ulang_float_to_str") return floatToStrOff;
         if (name == "ulang_math_sin") return sinOff;
         if (name == "ulang_math_cos") return cosOff;
         if (name == "ulang_math_tan") return tanOff;
@@ -423,6 +425,8 @@ inline void emitHeapHelpers(Arm64Asm& a, uint64_t heapSlotsVa, Arm64RuntimeTable
 
 // Emits ulang_str_ptr, ulang_str_eq, ulang_concat_str, ulang_str_to_int, ulang_int_to_str.
 // Assumes rt.allocOff is already populated.
+inline void emitFloatToStrHelper(Arm64Asm& a, Arm64RuntimeTable& rt);
+
 inline void emitStringHelpers(Arm64Asm& a, uint64_t rodataStrBaseVa, Arm64RuntimeTable& rt) {
     auto* fixups = &rt.rodataStrBaseFixups;
 
@@ -612,6 +616,122 @@ inline void emitStringHelpers(Arm64Asm& a, uint64_t rodataStrBaseVa, Arm64Runtim
     a.ldpOff(21, 22, Arm64Asm::SP, 32);
     a.ldpOff(19, 20, Arm64Asm::SP, 16);
     a.ldpPost(Arm64Asm::FP, Arm64Asm::LR, Arm64Asm::SP, 96);
+    a.ret();
+
+    emitFloatToStrHelper(a, rt);
+}
+
+// Emits `ulang_float_to_str`: d0 = double, returns x0 = ULang string.
+// Mirrors the x86-64 helper: scale by 1e6, round, trim trailing zeros.
+inline void emitFloatToStrHelper(Arm64Asm& a, Arm64RuntimeTable& rt) {
+    a.align16();
+    rt.floatToStrOff = static_cast<uint32_t>(a.pos());
+    a.stpPre(Arm64Asm::FP, Arm64Asm::LR, Arm64Asm::SP, -128);
+    a.movFromSp(Arm64Asm::FP);
+    a.stpOff(19, 20, Arm64Asm::SP, 16);
+    a.stpOff(21, 22, Arm64Asm::SP, 32);
+    a.stpOff(23, 24, Arm64Asm::SP, 48);
+
+    // Sign flag (x20) and absolute value (d1).
+    a.movz(20, 0);
+    a.fcmpZeroD(0);
+    size_t bNotNeg = a.bCondPlaceholder(Arm64Asm::GE);
+    a.movz(20, 1);
+    a.patch19(bNotNeg, a.pos());
+    a.fabsD(1, 0);
+
+    // scaled = (int64)(abs(x) * 1e6 + 0.5)
+    a.fmovImmD(2, 1000000.0, 9);
+    a.fmulD(1, 1, 2);
+    a.fmovImmD(3, 0.5, 10);
+    a.faddD(1, 1, 3);
+    a.fcvtzsD(19, 1);
+
+    // x21 = buffer end; intPart = x23; fracPart = x24.
+    a.addImm(21, Arm64Asm::SP, 127);
+    a.movImm64(10, 1000000);
+    a.udiv(11, 19, 10);
+    a.msub(12, 11, 10, 19);
+    a.movReg(23, 11);
+    a.movReg(24, 12);
+
+    // Count significant fractional digits in x22.
+    a.movz(22, 0);
+    size_t cbzNoFrac = a.cbzPlaceholder(24);
+    a.movz(22, 6);
+    size_t trimLoop = a.pos();
+    a.movImm64(10, 10);
+    a.udiv(11, 24, 10);
+    a.msub(12, 11, 10, 24);
+    size_t cbnzTrimDone = a.cbnzPlaceholder(12);
+    a.movReg(24, 11);
+    a.subImm(22, 22, 1);
+    a.bTo(trimLoop);
+    a.patch19(cbnzTrimDone, a.pos());
+    a.patch19(cbzNoFrac, a.pos());
+
+    // Emit exactly x22 fractional digits (zero padded), then '.'.
+    size_t cbzNoDigits = a.cbzPlaceholder(22);
+    a.movReg(10, 22);   // counter
+    a.movReg(19, 24);   // remaining fraction
+    size_t fracLoop = a.pos();
+    a.movImm64(11, 10);
+    a.udiv(12, 19, 11);
+    a.msub(13, 12, 11, 19);
+    a.addImm(13, 13, '0');
+    a.subImm(21, 21, 1);
+    a.strb(13, 21, 0);
+    a.movReg(19, 12);
+    a.subImm(10, 10, 1);
+    size_t cbnzFrac = a.cbnzPlaceholder(10);
+    a.patch19(cbnzFrac, fracLoop);
+    a.subImm(21, 21, 1);
+    a.movz(9, '.');
+    a.strb(9, 21, 0);
+    a.patch19(cbzNoDigits, a.pos());
+
+    // Integer digits (at least one).
+    a.movReg(19, 23);
+    size_t intLoop = a.pos();
+    a.movImm64(11, 10);
+    a.udiv(12, 19, 11);
+    a.msub(13, 12, 11, 19);
+    a.addImm(13, 13, '0');
+    a.subImm(21, 21, 1);
+    a.strb(13, 21, 0);
+    a.movReg(19, 12);
+    size_t cbnzInt = a.cbnzPlaceholder(19);
+    a.patch19(cbnzInt, intLoop);
+
+    // Prepended sign.
+    size_t cbzNoSign = a.cbzPlaceholder(20);
+    a.subImm(21, 21, 1);
+    a.movz(9, '-');
+    a.strb(9, 21, 0);
+    a.patch19(cbzNoSign, a.pos());
+
+    // Length = end - start; allocate length + 9.
+    a.addImm(22, Arm64Asm::SP, 127);
+    a.subReg(22, 22, 21);
+    a.addImm(0, 22, 9);
+    a.blTo(rt.allocOff);
+    a.str(22, 0, 0);
+    a.addImm(9, 0, 8);
+    a.movz(10, 0);
+    size_t copyLoop = a.pos();
+    a.cmpReg(10, 22);
+    size_t bCopyDone = a.bCondPlaceholder(Arm64Asm::HS);
+    a.ldrbReg(11, 21, 10);
+    a.strbReg(11, 9, 10);
+    a.addImm(10, 10, 1);
+    a.bTo(copyLoop);
+    a.patch19(bCopyDone, a.pos());
+    a.strbReg(Arm64Asm::XZR, 9, 10);
+
+    a.ldpOff(23, 24, Arm64Asm::SP, 48);
+    a.ldpOff(21, 22, Arm64Asm::SP, 32);
+    a.ldpOff(19, 20, Arm64Asm::SP, 16);
+    a.ldpPost(Arm64Asm::FP, Arm64Asm::LR, Arm64Asm::SP, 128);
     a.ret();
 }
 

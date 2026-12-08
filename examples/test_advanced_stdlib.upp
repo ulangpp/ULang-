@@ -1,8 +1,8 @@
-use std.itertools
-use std.asyncio
-use std.crypto
-use std.udll
-use std.net
+#include <std.itertools>
+#include <std.asyncio>
+#include <std.crypto>
+#include <std.udll>
+#include <std.net>
 
 func main() {
     // 1. Test itertools

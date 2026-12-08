@@ -3,7 +3,7 @@
 //
 // std/keyboard.al - PS/2 Keyboard Controller Driver (ScanCode Set 1 to ASCII)
 
-use std.cpu
+#include <std.cpu>
 
 KEYBOARD_DATA_PORT   := 96  // 0x60
 KEYBOARD_STATUS_PORT := 100 // 0x64

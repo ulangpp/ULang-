@@ -3,8 +3,8 @@
 //
 // std/bytes.upp - High-Speed Mutable Byte Buffer & Binary Reader/Writer
 
-use std.mem
-use std.string
+#include <std.mem>
+#include <std.string>
 
 struct ByteBuffer {
     ptr: int

@@ -3,8 +3,8 @@
 //
 // std/asyncio.upp - Cooperative Async Fiber Runtime, Channels, Mutexes & Thread Offloading
 
-use std.threading
-use std.time
+#include <std.threading>
+#include <std.time>
 
 struct Task {
     id: int

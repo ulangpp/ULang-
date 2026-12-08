@@ -3,8 +3,8 @@
 //
 // std/stdlib.al - Utility algorithms, math conversions, & PRNG (equivalent to <stdlib.h>)
 
-use std.mem
-use std.ctype
+#include <std.mem>
+#include <std.ctype>
 
 // Absolute value for integers (abs)
 pub func abs(n: int) -> int {

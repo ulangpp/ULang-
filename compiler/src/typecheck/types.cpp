@@ -170,6 +170,9 @@ TypePtr substitute(const TypePtr& t, const std::unordered_map<std::string, TypeP
     if (auto lt = std::dynamic_pointer_cast<ListType>(t)) {
         return std::make_shared<ListType>(substitute(lt->elem(), subst));
     }
+    if (auto rt = std::dynamic_pointer_cast<RefType>(t)) {
+        return std::make_shared<RefType>(substitute(rt->inner(), subst));
+    }
     if (auto ft2 = std::dynamic_pointer_cast<FutureType>(t)) {
         return std::make_shared<FutureType>(substitute(ft2->elem(), subst));
     }
@@ -211,6 +214,12 @@ bool equal(const TypePtr& a, const TypePtr& b) {
         }
         return false;
     }
+    if (auto ra = std::dynamic_pointer_cast<RefType>(a)) {
+        if (auto rb = std::dynamic_pointer_cast<RefType>(b)) {
+            return equal(ra->inner(), rb->inner());
+        }
+        return false;
+    }
     if (auto fa2 = std::dynamic_pointer_cast<FutureType>(a)) {
         if (auto fb2 = std::dynamic_pointer_cast<FutureType>(b)) {
             return equal(fa2->elem(), fb2->elem());
@@ -231,10 +240,13 @@ bool equal(const TypePtr& a, const TypePtr& b) {
     }
     if (auto fa = std::dynamic_pointer_cast<FuncType>(a)) {
         auto fb = std::dynamic_pointer_cast<FuncType>(b);
-        if (!fb || fa->dynamic != fb->dynamic || fa->params.size() != fb->params.size() || !equal(fa->ret, fb->ret)) {
+        if (!fb || fa->dynamic != fb->dynamic || fa->variadic != fb->variadic ||
+            fa->isAsync != fb->isAsync || fa->params.size() != fb->params.size() ||
+            !equal(fa->ret, fb->ret)) {
             return false;
         }
         for (size_t i = 0; i < fa->params.size(); ++i) {
+            if (fa->params[i].optional != fb->params[i].optional) return false;
             if (!equal(fa->params[i].type, fb->params[i].type)) return false;
         }
         return true;
@@ -298,6 +310,13 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
         }
     }
     if (dst == getAny() || src == getNever()) return true;
+    if (auto dr = std::dynamic_pointer_cast<RefType>(dst)) {
+        if (auto sr = std::dynamic_pointer_cast<RefType>(src)) {
+            if (dr->inner() == getAny()) return true;
+            return equal(dr->inner(), sr->inner());
+        }
+        return false;
+    }
     if (auto dl = std::dynamic_pointer_cast<ListType>(dst)) {
         if (auto sl = std::dynamic_pointer_cast<ListType>(src)) {
             if (dl->elem() == getAny() || dl->elem() == getJSON()) return true;
@@ -437,6 +456,13 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
             ts.push_back(parseType(part, localTypes));
         }
         return newUnion(ts);
+    }
+
+    if (!s.empty() && s.back() == '&') {
+        auto inner = trim(s.substr(0, s.size() - 1));
+        if (!inner.empty()) {
+            return std::make_shared<RefType>(parseType(inner, localTypes));
+        }
     }
 
     if (s == "int") return getInt();

@@ -3,11 +3,11 @@
 //
 // std/tempfile.upp - Collision-Free Temporary Files & Directories
 
-use std.env
-use std.io
-use std.fs
-use std.process
-use std.time
+#include <std.env>
+#include <std.io>
+#include <std.fs>
+#include <std.process>
+#include <std.time>
 
 g_tmp_counter := 0
 

@@ -3,7 +3,7 @@
 //
 // std/fat32.al - FAT32 Filesystem Driver (BIOS Parameter Block & Directory Entry)
 
-use std.mem
+#include <std.mem>
 
 struct BPB {
     bytes_per_sector: int

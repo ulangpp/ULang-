@@ -15,7 +15,7 @@ A ULang++ program consists of statements. The language supports two block syntax
 ### Examples
 
 ```ulang
-use std.math
+#include <std.math>
 
 // Brace syntax
 func area(r: float) -> float {
@@ -356,15 +356,15 @@ func validate(x: int) {
 ### Importing Modules
 
 ```ulang
-use std.math
-use std.crypto
-use std.json
+#include <std.math>
+#include <std.crypto>
+#include <std.json>
 
 // Import with alias
-use std.path as p
+#include <std.path> as p
 
 // Relative import
-use "./local_module.upp"
+#include "./local_module.upp"
 ```
 
 ### Public Exports
@@ -478,9 +478,9 @@ ulang++ build --dll -o mylib.dll mylib.upp
 ULang++ supports bare-metal OS development with Ring-0 intrinsics:
 
 ```ulang
-use std.cpu
-use std.mem
-use std.idt
+#include <std.cpu>
+#include <std.mem>
+#include <std.idt>
 
 func kernel_main() {
     println("Hello from ring 0")
@@ -514,7 +514,7 @@ Currently NOT implemented:
 ## 15. Complete Example
 
 ```ulang
-use std.math
+#include <std.math>
 
 struct Counter {
     value: int = 0

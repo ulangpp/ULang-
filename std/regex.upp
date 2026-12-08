@@ -3,7 +3,7 @@
 //
 // std/regex.upp - Regular expression engine (^, $, ., *, +, ?, \d, \w, \s, escapes)
 
-use std.string
+#include <std.string>
 
 func is_digit_ch(c: int) -> bool {
     return c >= 48 and c <= 57

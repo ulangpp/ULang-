@@ -1,0 +1,89 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// Monolithic "API latency audit" demo.
+//
+// Ten standard libraries cooperate to turn raw CSV measurements into a signed,
+// human-readable JSON report:
+//
+//   std.string    - label normalisation and padding
+//   std.math      - square root / rounding helpers
+//   std.statistics- mean, median, standard deviation, extrema
+//   std.csv       - input parsing
+//   std.json      - output serialisation
+//   std.datetime  - ISO-8601 report timestamp
+//   std.crypto    - SHA-256 integrity seal
+//   std.base64    - base64 transport encoding of the report
+//   std.path      - report file name construction
+//   std.time      - wall-clock and elapsed milliseconds
+//
+// The same program is provided in split-module form under examples/log_audit/.
+
+#include <std.string>
+#include <std.math>
+#include <std.statistics>
+#include <std.csv>
+#include <std.json>
+#include <std.datetime>
+#include <std.crypto>
+#include <std.base64>
+#include <std.path>
+#include <std.time>
+
+func main() {
+    println("=== ULang++ API latency audit (monolithic build) ===")
+
+    started := time.time_ms()
+
+    raw := "service,latency_ms\napi,120.0\napi,135.5\napi,99.25\nworker,210.0\nworker,190.5\ncache,12.0\ncache,15.75\n"
+
+    rows := csv.parse(raw)
+    latencies: list[float] = []
+    services: list[string] = []
+
+    for row in rows {
+        service := string.trim(row["service"])
+        latency := float(row["latency_ms"])
+        services = push(services, string.upper(service))
+        latencies = push(latencies, latency)
+    }
+
+    if len(latencies) == 0 {
+        println("no measurements found")
+        return
+    }
+
+    mean_value := statistics.mean(latencies)
+    median_value := statistics.median(latencies)
+    stdev_value := statistics.stdev(latencies)
+    low := statistics.min_val(latencies)
+    high := statistics.max_val(latencies)
+
+    // Confidence interval half-width: 1.96 * stdev / sqrt(n).
+    interval := 1.96 * stdev_value / math.sqrt(float(len(latencies)))
+
+    println("samples:  " + string(len(latencies)))
+    println("mean:     " + string(mean_value) + " ms")
+    println("median:   " + string(median_value) + " ms")
+    println("stdev:    " + string(stdev_value) + " ms")
+    println("95% CI:   +/- " + string(interval) + " ms")
+    println("range:    " + string(low) + " .. " + string(high) + " ms")
+
+    stamp := datetime.to_iso8601(datetime.now_utc())
+    report_name := path.join("reports", "latency-" + string(time.time_sec()) + ".json")
+
+    keys: list[string] = ["generated_at", "samples", "mean_ms", "median_ms", "stdev_ms", "ci95_ms", "min_ms", "max_ms", "report"]
+    values: list[string] = [json.dumps_string(stamp), string(len(latencies)), string(mean_value), string(median_value), string(stdev_value), string(interval), string(low), string(high), json.dumps_string(report_name)]
+    report := json.dumps_object(keys, values)
+
+    digest := crypto.sha256(report)
+    encoded := base64.encode(report)
+
+    println("")
+    println("report file: " + report_name)
+    println("sha256:      " + digest)
+    println("base64:      " + encoded)
+    println("json valid:  " + string(json.validate(report)))
+    println("elapsed:     " + string(time.time_ms() - started) + " ms")
+    println("=== audit complete ===")
+}

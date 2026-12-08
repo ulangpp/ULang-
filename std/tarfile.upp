@@ -3,9 +3,9 @@
 //
 // std/tarfile.upp - POSIX USTAR Tape Archive (TAR) Reader & Writer
 
-use std.io
-use std.mem
-use std.string
+#include <std.io>
+#include <std.mem>
+#include <std.string>
 
 struct TarEntry {
     name: string

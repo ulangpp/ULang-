@@ -3,8 +3,8 @@
 //
 // std/io.al - Bare-metal formatting, serial, & VGA console I/O (equivalent to <stdio.h>)
 
-use std.cpu
-use std.mem
+#include <std.cpu>
+#include <std.mem>
 
 // COM1 Base Port (standard IBM PC)
 COM1 := 1016 // 0x3F8

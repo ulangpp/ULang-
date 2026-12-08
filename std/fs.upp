@@ -3,9 +3,9 @@
 //
 // std/fs.upp - Cross-Platform Filesystem API (Win32 kernel32.dll / Linux POSIX libc.so.6)
 
-use std.mem
-use std.io
-use std.string
+#include <std.mem>
+#include <std.io>
+#include <std.string>
 
 INVALID_FILE_ATTR := 4294967295
 FILE_ATTR_DIR := 16

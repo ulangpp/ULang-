@@ -124,13 +124,21 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
                 }
                 continue;
             }
-            if (ulang::mod::isPureBuiltinStdModule(usePath)) {
+            // No shared library: prefer a source implementation if one exists,
+            // otherwise fall back to a compiler-provided builtin module.
+            if (auto res = ulang::mod::resolve(usePath, currentFilePath)) {
+                const std::string key = res->sourcePath + "|" + modBind;
+                if (loaded.insert(key).second) {
+                    toLoad.emplace_back(res->sourcePath, modBind);
+                }
                 continue;
             }
-            if (isWinTarget) {
-                errorOut = "stdlib module '" + usePath + "' requires DLL '" + modBind + ".dll' (not found in std/)";
-                return false;
+            if (ulang::mod::isPureBuiltinStdModule(usePath) ||
+                ulang::mod::isBuiltinStdModule(usePath)) {
+                continue;
             }
+            errorOut = "stdlib module '" + usePath + "' is not available (no DLL, source, or builtin implementation)";
+            return false;
         }
         if ((usePath.size() >= 4 && usePath.compare(usePath.size() - 4, 4, ".dll") == 0) ||
             (usePath.size() >= 3 && usePath.compare(usePath.size() - 3, 3, ".so") == 0)) {
@@ -149,10 +157,12 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
             continue;
         }
         auto res = ulang::mod::resolve(usePath, currentFilePath);
-        if (res && loaded.find(res->sourcePath) == loaded.end()) {
-            toLoad.emplace_back(res->sourcePath, modBind);
-            loaded.insert(res->sourcePath);
-        } else if (!res && !isStd) {
+        if (res) {
+            const std::string key = res->sourcePath + "|" + modBind;
+            if (loaded.insert(key).second) {
+                toLoad.emplace_back(res->sourcePath, modBind);
+            }
+        } else if (!isStd) {
             auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath, sharedExt);
             if (dllPath) {
                 std::string key = *dllPath + "|" + modBind;
@@ -253,7 +263,7 @@ int handleParse(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
     if (prog) {
@@ -288,7 +298,7 @@ int handleCheck(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -310,7 +320,7 @@ int handleCheck(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
     std::cout << "OK: " << path << " passed typecheck\n";
@@ -343,7 +353,7 @@ int handleIR(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -358,7 +368,7 @@ int handleIR(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
     auto irRes = ulang::ir::lower(prog, c);
@@ -451,7 +461,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -476,7 +486,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
 

@@ -3,7 +3,7 @@
 //
 // std/lzma.upp - LZSS Dictionary Compression & Decompression
 
-use std.zstd
+#include <std.zstd>
 
 pub func compress(data: string) -> string {
     return zstd.compress(data)

@@ -2,7 +2,7 @@
 // console.  Everything uses raw protocol pointers and a bump buffer carved
 // out of the image's own .bss, so it stays valid when firmware relocates the
 // PE image.  No heap, no strings, no runtime helpers.
-use std.mem
+#include <std.mem>
 
 func efi_main(image: int, systable: int) -> int {
     conin := mem.read_u64(systable, 48)

@@ -1,0 +1,14 @@
+#include <std.csv>
+#include <std.string>
+
+pub func read_latencies(raw: string) -> list[float] {
+    rows := csv.parse(raw)
+    values: list[float] = []
+    for row in rows {
+        label := string.trim(row["service"])
+        if label != "" {
+            values = push(values, float(row["latency_ms"]))
+        }
+    }
+    return values
+}

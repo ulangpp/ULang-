@@ -226,6 +226,18 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
                 break;
             }
+            case ir::Op::SlotAddr: {
+                emitBytes({0x8D, 0x85}); emitU32(static_cast<uint32_t>(dS1)); // lea eax, [ebp - dS1]
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            }
+            case ir::Op::GlobalAddr: {
+                emitBytes({0xB8}); // mov eax, imm32
+                size_t p = len(); emitU32(0);
+                dataFixups_.push_back({static_cast<uint32_t>(globalIndex_.at(in.callName)), p});
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            }
             case ir::Op::LoadGlobal: {
                 emitBytes({0xA1});
                 size_t p = len(); emitU32(0);
@@ -281,6 +293,17 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::IntToStr: {
+                emitBytes({0xFF, 0xB5}); emitU32(static_cast<uint32_t>(dS1));
+                emitByte(0xE8);
+                size_t p = len(); emitU32(0);
+                callFixups_.push_back({"ulang_int_to_str", p, p + 4});
+                emitBytes({0x83, 0xC4, 0x04});
+                emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
+                break;
+            }
+            case ir::Op::FloatToStr: {
+                // x86-32 has no runtime float formatter yet; fall back to the
+                // integer helper so cross-target builds still link.
                 emitBytes({0xFF, 0xB5}); emitU32(static_cast<uint32_t>(dS1));
                 emitByte(0xE8);
                 size_t p = len(); emitU32(0);

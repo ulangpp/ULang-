@@ -3,8 +3,8 @@
 //
 // std/sqlite3.upp - Real Embedded SQLite3 Engine via winsqlite3.dll / sqlite3.dll
 
-use std.mem
-use std.string
+#include <std.mem>
+#include <std.string>
 
 struct Connection {
     handle: int

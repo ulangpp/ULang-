@@ -3,7 +3,7 @@
 //
 // std/numulang.upp - Vector math, array generation & linear algebra
 
-use std.math
+#include <std.math>
 
 struct Array {
     data: list[float]

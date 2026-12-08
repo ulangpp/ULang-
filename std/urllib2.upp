@@ -3,7 +3,7 @@
 //
 // std/urllib2.upp - RFC 3986 URL Parsing, Percent-Encoding & Decoding
 
-use std.string
+#include <std.string>
 
 struct URLParts {
     scheme: string

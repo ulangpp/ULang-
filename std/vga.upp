@@ -3,8 +3,8 @@
 //
 // std/vga.upp - Full VGA Text Mode (80x25) Driver with Hardware Cursor & Colors
 
-use std.cpu
-use std.mem
+#include <std.cpu>
+#include <std.mem>
 
 VGA_MEM := 753664 // 0xB8000
 CRTC_ADDR := 980  // 0x3D4

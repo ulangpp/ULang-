@@ -3,7 +3,7 @@
 //
 // std/marshal.al - Binary serialization & deserialization of primitive types
 
-use std.mem
+#include <std.mem>
 
 pub func dump_int64(val: int, dstAddr: int) {
     mem.write_u64(dstAddr, val, 0)

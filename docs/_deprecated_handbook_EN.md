@@ -95,11 +95,11 @@ fn min(a: int, b: int) -> int {
 ```
 
 ### 2.3 Module Imports
-The `use` keyword imports standard library modules or relative local scripts:
+The `#include <module>` keyword imports standard library modules or relative local scripts:
 ```ulang++
-use std.math
-use std.io
-use "./helpers.al"
+#include <std.math>
+#include <std.io>
+#include "./helpers.al"
 ```
 
 ---
@@ -414,7 +414,7 @@ Instead of unhandled exception unwinding, ULang++ uses explicit error values and
 
 ### 7.1 Error Capture with `?>>>`
 ```ulang++
-use std.io
+#include <std.io>
 
 failure: error | null = null
 data := io.read_file("nonexistent.txt") ?>>> failure
@@ -505,8 +505,8 @@ pretty := json_prettify(data)
 q_res := json_query(parsed, "status")
 assert q_res == 200
 
-// Modular standard library (use std.json):
-use std.json
+// Modular standard library (#include <std.json>):
+#include <std.json>
 doc := json.parse("{\"score\": 98}")
 assert json.validate("{\"score\": 98}") == true
 compact := json.encode(doc)
@@ -522,7 +522,7 @@ ts := time_now() // Current UTC timestamp in RFC3339 format
 // out := exec("hostname");
 
 // Environment variables are accessed via std.env:
-use std.env
+#include <std.env>
 h := env.get_env("PATH")
 env.set_env("PORT", "8080")
 ```
@@ -539,10 +539,10 @@ env.set_env("PORT", "8080")
 ### 8.9 Standard Library Namespaces (Former Global Aliases Deprecation)
 To maintain strict namespace hygiene, deterministic static analysis, and capability-based security boundaries, convenience aliases are not present in global scope. Calling former global aliases triggers compile-time deprecation diagnostics pointing to their respective modules:
 
-- **Filesystem (`use std.io;`)**: `io.read_file`, `io.write_file`, `io.append_file`, `io.file_exists`, `io.file_size`, `io.delete_file`, `io.list_dir`, `io.make_dir`.
-- **Cryptography (`use std.crypto;`)**: `crypto.uuid`, `crypto.random_string`, `crypto.random_int`, `crypto.hex_encode`, `crypto.hex_decode`, `crypto.sha256`, `crypto.sha512`.
-- **Process & Metrics (`use std.process;`)**: `process.cpu_count`, `process.memory_usage`, `process.uptime`, `process.exec_cmd`, `process.exec_bg`.
-- **Environment (`use std.env;`)**: `env.home_dir`, `env.hostname`, `env.username`, `env.is_windows`, `env.is_linux`, `env.get_env`, `env.set_env`.
+- **Filesystem (`#include <std.io>`;)**: `io.read_file`, `io.write_file`, `io.append_file`, `io.file_exists`, `io.file_size`, `io.delete_file`, `io.list_dir`, `io.make_dir`.
+- **Cryptography (`#include <std.crypto>`;)**: `crypto.uuid`, `crypto.random_string`, `crypto.random_int`, `crypto.hex_encode`, `crypto.hex_decode`, `crypto.sha256`, `crypto.sha512`.
+- **Process & Metrics (`#include <std.process>`;)**: `process.cpu_count`, `process.memory_usage`, `process.uptime`, `process.exec_cmd`, `process.exec_bg`.
+- **Environment (`#include <std.env>`;)**: `env.home_dir`, `env.hostname`, `env.username`, `env.is_windows`, `env.is_linux`, `env.get_env`, `env.set_env`.
 
 ---
 
@@ -569,7 +569,7 @@ ULang++ enforces explicit capability permissions when running scripts (deny-by-d
 
 ## 10. Standard Library Reference (Stdlib)
 
-Import modules using `use std.<module_name>;`.
+Import modules using `#include <std.<module_name>>`.
 
 <a id="101-collections-and-data-structures"></a>
 ### 10.1 Collections and Data Structures (`list`, `map`, `string`)

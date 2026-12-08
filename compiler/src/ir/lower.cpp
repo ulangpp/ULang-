@@ -68,6 +68,7 @@ public:
     Block* currentBlock{nullptr};
     std::string currentModule;
     std::unordered_map<std::string, VReg> locals;
+    std::unordered_map<std::string, Type> refLocals;
 
     // Top-level `NAME := literal` declarations (mostly hardware constants in
     // std/*.upp) are visible to the typechecker in the global scope, but IR
@@ -147,11 +148,23 @@ public:
 
     Type annotationToIR(const std::string& typeName) const {
         const std::string n = applyTypeSubst(typeName);
+        if (!n.empty() && n.back() == '&') return Type::Ptr;
         if (n == "int") return Type::I64;
         if (n == "float") return Type::F64;
         if (n == "bool") return Type::I8;
         if (n == "void") return Type::Void;
         return Type::Ptr;
+    }
+
+    static bool isRefAnnotation(const ast::TypeAnnotation* ann) {
+        return ann && !ann->types.empty() && !ann->types[0].empty() && ann->types[0].back() == '&';
+    }
+
+    Type unwrapRefAnnotationIR(const ast::TypeAnnotation* ann) const {
+        if (!ann || ann->types.empty()) return Type::I64;
+        std::string t = ann->types[0];
+        if (!t.empty() && t.back() == '&') t.pop_back();
+        return annotationToIR(t);
     }
 
     static std::string irTypeToName(Type t) {
@@ -173,8 +186,25 @@ public:
             if (decl->params.size() != args.size()) continue;
 
             std::unordered_map<std::string, std::string> saved = typeSubst;
+            for (size_t i = 0; i < decl->params.size() && i < args.size(); ++i) {
+                if (decl->typeParams.empty()) break;
+                const auto& ann = decl->params[i]->typeAnnotation;
+                if (ann && !ann->types.empty()) {
+                    std::string pTy = ann->types[0];
+                    if (!pTy.empty() && pTy.back() == '&') pTy.pop_back();
+                    if (std::find(decl->typeParams.begin(), decl->typeParams.end(), pTy) != decl->typeParams.end()) {
+                        if (i < astTypes.size() && !astTypes[i].empty()) {
+                            typeSubst[pTy] = astTypes[i];
+                        } else {
+                            typeSubst[pTy] = irTypeToName(args[i].type);
+                        }
+                    }
+                }
+            }
             for (size_t i = 0; i < decl->typeParams.size() && i < args.size(); ++i) {
-                typeSubst[decl->typeParams[i]] = irTypeToName(args[i].type);
+                if (!typeSubst.count(decl->typeParams[i])) {
+                    typeSubst[decl->typeParams[i]] = irTypeToName(args[i].type);
+                }
             }
 
             bool match = true;
@@ -187,7 +217,8 @@ public:
                     break;
                 }
                 if (ann && !ann->types.empty() && i < astTypes.size() && !astTypes[i].empty()) {
-                    const std::string& pTy = ann->types[0];
+                    std::string pTy = ann->types[0];
+                    if (!pTy.empty() && pTy.back() == '&') pTy.pop_back();
                     bool isTypeParam = std::find(decl->typeParams.begin(), decl->typeParams.end(), pTy) != decl->typeParams.end();
                     if (!isTypeParam && pTy != "any" && expected == Type::Ptr && pTy != astTypes[i]) {
                         match = false;
@@ -232,6 +263,7 @@ public:
             Function* savedFn = currentFn;
             Block* savedBlock = currentBlock;
             auto savedLocals = locals;
+            auto savedRefLocals = refLocals;
             auto savedContinue = loopContinue;
             auto savedBreak = loopBreak;
             const auto& bodyStmts = decl->body ? decl->body->statements
@@ -244,6 +276,7 @@ public:
             currentFn = savedFn;
             currentBlock = savedBlock;
             locals = std::move(savedLocals);
+            refLocals = std::move(savedRefLocals);
             loopContinue = std::move(savedContinue);
             loopBreak = std::move(savedBreak);
             typeSubst = saved;
@@ -434,6 +467,7 @@ public:
         // 1. Spawner function: packs args into heap buffer and spawns fiber
         currentFn = spawnerFn;
         locals.clear();
+        refLocals.clear();
         currentBlock = spawnerFn->newBlock("entry");
         int64_t bufSize = std::max<int64_t>(1, static_cast<int64_t>(spawnerFn->params.size())) * 8;
         VReg sizeReg = emitIntConst(bufSize);
@@ -461,6 +495,7 @@ public:
         destructibleScopes.push_back({});
         currentFn = bodyFn;
         locals.clear();
+        refLocals.clear();
         currentBlock = bodyFn->newBlock("entry");
 
         VReg argsPtr = bodyFn->params[0];
@@ -511,6 +546,7 @@ public:
         destructibleScopes.push_back({}); // function-body frame
         currentFn = irFn;
         locals.clear();
+        refLocals.clear();
 
         Block* entry = irFn->newBlock("entry");
         currentBlock = entry;
@@ -519,10 +555,16 @@ public:
             locals["self"] = irFn->params[0];
             for (size_t i = 0; i < params.size(); ++i) {
                 locals[params[i]->name] = irFn->params[i + 1];
+                if (isRefAnnotation(params[i]->typeAnnotation.get())) {
+                    refLocals[params[i]->name] = unwrapRefAnnotationIR(params[i]->typeAnnotation.get());
+                }
             }
         } else {
             for (size_t i = 0; i < params.size(); ++i) {
                 locals[params[i]->name] = irFn->params[i];
+                if (isRefAnnotation(params[i]->typeAnnotation.get())) {
+                    refLocals[params[i]->name] = unwrapRefAnnotationIR(params[i]->typeAnnotation.get());
+                }
             }
         }
 
@@ -560,6 +602,10 @@ public:
     static int64_t evalConstExpr(const ast::Expression& expr, bool& ok);
     bool tryFoldStringInit(const ast::Expression& expr, std::string& out) const;
     VReg lowerExpression(const ast::Expression& expr);
+    VReg lowerLvalueAddress(const ast::Expression& target);
+    const ast::FuncDeclaration* findFuncDeclForArgs(const std::string& name, size_t argCount) const;
+    std::vector<VReg> lowerCallArgs(const std::vector<ast::ExpressionPtr>& argExprs,
+                                    const ast::FuncDeclaration* decl);
     void lowerIfStatement(const ast::IfStatement& s);
     void lowerWhileStatement(const ast::WhileStatement& s);
     void lowerForStatement(const ast::ForStatement& s);
@@ -781,6 +827,13 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 locals[s->name->value] = localReg;
                 return;
             }
+        }
+
+        if (isRefAnnotation(s->typeAnnotation.get()) && s->value) {
+            VReg addr = lowerLvalueAddress(*s->value);
+            locals[s->name->value] = addr;
+            refLocals[s->name->value] = unwrapRefAnnotationIR(s->typeAnnotation.get());
+            return;
         }
 
         VReg valReg = lowerExpression(*s->value);
@@ -2769,6 +2822,13 @@ int64_t LoweringContext::evalLiteralInit(const ast::Expression& e) {
 void LoweringContext::collectModuleConstants(const ast::Program& prog) {
     // Pass 1: find names that are written anywhere.  Those are mutable state,
     // not constants -- e.g. io.vga_row in std/io.upp.
+    std::unordered_map<std::string, std::vector<const ast::FuncDeclaration*>> refParamDecls;
+    for (const auto& stmt : prog.statements) {
+        if (auto* fn = stmt ? dynamic_cast<const ast::FuncDeclaration*>(stmt.get()) : nullptr) {
+            refParamDecls[fn->name].push_back(fn);
+            if (!fn->moduleName.empty()) refParamDecls[fn->moduleName + "." + fn->name].push_back(fn);
+        }
+    }
     std::function<void(const ast::Statement&)> scanAssigned =
         [&](const ast::Statement& s) {
         if (auto* es = dynamic_cast<const ast::ExpressionStatement*>(&s)) {
@@ -2777,6 +2837,28 @@ void LoweringContext::collectModuleConstants(const ast::Program& prog) {
                     if (as->target) {
                         if (auto* id = dynamic_cast<ast::Identifier*>(as->target.get())) {
                             assignedNames.insert(id->value);
+                        }
+                    }
+                }
+                if (auto* call = dynamic_cast<ast::CallExpression*>(es->expression.get())) {
+                    if (auto* callee = dynamic_cast<ast::Identifier*>(call->function.get())) {
+                        const ast::FuncDeclaration* decl = nullptr;
+                        auto declarations = refParamDecls.find(callee->value);
+                        if (declarations != refParamDecls.end()) {
+                            for (const auto* candidate : declarations->second) {
+                                if (candidate && candidate->params.size() == call->arguments.size()) {
+                                    decl = candidate;
+                                    break;
+                                }
+                            }
+                        }
+                        if (decl) {
+                            for (size_t i = 0; i < decl->params.size() && i < call->arguments.size(); ++i) {
+                                if (!isRefAnnotation(decl->params[i]->typeAnnotation.get())) continue;
+                                if (auto* id = dynamic_cast<ast::Identifier*>(call->arguments[i].get())) {
+                                    assignedNames.insert(id->value);
+                                }
+                            }
                         }
                     }
                 }
@@ -2943,6 +3025,12 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 return lowerDunder(*expr);
             }
             throw std::runtime_error("undefined local variable " + expr->value);
+        }
+        auto refIt = refLocals.find(expr->value);
+        if (refIt != refLocals.end()) {
+            VReg val = currentFn->newVReg(refIt->second);
+            emit(Instruction{Op::Load, val, it->second, {}, 0});
+            return val;
         }
         return it->second;
     }
@@ -3218,6 +3306,12 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         VReg valReg = lowerExpression(*expr->value);
 
         if (auto* tgt = dynamic_cast<ast::Identifier*>(expr->target.get())) {
+            auto refIt = refLocals.find(tgt->value);
+            if (refIt != refLocals.end()) {
+                VReg addrReg = locals.at(tgt->value);
+                emit(Instruction{Op::Store, {}, addrReg, valReg, 0});
+                return valReg;
+            }
             if (globalIndex.count(tgt->value)) {
                 Instruction in;
                 in.op = Op::StoreGlobal;
@@ -3750,16 +3844,14 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 auto customFnIt = functions.find(fullCustomName);
                 static const std::unordered_set<std::string> kIntrinsicMods = {
                     "cpu", "mem", "math", "io", "string", "cli", "list",
-                    "env", "process"
+                    "env", "process", "path"
                 };
                 if (customFnIt == functions.end() && kIntrinsicMods.find(modName) == kIntrinsicMods.end()) {
                     customFnIt = functions.find(fnName);
                 }
                 if (customFnIt != functions.end()) {
-                    std::vector<VReg> args;
-                    for (const auto& a : expr->arguments) {
-                        args.push_back(lowerExpression(*a));
-                    }
+                    const ast::FuncDeclaration* decl = findFuncDeclForArgs(customFnIt->first, expr->arguments.size());
+                    std::vector<VReg> args = lowerCallArgs(expr->arguments, decl);
                     Function* targetFn = customFnIt->second;
                     VReg dst = currentFn->newVReg(targetFn->returnType);
                     Instruction callInst;
@@ -4509,6 +4601,43 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                     }
                 }
 
+                if (modName == "path") {
+                    std::vector<VReg> args;
+                    for (const auto& a : expr->arguments) {
+                        args.push_back(lowerExpression(*a));
+                    }
+
+                    // Builtin filesystem path helpers implemented on top of native
+                    // string concatenation, e.g. path.join(a, b) -> "a/b".
+                    if (fnName == "join" && args.size() >= 2) {
+                        VReg result = args[0];
+                        for (size_t i = 1; i < args.size(); ++i) {
+                            VReg sep = currentFn->newVReg(Type::Ptr);
+                            Instruction sepInst;
+                            sepInst.op = Op::ConstStr;
+                            sepInst.dst = sep;
+                            sepInst.strVal = "/";
+                            emit(std::move(sepInst));
+                            VReg rhs = currentFn->newVReg(Type::Ptr);
+                            Instruction rhsInst;
+                            rhsInst.op = Op::ConcatStr;
+                            rhsInst.dst = rhs;
+                            rhsInst.src1 = sep;
+                            rhsInst.src2 = args[i];
+                            emit(std::move(rhsInst));
+                            VReg combined = currentFn->newVReg(Type::Ptr);
+                            Instruction combInst;
+                            combInst.op = Op::ConcatStr;
+                            combInst.dst = combined;
+                            combInst.src1 = result;
+                            combInst.src2 = rhs;
+                            emit(std::move(combInst));
+                            result = combined;
+                        }
+                        return result;
+                    }
+                }
+
                 if (modName == "string") {
                     std::vector<VReg> args;
                     for (const auto& a : expr->arguments) {
@@ -5065,8 +5194,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
             std::vector<VReg> callArgs;
             callArgs.push_back(rcvReg); // self
-            for (const auto& a : expr->arguments) {
-                callArgs.push_back(lowerExpression(*a));
+            const ast::FuncDeclaration* mDecl = findFuncDeclForArgs(mFullName, expr->arguments.size());
+            std::vector<VReg> loweredArgs = lowerCallArgs(expr->arguments, mDecl);
+            for (auto& a : loweredArgs) {
+                callArgs.push_back(a);
             }
 
             Function* targetFn = fIt->second;
@@ -5127,10 +5258,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             return lowerExpression(si);
         }
 
-        std::vector<VReg> args;
-        for (const auto& a : expr->arguments) {
-            args.push_back(lowerExpression(*a));
+        std::string declLookupName = fnName;
+        if (!currentModule.empty() &&
+            (functions.count(currentModule + "." + fnName) || funcDecls.count(currentModule + "." + fnName))) {
+            declLookupName = currentModule + "." + fnName;
         }
+        const ast::FuncDeclaration* matchedDecl = findFuncDeclForArgs(declLookupName, expr->arguments.size());
+        std::vector<VReg> args = lowerCallArgs(expr->arguments, matchedDecl);
 
         if (fnName == "exit" && args.size() == 1) {
             emit(Instruction{Op::Ret, {}, args[0]});
@@ -5142,9 +5276,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg argToPrint = a;
                 if (a.type == Type::I8) {
                     argToPrint = lowerBoolToStr(a);
-                } else if (a.type == Type::I64 || a.type == Type::F64) {
+                } else if (a.type == Type::I64) {
                     VReg strReg = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::IntToStr, strReg, a});
+                    argToPrint = strReg;
+                } else if (a.type == Type::F64) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::FloatToStr, strReg, a});
                     argToPrint = strReg;
                 }
                 emit(Instruction{Op::Print, {}, argToPrint});
@@ -5157,9 +5295,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg argToPrint = a;
                 if (a.type == Type::I8) {
                     argToPrint = lowerBoolToStr(a);
-                } else if (a.type == Type::I64 || a.type == Type::F64) {
+                } else if (a.type == Type::I64) {
                     VReg strReg = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::IntToStr, strReg, a});
+                    argToPrint = strReg;
+                } else if (a.type == Type::F64) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::FloatToStr, strReg, a});
                     argToPrint = strReg;
                 }
                 emit(Instruction{Op::Println, {}, argToPrint});
@@ -5250,6 +5392,19 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             if (args[0].type == Type::F64) {
                 return args[0];
             }
+            if (args[0].type == Type::Ptr) {
+                // String -> float conversion via runtime helper (x64 backend).
+                if (opts.targetArch == "x86_64") {
+                    VReg dst = currentFn->newVReg(Type::F64);
+                    Instruction call;
+                    call.op = Op::Call;
+                    call.dst = dst;
+                    call.callName = "ulang_str_to_float";
+                    call.args = {args[0]};
+                    emit(std::move(call));
+                    return dst;
+                }
+            }
             VReg dst = currentFn->newVReg(Type::F64);
             emit(Instruction{Op::IntToFloat, dst, args[0]});
             return dst;
@@ -5259,7 +5414,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 return args[0];
             }
             VReg dst = currentFn->newVReg(Type::Ptr);
-            emit(Instruction{Op::IntToStr, dst, args[0]});
+            emit(Instruction{args[0].type == Type::F64 ? Op::FloatToStr : Op::IntToStr, dst, args[0]});
             return dst;
         }
         if ((fnName == "push" || fnName == "append") && args.size() == 2) {
@@ -5488,6 +5643,17 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
         }
 
+        auto collectAstTypes = [&]() {
+            std::vector<std::string> out;
+            const auto& chkTypes = checker.types();
+            out.reserve(expr->arguments.size());
+            for (const auto& a : expr->arguments) {
+                auto itT = chkTypes.find(a.get());
+                out.push_back((itT != chkTypes.end() && itT->second) ? itT->second->toString() : "");
+            }
+            return out;
+        };
+
         // Generic / overloaded call: infer a specialization from argument types.
         std::string resolvedName = fnName;
         if (!currentModule.empty()) {
@@ -5495,7 +5661,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             if (functions.count(modQual)) {
                 resolvedName = modQual;
             } else if (!functions.count(fnName) && funcDecls.count(modQual)) {
-                if (Function* sp = resolveSpecialCall(modQual, args)) {
+                if (Function* sp = resolveSpecialCall(modQual, args, collectAstTypes())) {
                     VReg dst = currentFn->newVReg(sp->returnType);
                     Instruction callInst;
                     callInst.op = Op::Call;
@@ -5508,7 +5674,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
         }
         if (!functions.count(resolvedName)) {
-            if (Function* sp = resolveSpecialCall(resolvedName, args)) {
+            if (Function* sp = resolveSpecialCall(resolvedName, args, collectAstTypes())) {
                 VReg dst = currentFn->newVReg(sp->returnType);
                 Instruction callInst;
                 callInst.op = Op::Call;
@@ -5611,6 +5777,91 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
     throw std::runtime_error("expression not supported in native backend yet");
 }
 
+const ast::FuncDeclaration* LoweringContext::findFuncDeclForArgs(const std::string& name, size_t argCount) const {
+    auto it = funcDecls.find(name);
+    if (it == funcDecls.end()) return nullptr;
+    for (const ast::FuncDeclaration* d : it->second) {
+        if (d && d->params.size() == argCount) return d;
+    }
+    return it->second.empty() ? nullptr : it->second.front();
+}
+
+std::vector<VReg> LoweringContext::lowerCallArgs(const std::vector<ast::ExpressionPtr>& argExprs,
+                                                 const ast::FuncDeclaration* decl) {
+    std::vector<VReg> out;
+    out.reserve(argExprs.size());
+    for (size_t i = 0; i < argExprs.size(); ++i) {
+        if (decl && i < decl->params.size() && isRefAnnotation(decl->params[i]->typeAnnotation.get())) {
+            out.push_back(lowerLvalueAddress(*argExprs[i]));
+        } else {
+            out.push_back(lowerExpression(*argExprs[i]));
+        }
+    }
+    return out;
+}
+
+VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
+    if (auto* id = dynamic_cast<const ast::Identifier*>(&target)) {
+        auto refIt = refLocals.find(id->value);
+        if (refIt != refLocals.end()) {
+            return locals.at(id->value);
+        }
+        auto lit = locals.find(id->value);
+        if (lit != locals.end()) {
+            VReg addr = currentFn->newVReg(Type::Ptr);
+            emit(Instruction{Op::SlotAddr, addr, lit->second});
+            return addr;
+        }
+        if (globalIndex.count(id->value)) {
+            VReg addr = currentFn->newVReg(Type::Ptr);
+            Instruction in;
+            in.op = Op::GlobalAddr;
+            in.dst = addr;
+            in.callName = id->value;
+            emit(std::move(in));
+            return addr;
+        }
+        throw std::runtime_error("cannot take reference address of '" + id->value + "'");
+    }
+    if (auto* dot = dynamic_cast<const ast::DotExpression*>(&target)) {
+        VReg objReg = lowerExpression(*dot->left);
+        std::string typeName;
+        const auto& chkTypes = checker.types();
+        auto itT = chkTypes.find(dot->left.get());
+        if (itT != chkTypes.end()) {
+            if (auto* st = dynamic_cast<typecheck::StructType*>(itT->second.get())) {
+                typeName = st->name;
+            }
+        }
+        auto lIt = structLayouts.find(typeName);
+        if (lIt == structLayouts.end()) {
+            throw std::runtime_error("unknown struct/class for reference field " + typeName + "." + dot->field);
+        }
+        auto fIt = lIt->second.fields.find(dot->field);
+        if (fIt == lIt->second.fields.end()) {
+            throw std::runtime_error("field " + dot->field + " not found in " + typeName);
+        }
+        VReg offReg = emitIntConst(fIt->second);
+        VReg addr = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::Add, addr, objReg, offReg});
+        return addr;
+    }
+    if (auto* idx = dynamic_cast<const ast::IndexExpression*>(&target)) {
+        VReg collReg = lowerExpression(*idx->left);
+        VReg idxReg = lowerExpression(*idx->index);
+        emitListBoundsCheck(collReg, idxReg);
+        VReg dataPtr = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::Load, dataPtr, collReg, {}, 0});
+        VReg scaleReg = emitIntConst(8);
+        VReg byteOff = currentFn->newVReg(Type::I64);
+        emit(Instruction{Op::Mul, byteOff, idxReg, scaleReg});
+        VReg addr = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::Add, addr, dataPtr, byteOff});
+        return addr;
+    }
+    throw std::runtime_error("cannot bind reference to non-lvalue expression");
+}
+
 } // namespace
 
 VReg LoweringContext::emitStringConst(const std::string& value) {
@@ -5677,6 +5928,12 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                 }
                 ctx.funcDecls[s->name].push_back(s);
                 if (s->isDestructor) ctx.destructors[s->name] = s;
+            } else if (auto* cd = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
+                for (const auto& m : cd->methods) {
+                    if (m && m->func) {
+                        ctx.funcDecls[cd->name + "." + m->func->name].push_back(m->func.get());
+                    }
+                }
             }
         }
 
@@ -5773,6 +6030,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
         Function* entryPtr = entryFn.get();
         ctx.currentFn = entryPtr;
         ctx.locals.clear();
+        ctx.refLocals.clear();
 
         Block* entryBlock = entryPtr->newBlock("entry");
         ctx.currentBlock = entryBlock;

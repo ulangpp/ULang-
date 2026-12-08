@@ -4,6 +4,7 @@
 // Port of pkg/parser/parser_test.go to C++.
 
 #include "ast/ast.h"
+#include "diag/diagnostic.h"
 #include "lexer/lexer.h"
 #include "microtest/microtest.h"
 #include "parser/parser.h"
@@ -136,4 +137,40 @@ MT_TEST(parser, struct_and_match) {
         "    }\n"
         "}\n";
     mustParse(src);
+}
+
+MT_TEST(parser, include_import_forms) {
+    auto prog = mustParse("#include <io>\n#include <modules/network>\n#include <json>; // package\n#include \"utils\"\n");
+    std::vector<const UseStatement*> imports;
+    for (const auto& stmt : prog->statements) {
+        if (auto* use = dynamic_cast<const UseStatement*>(stmt.get())) imports.push_back(use);
+    }
+    MT_CHECK_EQ(imports.size(), 4u);
+    MT_CHECK_EQ(imports[0]->path, std::string("io"));
+    MT_CHECK_EQ(imports[1]->path, std::string("modules/network"));
+    MT_CHECK_EQ(imports[2]->path, std::string("json"));
+    MT_CHECK_EQ(imports[3]->path, std::string("utils"));
+}
+
+MT_TEST(diagnostics, compact_error_report_and_limit) {
+    std::vector<std::shared_ptr<diag::SyntaxError>> errors;
+    auto error = std::make_shared<diag::SyntaxError>();
+    error->line = 1;
+    error->column = 5;
+    error->message = "undefined variable \"foo\"";
+    errors.push_back(error);
+    const std::string one = diag::formatReport("src/main.upp", "    foo()\n", errors);
+    MT_CHECK(one.find("error[E001]: undefined identifier 'foo'") != std::string::npos);
+    MT_CHECK(one.find(" --> src/main.upp:1:5") != std::string::npos);
+    MT_CHECK(one.find("1 error, 0 warnings") != std::string::npos);
+
+    for (int i = 0; i < 105; ++i) {
+        auto e = std::make_shared<diag::SyntaxError>();
+        e->line = i + 1;
+        e->column = 1;
+        e->message = "type mismatch #" + std::to_string(i);
+        errors.push_back(e);
+    }
+    const std::string many = diag::formatReport("src/main.upp", "", errors);
+    MT_CHECK(many.find("100 errors") != std::string::npos);
 }

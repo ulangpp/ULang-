@@ -3,8 +3,8 @@
 //
 // std/curses.upp - Terminal screen control (ANSI VT100 / serial)
 
-use std.io
-use std.string
+#include <std.io>
+#include <std.string>
 
 pub func initscr() {
     print("\x1b[2J\x1b[H")

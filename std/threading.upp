@@ -3,8 +3,8 @@
 //
 // std/threading.upp - Cross-Platform OS Threads, Mutexes & Events (Win32 kernel32.dll / Linux pthreads)
 
-use std.mem
-use std.time
+#include <std.mem>
+#include <std.time>
 
 struct Thread {
     id: int

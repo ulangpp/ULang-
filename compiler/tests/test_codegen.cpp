@@ -1485,3 +1485,75 @@ MT_TEST(codegen, dunder_variables_execution) {
     MT_CHECK(runOut.find("DUNDER_OK:2.4.4") != std::string::npos);
 #endif
 }
+
+MT_TEST(codegen, references_and_float_println_execution) {
+    ensureBuildDir();
+    std::string source =
+        "struct Counter { val: int }\n"
+        "g_val := 100\n"
+        "func inc(x: int&) {\n"
+        "    x = x + 1\n"
+        "}\n"
+        "func swap[T](a: T&, b: T&) {\n"
+        "    tmp := a\n"
+        "    a = b\n"
+        "    b = tmp\n"
+        "}\n"
+        "func scale_ref(f: float&, factor: float) {\n"
+        "    f = f * factor\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    x := 10\n"
+        "    r: int& = x\n"
+        "    r = 15\n"
+        "    inc(x)\n"
+        "    if x != 16 { return 1 }\n"
+        "    y := 99\n"
+        "    swap(x, y)\n"
+        "    if x != 99 or y != 16 { return 2 }\n"
+        "    inc(g_val)\n"
+        "    if g_val != 101 { return 3 }\n"
+        "    c := Counter(5)\n"
+        "    inc(c.val)\n"
+        "    if c.val != 6 { return 4 }\n"
+        "    arr := [20, 30]\n"
+        "    inc(arr[1])\n"
+        "    if arr[1] != 31 { return 5 }\n"
+        "    fl := 3.5\n"
+        "    scale_ref(fl, 2.0)\n"
+        "    println(fl)\n"
+        "    s := \"-12.25\"\n"
+        "    parsed := float(s)\n"
+        "    println(parsed)\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("refs_float.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    ir::LowerOptions opts;
+    opts.targetOs = "windows";
+    opts.targetArch = "x86_64";
+    auto irRes = ir::lower(astProg, tc, opts);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::Win64, true);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::pe::linkPE(art, "compiler/build_bin/refs_float.exe", false), true);
+
+#ifdef _WIN32
+    FILE* pipe = _popen("compiler\\build_bin\\refs_float.exe", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(_pclose(pipe), 0);
+    MT_CHECK(runOut.find("7") != std::string::npos);
+    MT_CHECK(runOut.find("-12.25") != std::string::npos);
+#endif
+}

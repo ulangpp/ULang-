@@ -3,7 +3,7 @@
 //
 // std/grep.upp - Pattern search and line filtering in strings & text buffers
 
-use std.regex
+#include <std.regex>
 
 pub func find_match(pattern: string, text: string) -> bool {
     return regex.search(pattern, text) >= 0

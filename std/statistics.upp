@@ -3,7 +3,7 @@
 //
 // std/statistics.upp - Descriptive statistics, central tendency & dispersion
 
-use std.math
+#include <std.math>
 
 pub func mean(data: list[float]) -> float {
     total := 0.0

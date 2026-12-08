@@ -1,0 +1,5 @@
+[package]
+name = "log_audit_multi"
+version = "0.1.0"
+description = "Multi-module API latency audit using ten ULang++ libraries"
+entry = "main.upp"

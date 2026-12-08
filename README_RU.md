@@ -118,8 +118,8 @@ ulang++ run main.upp
 
 ```ulang
 // kernel.upp
-use std.cpu
-use std.idt
+#include <std.cpu>
+#include <std.idt>
 
 func kernel_main() {
     println("Hello from ring 0")
@@ -309,10 +309,10 @@ struct Buffer {
 ### Импорт модулей
 
 ```ulang
-use std.io
-use std.crypto
-use std.json
-use std.time
+#include <std.io>
+#include <std.crypto>
+#include <std.json>
+#include <std.time>
 ```
 
 ### Категории модулей

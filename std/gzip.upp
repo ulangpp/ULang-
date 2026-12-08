@@ -3,10 +3,10 @@
 //
 // std/gzip.upp - RFC 1952 GZIP Compression & Decompression (Real DEFLATE + CRC-32)
 
-use std.mem
-use std.crypto
-use std.zlib
-use std.string
+#include <std.mem>
+#include <std.crypto>
+#include <std.zlib>
+#include <std.string>
 
 func write_le16(dst: int, off: int, v: int) {
     mem.write_u8(dst, __bit_and(v, 255), off)

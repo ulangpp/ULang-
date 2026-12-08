@@ -9,10 +9,10 @@
 ## Импорт модулей
 
 ```ulang
-use std.io
-use std.crypto
-use std.json
-use std.time
+#include <std.io>
+#include <std.crypto>
+#include <std.json>
+#include <std.time>
 ```
 
 ---

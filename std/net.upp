@@ -3,9 +3,9 @@
 //
 // std/net.upp - Cross-Platform TCP/UDP Networking & DNS (Win32 ws2_32.dll / Linux POSIX libc.so.6)
 
-use std.mem
-use std.string
-use std.udll
+#include <std.mem>
+#include <std.string>
+#include <std.udll>
 
 struct Socket {
     fd: int

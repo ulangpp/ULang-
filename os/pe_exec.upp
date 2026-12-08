@@ -1,12 +1,12 @@
 // x86_64 PE32+ (.exe) Loader & Win64 KERNEL32 API Emulation Layer
-use std.mem
-use std.cpu
-use std.string
-use bits
-use hw
-use console
-use fs
-use proc
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <console>
+#include <fs>
+#include <proc>
 
 // Saved context for entry / ExitProcess trampoline (64 bytes)
 g_pe_ctx := 0

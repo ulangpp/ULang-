@@ -3,10 +3,10 @@
 //
 // std/os.upp - Operating system interfaces, paths, process and filesystem calls
 
-use std.env
-use std.io
-use std.fs
-use std.process
+#include <std.env>
+#include <std.io>
+#include <std.fs>
+#include <std.process>
 
 pub func getenv(k: string) -> string {
     return env.get_env(k)

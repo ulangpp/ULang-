@@ -659,7 +659,21 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
     std::memcpy(&intToStrBytes[112], &relAlloc, 4);
     text.insert(text.end(), intToStrBytes.begin(), intToStrBytes.end());
 
+    // ulang_float_to_str(xmm0 = value) -> RAX
+    uint32_t floatToStrOff = 0;
+    {
+        x64::X64Asm fa(text, textRVA);
+        floatToStrOff = x64::emitFloatToStrHelper(fa, allocOff, x64::X64Asm::RCX);
+    }
+
     while (text.size() % 16 != 0) text.push_back(0x90);
+
+    // 9. ulang_str_to_float(rcx = string) -> rax (double bits)
+    uint32_t strToFloatOff = 0;
+    {
+        x64::X64Asm sf(text, textRVA);
+        strToFloatOff = x64::emitStrToFloatHelper(sf, strPtrOff);
+    }
 
     // 11. File I/O & CLI arguments (Windows KERNEL32)
     x64::X64Asm a(text, textRVA);
@@ -1307,6 +1321,8 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_str_ptr") targetHelper = strPtrOff;
         else if (fix.funcName == "ulang_str_to_int") targetHelper = strToIntOff;
         else if (fix.funcName == "ulang_int_to_str") targetHelper = intToStrOff;
+        else if (fix.funcName == "ulang_float_to_str") targetHelper = floatToStrOff;
+        else if (fix.funcName == "ulang_str_to_float") targetHelper = strToFloatOff;
         else if (fix.funcName == "ulang_file_exists") targetHelper = fileExistsOff;
         else if (fix.funcName == "ulang_file_size") targetHelper = fileSizeOff;
         else if (fix.funcName == "ulang_read_file") targetHelper = readFileOff;

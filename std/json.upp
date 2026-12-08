@@ -3,7 +3,7 @@
 //
 // std/json.upp - Native JSON Serializer, Escaper & Field Extractor
 
-use std.string
+#include <std.string>
 
 pub func escape_string(s: string) -> string {
     out := ""

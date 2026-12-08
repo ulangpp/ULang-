@@ -3,7 +3,7 @@
 //
 // std/bitmap.upp - Physical Memory Frame Allocator Bitmap (1 bit per 4KB page)
 
-use std.mem
+#include <std.mem>
 
 pub func test_bit(bitmapAddr: int, bitIndex: int) -> bool {
     byteOff := bitIndex >> 3

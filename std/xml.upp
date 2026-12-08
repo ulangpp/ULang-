@@ -3,7 +3,7 @@
 //
 // std/xml.upp - XML Document Parser & Tree Builder
 
-use std.string
+#include <std.string>
 
 struct XMLElement {
     tag: string

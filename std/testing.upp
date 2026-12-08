@@ -3,7 +3,7 @@
 //
 // std/testing.upp - Production Unit Test Assertions & Reporter
 
-use std.string
+#include <std.string>
 
 g_tst_pass := 0
 g_tst_fail := 0

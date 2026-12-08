@@ -180,3 +180,34 @@ MT_TEST(typecheck, nested_generics_and_module_scope) {
         "d: int = __native_chdir(\".\")\n";
     MT_CHECK_EQ(check(nestedSrc).size(), 0u);
 }
+
+MT_TEST(typecheck, reference_types_and_lvalue_checks) {
+    const std::string okSrc =
+        "struct Pair { a: int\n b: int }\n"
+        "func inc(x: int&) {\n"
+        "    x = x + 1\n"
+        "}\n"
+        "func swap[T](a: T&, b: T&) {\n"
+        "    tmp: T = a\n"
+        "    a = b\n"
+        "    b = tmp\n"
+        "}\n"
+        "v := 10\n"
+        "r: int& = v\n"
+        "r = 20\n"
+        "inc(v)\n"
+        "w := 30\n"
+        "swap(v, w)\n"
+        "p := Pair(1, 2)\n"
+        "inc(p.a)\n"
+        "arr := [1, 2, 3]\n"
+        "inc(arr[0])\n";
+    MT_CHECK_EQ(check(okSrc).size(), 0u);
+
+    // Reject rvalue, const, and type-mismatched bindings
+    MT_CHECK(check("func inc(x: int&) {}\ninc(42)\n").size() > 0u);
+    MT_CHECK(check("func inc(x: int&) {}\nconst c := 5\ninc(c)\n").size() > 0u);
+    MT_CHECK(check("func inc(x: int&) {}\nf := 1.5\ninc(f)\n").size() > 0u);
+    MT_CHECK(check("r: int& = 42\n").size() > 0u);
+    MT_CHECK(check("const c := 5\nr: int& = c\n").size() > 0u);
+}

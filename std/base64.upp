@@ -3,7 +3,7 @@
 //
 // std/base64.upp - RFC 4648 Base64 Encoding & Decoding (standard + URL-safe)
 
-use std.string
+#include <std.string>
 
 func b64_alphabet() -> string {
     return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

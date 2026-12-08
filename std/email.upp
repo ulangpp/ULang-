@@ -3,8 +3,8 @@
 //
 // std/email.upp - RFC 5322 Email Builder, Parser & Real SMTP Client (over std.net)
 
-use std.string
-use std.net
+#include <std.string>
+#include <std.net>
 
 struct EmailMessage {
     from_addr: string

@@ -824,6 +824,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 storeSlot(reg::X0, inst->dst.id);
                 break;
             }
+            case ir::Op::FloatToStr: {
+                loadSlotF(0, inst->src1.id);
+                size_t patch = codeLen(); emitBl(0);
+                funcCalls_.push_back({"ulang_float_to_str", patch, patch + 4});
+                storeSlot(reg::X0, inst->dst.id);
+                break;
+            }
             case ir::Op::IntToFloat: {
                 loadSlot(reg::X9, inst->src1.id);
                 emitScvtfD(0, reg::X9); storeSlotF(0, inst->dst.id);
@@ -955,6 +962,33 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 size_t patch = codeLen();
                 emitAdr(reg::X9, 0); // 4 bytes, patched with PC-relative byte offset
                 funcCalls_.push_back({inst->callName, patch, patch + 4});
+                storeSlot(reg::X9, inst->dst.id);
+                break;
+            }
+            case ir::Op::SlotAddr: {
+                uint64_t negOff = static_cast<uint64_t>(inst->src1.id + 1) * 8ULL;
+                if (negOff <= 4095ULL) {
+                    emitSubImm(reg::X9, reg::FP, static_cast<uint32_t>(negOff));
+                } else {
+                    emitLoadImm64(reg::X17, negOff);
+                    emitSubReg(reg::X9, reg::FP, reg::X17);
+                }
+                storeSlot(reg::X9, inst->dst.id);
+                break;
+            }
+            case ir::Op::GlobalAddr: {
+                auto it = globalIndex_.find(inst->callName);
+                if (it == globalIndex_.end()) break;
+                DataFixup fix;
+                fix.globalIndex = it->second;
+                fix.adrpOffset = codeLen();
+                fix.codeOffset = codeLen();
+                fix.isStore = false;
+                fix.isByte = true;
+                emitAdrp(reg::X16, 0);
+                fix.addOffset = codeLen();
+                emitAddImm(reg::X9, reg::X16, 0);
+                dataFixups_.push_back(fix);
                 storeSlot(reg::X9, inst->dst.id);
                 break;
             }

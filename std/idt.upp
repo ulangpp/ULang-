@@ -3,8 +3,8 @@
 //
 // std/idt.al - Interrupt Descriptor Table (IDT) for x86-64
 
-use std.cpu
-use std.mem
+#include <std.cpu>
+#include <std.mem>
 
 struct IDTGateDescriptor {
     offset_low: int

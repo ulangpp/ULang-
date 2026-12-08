@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
-use std.math
+#include <std.math>
 
 struct Server {
     ip: string

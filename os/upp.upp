@@ -1,10 +1,10 @@
 // Full Embedded ULang++ (u++) Native Compiler -> x86_64 PE32+ (.exe)
-use std.mem
-use std.string
-use bits
-use console
-use fs
-use pe_exec
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <console>
+#include <fs>
+#include <pe_exec>
 
 g_upp_toks := 0
 g_upp_ntok := 0

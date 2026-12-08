@@ -3,8 +3,8 @@
 //
 // std/uuid.upp - RFC 4122 UUID v4 generation and formatting
 
-use std.random
-use std.string
+#include <std.random>
+#include <std.string>
 
 struct UUID {
     high: int

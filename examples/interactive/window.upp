@@ -6,7 +6,7 @@
 // Interactive example: opens a native window and blocks until it is closed.
 // ==========================================
 
-use std.gui
+#include <std.gui>
 
 println("Создаю нативное окно...")
 

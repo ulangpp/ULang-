@@ -1,0 +1,14 @@
+#include <std.statistics>
+#include <std.math>
+
+pub func summarize(values: list[float]) -> list[float] {
+    result: list[float] = []
+    result = push(result, statistics.mean(values))
+    result = push(result, statistics.median(values))
+    result = push(result, statistics.stdev(values))
+    result = push(result, statistics.min_val(values))
+    result = push(result, statistics.max_val(values))
+    ci95 := 1.96 * statistics.stdev(values) / math.sqrt(float(len(values)))
+    result = push(result, ci95)
+    return result
+}

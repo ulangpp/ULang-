@@ -16,7 +16,7 @@ contains the VM, interpreter, and standard library. The payload is:
 - source plus imported `.al` modules when requested explicitly via `--source`,
   when the program imports local files, or when it uses a construct the VM cannot compile.
 
-Additionally, external resources (files or directories) can be packed directly into the standalone binary using one or more `--embed <path>` flags. At runtime, embedded assets are accessible via `use std.embed; embed.read("path")` or `embed.list()`.
+Additionally, external resources (files or directories) can be packed directly into the standalone binary using one or more `--embed <path>` flags. At runtime, embedded assets are accessible via `#include <std.embed>; embed.read("path")` or `embed.list()`.
 
 The payload envelope is versioned and checksummed with SHA-256. The runtime
 verifies the checksum before decoding. A corrupted or truncated payload is

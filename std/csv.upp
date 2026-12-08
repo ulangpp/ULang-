@@ -3,7 +3,7 @@
 //
 // std/csv.upp - RFC 4180 Comma-Separated Values (CSV) Reader & Writer
 
-use std.string
+#include <std.string>
 
 struct Reader {
     lines: list[string]

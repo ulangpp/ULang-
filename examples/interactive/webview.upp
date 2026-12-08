@@ -3,7 +3,7 @@
 
 // Desktop WebView Application
 // Interactive example: opens a WebView window and blocks until it is closed.
-use std.gui
+#include <std.gui>
 
 html := """
 <!DOCTYPE html>

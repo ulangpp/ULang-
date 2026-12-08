@@ -3,7 +3,7 @@
 //
 // std/glob.upp - Wildcard pattern matching (*, ?, [])
 
-use std.string
+#include <std.string>
 
 pub func has_magic(path: string) -> bool {
     n := string.length(path)

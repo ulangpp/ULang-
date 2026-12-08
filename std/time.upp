@@ -3,7 +3,7 @@
 //
 // std/time.upp - Cross-Platform Wall-Clock Time, High-Resolution Monotonic Timer & Sleep
 
-use std.mem
+#include <std.mem>
 
 g_tm_inited := 0
 g_tm_is_linux := 0

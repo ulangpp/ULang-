@@ -3,10 +3,10 @@
 //
 // std/zipfile.upp - PKZIP STORE Archive Reader & Writer (PK\x03\x04 / Central Dir / EOCD)
 
-use std.io
-use std.mem
-use std.crypto
-use std.string
+#include <std.io>
+#include <std.mem>
+#include <std.crypto>
+#include <std.string>
 
 struct ZipEntry {
     name: string

@@ -1,8 +1,8 @@
 // Hardware Drivers: PIT, Serial COM1, CMOS RTC, CPUID, PCI, PS/2 Keyboard, Power
-use std.mem
-use std.cpu
-use std.string
-use bits
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
 
 g_hw_boot_tsc := 0
 g_hw_tsc_per_ms := 0

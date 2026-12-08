@@ -1,8 +1,8 @@
-use std.string
-use std.ctype
-use std.stdlib
-use std.io
-use std.mem
+#include <std.string>
+#include <std.ctype>
+#include <std.stdlib>
+#include <std.io>
+#include <std.mem>
 
 func main() {
     // 1. Test ctype (<ctype.h>)

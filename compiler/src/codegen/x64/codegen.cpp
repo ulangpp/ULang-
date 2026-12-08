@@ -196,6 +196,9 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 markIneligible(inst->src2);
                 for (const auto& a : inst->args) markIneligible(a);
                 break;
+            case ir::Op::SlotAddr:
+                markIneligible(inst->src1);
+                break;
             default:
                 break;
             }
@@ -255,6 +258,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         case ir::Op::Println:
         case ir::Op::ConcatStr:
         case ir::Op::IntToStr:
+        case ir::Op::FloatToStr:
         case ir::Op::Alloc:
         case ir::Op::AsyncSpawn:
         case ir::Op::AsyncYield:
@@ -1326,6 +1330,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
+            case ir::Op::FloatToStr: {
+                int s1 = -ctx.slotOffsets[inst->src1.id];
+                emitBytes({0xF2, 0x0F, 0x10, 0x85}); emitUint32(static_cast<uint32_t>(s1)); // movsd xmm0,[s1]
+                emitByte(0xE8);
+                size_t patch = codeLen();
+                emitUint32(0);
+                funcCalls_.push_back({"ulang_float_to_str", patch, patch + 4});
+                emitStoreVReg(inst->dst.id, RAX);
+                break;
+            }
             case ir::Op::IntToFloat: {
                 int s1 = -ctx.slotOffsets[inst->src1.id];
                 int dst = -ctx.slotOffsets[inst->dst.id];
@@ -1941,6 +1955,22 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({inst->callName, patch, patch + 4});
+                emitStoreVReg(inst->dst.id, RAX);
+                break;
+            }
+            case ir::Op::SlotAddr: {
+                int sDisp = -ctx.slotOffsets[inst->src1.id];
+                emitLeaImm(RAX, RBP, sDisp);
+                emitStoreVReg(inst->dst.id, RAX);
+                break;
+            }
+            case ir::Op::GlobalAddr: {
+                auto it = globalIndex_.find(inst->callName);
+                if (it == globalIndex_.end()) break;
+                emitBytes({0x48, 0x8D, 0x05}); // lea rax, [rip+disp32]
+                size_t patch = codeLen();
+                emitUint32(0);
+                dataFixups_.push_back({it->second, patch, patch + 4});
                 emitStoreVReg(inst->dst.id, RAX);
                 break;
             }

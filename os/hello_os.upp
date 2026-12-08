@@ -1,6 +1,6 @@
-use std.mem
-use std.cpu
-use std.string
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
 
 func vga_write(row: int, col: int, text: string, attr: int) {
     vga := 753664

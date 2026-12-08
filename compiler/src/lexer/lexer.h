@@ -50,6 +50,7 @@ private:
     std::vector<int> indentStack_{0};
     std::deque<token::Token> pendingTokens_;
     bool atLineStart_ = true;
+    bool pendingIllegalAmp_ = false;
 };
 
 [[nodiscard]] bool isLetter(char ch);

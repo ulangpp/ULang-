@@ -93,11 +93,11 @@ fn min(a: int, b: int) -> int {
 ```
 
 ### 2.3 Импорт модулей
-Ключевое слово `use` подключает модули стандартной библиотеки или локальные файлы:
+Ключевое слово `#include <module>` подключает модули стандартной библиотеки или локальные файлы:
 ```ulang++
-use std.math
-use std.io
-use "./helpers.al"
+#include <std.math>
+#include <std.io>
+#include "./helpers.al"
 ```
 
 ---
@@ -428,7 +428,7 @@ driver.write_chunk("payload")
 ### 7.1 Оператор перехвата `?>>>`
 Оператор `expr ?>>> target` направляет возникшую ошибку в переменную типа `error | null`:
 ```ulang++
-use std.io
+#include <std.io>
 
 failure: error | null = null
 data := io.read_file("nonexistent.txt") ?>>> failure
@@ -455,7 +455,7 @@ if failure != null {
 
 ## 8. Глобальные встроенные функции и системные переменные
 
-Глобальные встроенные функции доступны во всей программе **без необходимости импорта каких-либо модулей** (`use` не требуется). Они компилируются напрямую в высокопроизводительные опкоды виртуальной машины или разрешаются через встроенную таблицу окружения.
+Глобальные встроенные функции доступны во всей программе **без необходимости импорта каких-либо модулей** (`#include <module>` не требуется). Они компилируются напрямую в высокопроизводительные опкоды виртуальной машины или разрешаются через встроенную таблицу окружения.
 
 ### 8.1 Терминальный ввод-вывод
 ```ulang++
@@ -585,7 +585,7 @@ val := json_query(parsed, "status")
 assert val == 200
 
 // Модуль std.json (use std.json;):
-use std.json
+#include <std.json>
 doc := json.parse("{\"score\": 98}")
 assert json.validate("{\"score\": 98}") == true
 compact := json.encode(doc)
@@ -604,7 +604,7 @@ ts := time_now()
 // output := exec("hostname");
 
 // Переменные окружения доступны через модуль std.env:
-use std.env
+#include <std.env>
 home := env.get_env("PATH")
 env.set_env("PORT", "8080")
 
@@ -635,10 +635,10 @@ println("Версия ULang++: " + __version__)
 ### 8.10 Разделение пространств имен стандартной библиотеки (устаревание глобальных алиасов)
 Для обеспечения чистоты глобального пространства имен, надежного статического анализа и строгого аудита безопасности прежние глобальные псевдонимы функций стандартной библиотеки удалены из глобальной области. Попытка их вызова напрямую вызывает ошибку компиляции с указанием соответствующего модуля:
 
-- **Файловая система (`use std.io;`):** `io.read_file`, `io.write_file`, `io.append_file`, `io.file_exists`, `io.file_size`, `io.delete_file`, `io.list_dir`, `io.make_dir`.
-- **Криптография (`use std.crypto;`):** `crypto.uuid`, `crypto.random_string`, `crypto.random_int`, `crypto.hex_encode`, `crypto.hex_decode`, `crypto.sha256`, `crypto.sha512`.
-- **Процессы и метрики (`use std.process;`):** `process.cpu_count`, `process.memory_usage`, `process.uptime`, `process.exec_cmd`, `process.exec_bg`.
-- **Окружение (`use std.env;`):** `env.home_dir`, `env.hostname`, `env.username`, `env.is_windows`, `env.is_linux`, `env.get_env`, `env.set_env`.
+- **Файловая система (`#include <std.io>`;):** `io.read_file`, `io.write_file`, `io.append_file`, `io.file_exists`, `io.file_size`, `io.delete_file`, `io.list_dir`, `io.make_dir`.
+- **Криптография (`#include <std.crypto>`;):** `crypto.uuid`, `crypto.random_string`, `crypto.random_int`, `crypto.hex_encode`, `crypto.hex_decode`, `crypto.sha256`, `crypto.sha512`.
+- **Процессы и метрики (`#include <std.process>`;):** `process.cpu_count`, `process.memory_usage`, `process.uptime`, `process.exec_cmd`, `process.exec_bg`.
+- **Окружение (`#include <std.env>`;):** `env.home_dir`, `env.hostname`, `env.username`, `env.is_windows`, `env.is_linux`, `env.get_env`, `env.set_env`.
 
 ---
 
@@ -666,7 +666,7 @@ ULang++ реализует модель безопасности с гранул
 
 ## 10. Полный справочник стандартной библиотеки (Stdlib)
 
-Модули импортируются через `use std.<имя_модуля>;`.
+Модули импортируются через `#include <std.<имя_модуля>>`.
 
 <a id="101-коллекции-и-структуры-данных"></a>
 ### 10.1 Коллекции и структуры данных (`list`, `map`, `string`)
@@ -710,7 +710,7 @@ ULang++ реализует модель безопасности с гранул
 - **`std.http` (HTTP-сервер и роутинг)**:
   - Создание сервера, регистрация обработчиков `router.get("/", handler)`, запуск на порту:
     ```ulang++
-    use std.http
+    #include <std.http>
 
     router := http.new_router()
     router.get("/api/status", fn(req: http.Request) -> http.Response {

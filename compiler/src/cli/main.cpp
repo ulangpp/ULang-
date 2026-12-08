@@ -49,8 +49,20 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
     std::vector<std::pair<std::string, std::string>> uses;
     for (const auto& stmt : prog->statements) {
         if (auto* u = dynamic_cast<ulang::ast::UseStatement*>(stmt.get())) {
-            std::string modBind = u->alias.empty() ? ulang::mod::bindingName(u->path) : u->alias;
-            uses.emplace_back(u->path, std::move(modBind));
+            std::string usePath = u->path;
+            // Bare angle-bracket includes follow C++ convention for bundled
+            // standard modules: <io> resolves as std.io. Quoted paths remain
+            // project-relative unless they name a known standard module.
+            if (u->isInclude && usePath.find('/') == std::string::npos &&
+                usePath.find('\\') == std::string::npos && usePath.rfind("std.", 0) != 0) {
+                const std::string stdPath = "std." + usePath;
+                if (ulang::mod::resolve(stdPath, currentFilePath) ||
+                    ulang::mod::isBuiltinStdModule(stdPath)) {
+                    usePath = stdPath;
+                }
+            }
+            std::string modBind = u->alias.empty() ? ulang::mod::bindingName(usePath) : u->alias;
+            uses.emplace_back(std::move(usePath), std::move(modBind));
         }
     }
     std::vector<std::pair<std::string, std::string>> toLoad;
@@ -68,13 +80,21 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
                 }
                 continue;
             }
-            if (ulang::mod::isPureBuiltinStdModule(usePath)) {
+            // No shared library: prefer a source implementation if one exists,
+            // otherwise fall back to a compiler-provided builtin module.
+            if (auto res = ulang::mod::resolve(usePath, currentFilePath)) {
+                const std::string key = res->sourcePath + "|" + modBind;
+                if (loaded.insert(key).second) {
+                    toLoad.emplace_back(res->sourcePath, modBind);
+                }
                 continue;
             }
-            if (isWinTarget) {
-                errorOut = "stdlib module '" + usePath + "' requires DLL '" + modBind + ".dll' (not found in std/)";
-                return false;
+            if (ulang::mod::isPureBuiltinStdModule(usePath) ||
+                ulang::mod::isBuiltinStdModule(usePath)) {
+                continue;
             }
+            errorOut = "stdlib module '" + usePath + "' is not available (no DLL, source, or builtin implementation)";
+            return false;
         }
 
         if ((usePath.size() >= 4 && usePath.compare(usePath.size() - 4, 4, ".dll") == 0) ||
@@ -95,10 +115,15 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
         }
 
         auto res = ulang::mod::resolve(usePath, currentFilePath);
-        if (res && loaded.find(res->sourcePath) == loaded.end()) {
-            toLoad.emplace_back(res->sourcePath, modBind);
-            loaded.insert(res->sourcePath);
-        } else if (!res && !isStd) {
+        if (res) {
+            // Deduplicate by (source file, binding name): the same file may be
+            // included under several aliases, each of which needs its own
+            // module binding in the importing program.
+            const std::string key = res->sourcePath + "|" + modBind;
+            if (loaded.insert(key).second) {
+                toLoad.emplace_back(res->sourcePath, modBind);
+            }
+        } else if (!isStd) {
             auto dllPath = ulang::mod::resolveDll(usePath, currentFilePath, sharedExt);
             if (dllPath) {
                 std::string key = *dllPath + "|" + modBind;
@@ -401,7 +426,7 @@ int handleParse(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -442,7 +467,7 @@ int handleCheck(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -464,7 +489,7 @@ int handleCheck(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
 
@@ -503,7 +528,7 @@ int handleIR(const std::vector<std::string>& args) {
     auto prog = p.parseProgram();
 
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -518,7 +543,7 @@ int handleIR(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
 
@@ -613,7 +638,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
     if (!p.syntaxErrors().empty()) {
-        std::cerr << p.diagnosticReport(path, source, false);
+        std::cerr << p.diagnosticReport(path, source, true);
         return 1;
     }
 
@@ -637,7 +662,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::typecheck::Checker c(path, source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
-        std::cerr << ulang::diag::formatReport(path, source, errs, false);
+        std::cerr << ulang::diag::formatReport(path, source, errs, true);
         return 1;
     }
 

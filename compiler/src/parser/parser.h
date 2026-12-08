@@ -99,6 +99,7 @@ private:
     std::shared_ptr<ast::BreakStatement> parseBreakStatement();
     std::shared_ptr<ast::ContinueStatement> parseContinueStatement();
     std::shared_ptr<ast::UseStatement> parseUseStatement();
+    std::shared_ptr<ast::UseStatement> parseIncludeStatement();
     std::shared_ptr<ast::WatchStatement> parseWatchStatement();
     std::shared_ptr<ast::TestStatement> parseTestStatement();
     std::shared_ptr<ast::MockStatement> parseMockStatement();

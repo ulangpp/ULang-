@@ -3,10 +3,10 @@
 //
 // std/system.upp - Shell Utilities, Recursive Trees, Copy/Move & Executable Lookup
 
-use std.io
-use std.fs
-use std.env
-use std.string
+#include <std.io>
+#include <std.fs>
+#include <std.env>
+#include <std.string>
 
 pub func copy_file(src: string, dst: string) -> bool {
     return fs.copy_file(src, dst)

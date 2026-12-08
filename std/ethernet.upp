@@ -3,7 +3,7 @@
 //
 // std/ethernet.upp - Ethernet II frame definition and parsing
 
-use std.string
+#include <std.string>
 
 struct EthernetHeader {
     dest_mac: list[int]

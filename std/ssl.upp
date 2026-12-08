@@ -3,11 +3,11 @@
 //
 // std/ssl.upp - Cross-Platform TLS/HTTPS & System Certificate Store (WinHTTP/crypt32 + OpenSSL libssl.so)
 
-use std.mem
-use std.string
-use std.http
-use std.io
-use std.fs
+#include <std.mem>
+#include <std.string>
+#include <std.http>
+#include <std.io>
+#include <std.fs>
 
 struct SSLContext {
     protocol: int

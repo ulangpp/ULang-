@@ -1,9 +1,9 @@
 // ULangFS v1 Persistent Filesystem (RAM disk ram0 + ATA HDD hd0..hd3)
-use std.mem
-use std.string
-use bits
-use hw
-use ata
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <ata>
 
 // Device constants
 // g_fs_dev_type: 0 = ram0, 1 = ata

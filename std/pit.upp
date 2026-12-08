@@ -3,7 +3,7 @@
 //
 // std/pit.al - 8253/8254 Programmable Interval Timer (PIT) Driver
 
-use std.cpu
+#include <std.cpu>
 
 PIT_CHANNEL0_DATA := 64 // 0x40
 PIT_COMMAND       := 67 // 0x43

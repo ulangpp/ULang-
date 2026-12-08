@@ -8,12 +8,12 @@
 // 4. Native Dynamic FFI (loading DLLs and calling C/Win32 APIs)
 // 5. Native AI / Neural Network Matrix computation
 
-use std.log
-use std.io
-use std.sys
-use std.ffi
-use std.libtorch
-use std.env
+#include <std.log>
+#include <std.io>
+#include <std.sys>
+#include <std.ffi>
+#include <std.libtorch>
+#include <std.env>
 
 println("==================================================")
 println("🚀 ULANG++ FULL CAPABILITIES & SECURITY AUDIT TEST")

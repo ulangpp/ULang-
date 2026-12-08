@@ -239,7 +239,11 @@ std::string ExpressionStatement::toString() const {
 
 std::string UseStatement::toString() const {
     std::ostringstream out;
-    out << "use " << path;
+    if (isInclude) {
+        out << "#include <" << path << ">";
+    } else {
+        out << "use " << path;
+    }
     if (!alias.empty()) out << " as " << alias;
     if (!symbols.empty()) {
         out << " { " << join(symbols, ", ") << " }";

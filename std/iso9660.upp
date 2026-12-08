@@ -3,8 +3,8 @@
 //
 // std/iso9660.upp - ISO 9660 (CD-ROM) Filesystem Primary Volume Descriptor
 
-use std.mem
-use std.string
+#include <std.mem>
+#include <std.string>
 
 struct VolumeDescriptor {
     vol_type: int

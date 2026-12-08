@@ -3,7 +3,7 @@
 //
 // std/hmac.upp - RFC 2104 Keyed-Hashing for Message Authentication (HMAC)
 
-use std.crypto
+#include <std.crypto>
 
 pub func new_hmac_sha256(key: string, msg: string) -> string {
     return crypto.hmac_sha256(key, msg)

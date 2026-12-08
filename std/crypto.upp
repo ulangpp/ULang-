@@ -3,9 +3,9 @@
 //
 // std/crypto.upp - Real Cryptographic Primitives: SHA-256, HMAC-SHA256, CRC-32, Adler-32, FNV-1a, RC4, Hex, Base64
 
-use std.mem
-use std.string
-use std.base64
+#include <std.mem>
+#include <std.string>
+#include <std.base64>
 
 func u32_mod(x: int) -> int {
     return __bit_and(x, 4294967295)

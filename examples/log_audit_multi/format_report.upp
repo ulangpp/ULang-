@@ -1,0 +1,14 @@
+#include <std.json>
+#include <std.datetime>
+#include <std.crypto>
+#include <std.base64>
+#include <std.path>
+#include <std.time>
+
+pub func build_report(values: list[float], summary: list[float]) -> string {
+    name := path.join("reports", "latency-" + string(time.time_sec()) + ".json")
+    keys: list[string] = ["generated_at", "samples", "mean_ms", "median_ms", "stdev_ms", "min_ms", "max_ms", "ci95_ms", "report"]
+    vals: list[string] = [json.dumps_string(datetime.to_iso8601(datetime.now_utc())), string(len(values)), string(summary[0]), string(summary[1]), string(summary[2]), string(summary[3]), string(summary[4]), string(summary[5]), json.dumps_string(name)]
+    raw := json.dumps_object(keys, vals)
+    return raw + "\nsha256=" + crypto.sha256(raw) + "\nbase64=" + base64.encode(raw)
+}

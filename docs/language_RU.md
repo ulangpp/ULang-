@@ -15,7 +15,7 @@ ULang++ — это статически типизированный язык с
 ### Примеры
 
 ```ulang
-use std.math
+#include <std.math>
 
 // Синтаксис со скобками
 func area(r: float) -> float {
@@ -356,15 +356,15 @@ func validate(x: int) {
 ### Импорт модулей
 
 ```ulang
-use std.math
-use std.crypto
-use std.json
+#include <std.math>
+#include <std.crypto>
+#include <std.json>
 
 // Импорт с псевдонимом
-use std.path as p
+#include <std.path> as p
 
 // Относительный импорт
-use "./local_module.upp"
+#include "./local_module.upp"
 ```
 
 ### Публичные экспорты
@@ -478,9 +478,9 @@ ulang++ build --dll -o mylib.dll mylib.upp
 ULang++ поддерживает bare-metal разработку ОС с Ring-0 интринсиками:
 
 ```ulang
-use std.cpu
-use std.mem
-use std.idt
+#include <std.cpu>
+#include <std.mem>
+#include <std.idt>
 
 func kernel_main() {
     println("Hello from ring 0")
@@ -514,7 +514,7 @@ func kernel_main() {
 ## 15. Пример полной программы
 
 ```ulang
-use std.math
+#include <std.math>
 
 struct Counter {
     value: int = 0

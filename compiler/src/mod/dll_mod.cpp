@@ -3,6 +3,8 @@
 
 #include "mod/dll_mod.h"
 
+#include "typecheck/builtins_table.h"
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -530,12 +532,29 @@ bool loadDllModule(const std::shared_ptr<ast::Program>& prog,
     return true;
 }
 
+namespace {
+
+std::string builtinModuleName(const std::string& modulePath) {
+    if (modulePath.rfind("std.", 0) == 0) return modulePath.substr(4);
+    if (modulePath.rfind("std/", 0) == 0) return modulePath.substr(4);
+    return modulePath;
+}
+
+} // namespace
+
 bool isPureBuiltinStdModule(const std::string& modulePath) {
     static const std::unordered_set<std::string> kBuiltins = {
         "std.cpu", "std.mem", "std.math", "std.list",
         "std.env", "std.process", "std.cli"
     };
     return kBuiltins.count(modulePath) > 0;
+}
+
+bool isBuiltinStdModule(const std::string& modulePath) {
+    const std::string name = builtinModuleName(modulePath);
+    if (name.empty()) return false;
+    const auto& mods = ulang::typecheck::getModuleMembers();
+    return mods.find(name) != mods.end();
 }
 
 } // namespace ulang::mod

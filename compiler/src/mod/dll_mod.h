@@ -36,4 +36,8 @@ bool loadDllModule(const std::shared_ptr<ast::Program>& prog,
 
 bool isPureBuiltinStdModule(const std::string& modulePath);
 
+// True when `modulePath` (e.g. "std.path" or "std/string") names a module
+// implemented directly by the compiler, so no DLL or .upp source is required.
+bool isBuiltinStdModule(const std::string& modulePath);
+
 } // namespace ulang::mod

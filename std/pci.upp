@@ -3,7 +3,7 @@
 //
 // std/pci.al - Peripheral Component Interconnect (PCI Bus) Configuration Driver
 
-use std.cpu
+#include <std.cpu>
 
 PCI_CONFIG_ADDRESS := 3320 // 0xCF8
 PCI_CONFIG_DATA    := 3324 // 0xCFC

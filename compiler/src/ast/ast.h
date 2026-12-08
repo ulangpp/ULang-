@@ -395,6 +395,9 @@ public:
     std::string path;
     std::string alias;
     std::vector<std::string> symbols;
+    // True when the statement was written as `#include <module>` rather than
+    // the legacy `use module` form.  Both produce the same module binding.
+    bool isInclude = false;
 
     void statementNode() override {}
     std::string tokenLiteral() const override { return token.literal; }

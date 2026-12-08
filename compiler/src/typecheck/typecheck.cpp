@@ -51,6 +51,69 @@ bool isEscapeHatch(const TypePtr& t) {
     return !t || t == getInvalid() || t == getJSON() || t == getAny();
 }
 
+TypePtr unwrapRefType(const TypePtr& t) {
+    if (auto* r = dynamic_cast<RefType*>(t.get())) return r->inner();
+    return t;
+}
+
+bool isMutableLvalueExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc,
+                         std::string& errOut) {
+    if (!e || !sc) {
+        errOut = "cannot bind reference to rvalue";
+        return false;
+    }
+    if (auto id = std::dynamic_pointer_cast<ast::Identifier>(e)) {
+        auto [sym, t] = sc->lookup(id->value);
+        (void)t;
+        if (!sym) {
+            errOut = "undefined variable '" + id->value + "'";
+            return false;
+        }
+        if (sym->isConst) {
+            errOut = "cannot bind mutable reference to const '" + id->value + "'";
+            return false;
+        }
+        if (sym->kind == SymKind::Func || sym->kind == SymKind::Module ||
+            sym->kind == SymKind::Struct || sym->kind == SymKind::Class ||
+            sym->kind == SymKind::Enum || sym->kind == SymKind::Interface ||
+            sym->kind == SymKind::Builtin) {
+            errOut = "cannot bind reference to non-variable '" + id->value + "'";
+            return false;
+        }
+        return true;
+    }
+    if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(e)) {
+        if (auto idLeft = std::dynamic_pointer_cast<ast::Identifier>(dot->left)) {
+            auto [sym, t] = sc->lookup(idLeft->value);
+            (void)t;
+            if (sym && sym->isConst) {
+                errOut = "cannot bind mutable reference to field of const '" + idLeft->value + "'";
+                return false;
+            }
+        }
+        if (auto* st = dynamic_cast<StructType*>(unwrapRefType(sc ? sc->lookup(dot->left ? dot->left->tokenLiteral() : "").second : nullptr).get())) {
+            auto f = st->lookupField(dot->field);
+            if (f && f->isConst) {
+                errOut = "cannot bind mutable reference to const field '" + dot->field + "'";
+                return false;
+            }
+        }
+        return true;
+    }
+    if (auto idx = std::dynamic_pointer_cast<ast::IndexExpression>(e)) {
+        if (auto idLeft = std::dynamic_pointer_cast<ast::Identifier>(idx->left)) {
+            auto [sym, t] = sc->lookup(idLeft->value);
+            if (sym && unwrapRefType(t) == getString()) {
+                errOut = "cannot bind reference to string character";
+                return false;
+            }
+        }
+        return true;
+    }
+    errOut = "cannot bind reference to temporary or rvalue";
+    return false;
+}
+
 bool inferTypeParams(const TypePtr& paramT, const TypePtr& argT,
                      const std::unordered_set<std::string>& tpNames,
                      std::unordered_map<std::string, TypePtr>& inferred) {
@@ -69,6 +132,9 @@ bool inferTypeParams(const TypePtr& paramT, const TypePtr& argT,
             }
             return false;
         }
+    }
+    if (auto pr = std::dynamic_pointer_cast<RefType>(paramT)) {
+        return inferTypeParams(pr->inner(), unwrapRefType(argT), tpNames, inferred);
     }
     if (auto pl = std::dynamic_pointer_cast<ListType>(paramT)) {
         if (auto al = std::dynamic_pointer_cast<ListType>(argT)) {
@@ -738,6 +804,42 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             sym->declared = sym->typ;
             sc->syms[bindAs] = sym;
         }
+
+        // Selective import: `use std.string (trim, split)` / `#include <...>`
+        // with a symbol list brings the named members into the current scope.
+        if (!useStmt->symbols.empty()) {
+            auto itMod = sc->syms.find(bindAs);
+            auto modT = itMod != sc->syms.end() && itMod->second
+                            ? std::dynamic_pointer_cast<ModuleType>(itMod->second->typ)
+                            : nullptr;
+            if (!modT && mod) modT = mod;
+            for (const auto& memberName : useStmt->symbols) {
+                if (!modT) {
+                    addError(useStmt->token,
+                             "cannot import symbol '" + memberName + "' from unknown module '" +
+                                 useStmt->path + "'",
+                             "check the module name");
+                    continue;
+                }
+                auto itMember = modT->members.find(memberName);
+                if (itMember == modT->members.end()) {
+                    addError(useStmt->token,
+                             "module \"" + modT->name + "\" has no member \"" + memberName + "\"",
+                             "check spelling or import the whole module");
+                    continue;
+                }
+                auto sym = std::make_shared<Symbol>();
+                sym->kind = std::dynamic_pointer_cast<ModuleType>(itMember->second)
+                                ? SymKind::Module
+                                : (std::dynamic_pointer_cast<FuncType>(itMember->second) ||
+                                   std::dynamic_pointer_cast<Overloads>(itMember->second))
+                                      ? SymKind::Func
+                                      : SymKind::Var;
+                sym->typ = itMember->second;
+                sym->declared = itMember->second;
+                sc->syms[memberName] = sym;
+            }
+        }
     } else if (auto sd = std::dynamic_pointer_cast<ast::StructDeclaration>(s)) {
         auto st = structs_[sd->name];
         for (size_t i = 0; i < sd->fields.size(); ++i) {
@@ -843,21 +945,42 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
 
     TypePtr declT;
     if (vd->typeAnnotation) {
-        declT = resolve(vd->typeAnnotation);
+        declT = resolve(vd->typeAnnotation, fn_ ? &fn_->typeParams : nullptr);
     }
 
     TypePtr valT;
-    if (vd->value) {
-        valT = declT ? fit(vd->value, declT, sc) : expr(vd->value, sc);
+    if (auto refDecl = std::dynamic_pointer_cast<RefType>(declT)) {
+        if (!vd->value) {
+            addError(vd->token, "reference variable '" + name + "' must be initialized",
+                     "bind the reference to an existing variable");
+            valT = refDecl->inner();
+        } else {
+            valT = expr(vd->value, sc);
+            std::string lvalErr;
+            if (!isMutableLvalueExpr(vd->value, sc, lvalErr)) {
+                addError(tokenOf(vd->value.get()), lvalErr,
+                         "references must bind to a mutable variable, field, or list element");
+            } else if (!assignable(refDecl->inner(), valT) && !isEscapeHatch(valT)) {
+                addError(vd->token,
+                         "cannot bind reference of type " + declT->toString() + " to value of type " +
+                             valT->toString(),
+                         "types must match");
+            }
+        }
     } else {
-        valT = declT ? declT : getInvalid();
+        if (vd->value) {
+            valT = declT ? fit(vd->value, declT, sc) : expr(vd->value, sc);
+        } else {
+            valT = declT ? declT : getInvalid();
+        }
+
+        if (declT && vd->value && !assignable(declT, valT)) {
+            addError(vd->token, "cannot assign " + valT->toString() + " to " + declT->toString(),
+                     "types must match");
+        }
     }
 
     TypePtr finalT = declT ? declT : valT;
-    if (declT && vd->value && !assignable(declT, valT)) {
-        addError(vd->token, "cannot assign " + valT->toString() + " to " + declT->toString(),
-                 "types must match");
-    }
 
     auto sym = std::make_shared<Symbol>();
     sym->kind = SymKind::Var;
@@ -899,6 +1022,7 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
     auto fCtx = std::make_shared<FuncCtx>();
     fCtx->name = fn->name;
     fCtx->ret = fn->returnType ? resolve(fn->returnType, &tpMap) : getVoid();
+    fCtx->typeParams = tpMap;
     fn_ = fCtx;
     class_ = ownerClass;
 
@@ -1122,7 +1246,7 @@ TypePtr Checker::evalIdentifier(const std::shared_ptr<ast::Identifier>& id, cons
         addError(id->token, "undefined variable \"" + id->value + "\"", "declare it before use");
         return getInvalid();
     }
-    return t;
+    return unwrapRefType(t);
 }
 
 TypePtr Checker::evalListLiteral(const std::shared_ptr<ast::ListLiteral>& list, const std::shared_ptr<Scope>& sc) {
@@ -1473,7 +1597,9 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
                                          const std::vector<TypePtr>& argTypes,
                                          const std::vector<std::pair<std::string, TypePtr>>& kwargTypes,
                                          const token::Token& callTok,
-                                         const std::string& calleeName) {
+                                         const std::string& calleeName,
+                                         const std::vector<ast::ExpressionPtr>* argExprs,
+                                         const std::shared_ptr<Scope>& sc) {
     auto checkFunc = [&](const std::shared_ptr<FuncType>& f, bool emitErrors) -> std::pair<bool, TypePtr> {
         if (!f) return {false, getInvalid()};
         if (f->dynamic) {
@@ -1527,7 +1653,29 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
                 }
             }
             TypePtr expected = tpNames.empty() ? pType : substitute(pType, inferred);
-            if (!assignable(expected, argTypes[i])) {
+            if (auto expRef = std::dynamic_pointer_cast<RefType>(expected)) {
+                if (argExprs && i < argExprs->size() && sc) {
+                    std::string lvalErr;
+                    if (!isMutableLvalueExpr((*argExprs)[i], sc, lvalErr)) {
+                        ok = false;
+                        if (emitErrors) {
+                            addError(tokenOf((*argExprs)[i].get()), lvalErr,
+                                     "pass a mutable variable, field, or list element for '" +
+                                         expected->toString() + "'");
+                        }
+                    }
+                }
+                if (!assignable(expRef->inner(), argTypes[i]) && !isEscapeHatch(argTypes[i])) {
+                    ok = false;
+                    if (emitErrors) {
+                        addError(callTok,
+                                 "argument " + std::to_string(i + 1) +
+                                 (calleeName.empty() ? "" : " to '" + calleeName + "'") +
+                                 " expects " + expected->toString() + ", got " + argTypes[i]->toString(),
+                                 "pass a mutable lvalue of type " + expRef->inner()->toString());
+                    }
+                }
+            } else if (!assignable(expected, argTypes[i])) {
                 ok = false;
                 if (emitErrors) {
                     addError(callTok,
@@ -1725,7 +1873,8 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
         for (const auto& pair : call->kwargs) {
             kwTypes.emplace_back(pair.first, expr(pair.second, sc));
         }
-        return checkCallableInvocation(fnT, argTypes, kwTypes, call->token, id->value);
+        return checkCallableInvocation(fnT, argTypes, kwTypes, call->token, id->value,
+                                       &call->arguments, sc);
     }
 
     auto fnT = expr(call->function, sc);
@@ -1738,7 +1887,8 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
     for (const auto& pair : call->kwargs) {
         kwTypes.emplace_back(pair.first, expr(pair.second, sc));
     }
-    return checkCallableInvocation(fnT, argTypes, kwTypes, call->token);
+    return checkCallableInvocation(fnT, argTypes, kwTypes, call->token, "",
+                                   &call->arguments, sc);
 }
 
 TypePtr Checker::evalPipe(const std::shared_ptr<ast::PipeExpression>& pipe, const std::shared_ptr<Scope>& sc) {

@@ -15,7 +15,6 @@ namespace {
 const char* colorReset     = "\033[0m";
 const char* colorBold      = "\033[1m";
 const char* colorBoldRed   = "\033[1;31m";
-const char* colorBoldGreen = "\033[1;32m";
 const char* colorBoldCyan  = "\033[1;36m";
 const char* colorGray      = "\033[90m";
 
@@ -40,32 +39,53 @@ std::vector<std::string> splitLines(const std::string& text) {
     return lines;
 }
 
+std::string diagnosticCode(const SyntaxError& err) {
+    if (!err.code.empty()) return err.code;
+    const std::string msg = toLower(err.message);
+    if (msg.find("undefined variable") != std::string::npos ||
+        msg.find("undefined identifier") != std::string::npos) return "E001";
+    if (msg.find("expected next token to be ;") != std::string::npos ||
+        msg.find("expected ';'") != std::string::npos) return "E003";
+    if (msg.find("type mismatch") != std::string::npos ||
+        msg.find("cannot assign") != std::string::npos ||
+        msg.find("cannot convert") != std::string::npos ||
+        msg.find("expects ") != std::string::npos) return "E014";
+    return err.isWarning ? "W001" : "E000";
+}
+
+std::string displayMessage(const SyntaxError& err) {
+    std::string msg = err.message;
+    const std::string prefix = "undefined variable \"";
+    if (msg.rfind(prefix, 0) == 0 && msg.size() > prefix.size() && msg.back() == '"') {
+        return "undefined identifier '" + msg.substr(prefix.size(), msg.size() - prefix.size() - 1) + "'";
+    }
+    return msg;
+}
+
 std::string formatSingleError(const std::string& filename, const std::vector<std::string>& lines,
                               const std::shared_ptr<SyntaxError>& err, bool useColor) {
     const char* cRed   = useColor ? colorBoldRed   : "";
+    const char* cYellow= useColor ? "\033[1;33m" : "";
     const char* cCyan  = useColor ? colorBoldCyan  : "";
     const char* cGray  = useColor ? colorGray      : "";
-    const char* cGreen = useColor ? colorBoldGreen : "";
     const char* cReset = useColor ? colorReset     : "";
     const char* cBold  = useColor ? colorBold      : "";
 
     std::ostringstream b;
 
-    b << cRed << "error[SyntaxError]: " << cReset << cBold << err->message << cReset << "\n";
-    b << "  " << cCyan << "-->" << cReset << " " << cGray << filename << ":" << err->line << ":" << err->column << cReset << "\n";
+    const std::string code = diagnosticCode(*err);
+    const bool warning = err->isWarning;
+    b << (warning ? cYellow : cRed) << (warning ? "warning[" : "error[") << code << "]: "
+      << cReset << cBold << displayMessage(*err) << cReset << "\n";
+    b << " --> " << cGray << (err->filename.empty() ? filename : err->filename)
+      << ":" << err->line << ":" << err->column << cReset << "\n";
 
     int lineIdx = err->line - 1;
     if (lineIdx >= 0 && lineIdx < static_cast<int>(lines.size())) {
         std::string lineStr = std::to_string(err->line);
-        size_t pad = lineStr.length();
-        std::string emptyPad(pad, ' ');
-
-        b << "  " << emptyPad << " " << cCyan << "|" << cReset << "\n";
-
         std::string sourceLine = lines[lineIdx];
-        b << "  " << cCyan << lineStr << " |" << cReset << " " << sourceLine << "\n";
-
-        b << "  " << emptyPad << " " << cCyan << "|" << cReset << " ";
+        b << "  " << cCyan << lineStr << "|" << cReset << " " << sourceLine << "\n";
+        b << "  " << std::string(lineStr.length(), ' ') << "  ";
 
         int col = err->column;
         if (col < 1) col = 1;
@@ -77,16 +97,7 @@ std::string formatSingleError(const std::string& filename, const std::vector<std
 
         int length = err->length;
         if (length < 1) length = 1;
-        b << cRed << std::string(length, '^') << cReset << "\n";
-
-        std::string suggestion = err->suggestion;
-        if (suggestion.empty()) {
-            suggestion = generateSuggestion(err->message, err->token);
-        }
-        if (!suggestion.empty()) {
-            b << "  " << emptyPad << " " << cCyan << "=" << cReset << " "
-              << cGreen << "help:" << cReset << " " << suggestion << "\n";
-        }
+        b << (warning ? cYellow : cRed) << std::string(length, '^') << cReset << "\n";
     }
     return b.str();
 }
@@ -149,22 +160,34 @@ std::string formatReport(const std::string& filename, const std::string& source,
         }
     }
 
+    if (unique.size() > 100) unique.resize(100);
+
     auto lines = splitLines(source);
     std::ostringstream b;
-    b << "\n";
+    if (unique.size() > 1) {
+        const char* title = useColor ? colorBoldCyan : "";
+        const char* reset = useColor ? colorReset : "";
+        b << title << "U++ Compiler" << reset << "\n\n";
+    }
     for (size_t i = 0; i < unique.size(); ++i) {
         b << formatSingleError(filename, lines, unique[i], useColor);
-        if (i + 1 < unique.size()) {
-            b << "\n";
-        }
+        if (i + 1 < unique.size()) b << "\n";
     }
-
-    std::string errWord = (unique.size() != 1) ? "errors" : "error";
-    std::string summary = "\nFound " + std::to_string(unique.size()) + " " + errWord + ". Execution aborted.\n";
-    if (useColor) {
-        summary = std::string(colorBoldRed) + summary + colorReset;
+    size_t errorCount = 0, warningCount = 0;
+    std::unordered_set<std::string> files;
+    for (const auto& e : unique) {
+        if (e->isWarning) ++warningCount; else ++errorCount;
+        files.insert(e->filename.empty() ? filename : e->filename);
     }
-    b << summary;
+    const char* red = useColor ? colorBoldRed : "";
+    const char* cyan = useColor ? colorBoldCyan : "";
+    const char* reset = useColor ? colorReset : "";
+    b << "\n" << red << (errorCount ? "Compilation failed" : "Compilation finished") << reset << "\n";
+    b << cyan << "────────────────────────────────" << reset << "\n  "
+      << errorCount << (errorCount == 1 ? " error" : " errors") << ", "
+      << warningCount << (warningCount == 1 ? " warning" : " warnings") << "\n  "
+      << files.size() << (files.size() == 1 ? " file affected" : " files affected")
+      << "\n" << cyan << "────────────────────────────────" << reset << "\n";
     return b.str();
 }
 

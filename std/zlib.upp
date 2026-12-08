@@ -3,9 +3,9 @@
 //
 // std/zlib.upp - RFC 1950 ZLIB & RFC 1951 DEFLATE (Stored + Fixed Huffman LZ77) + Adler-32
 
-use std.mem
-use std.crypto
-use std.string
+#include <std.mem>
+#include <std.crypto>
+#include <std.string>
 
 func write_be32(dst: int, off: int, v: int) {
     mem.write_u8(dst, __bit_and(v >> 24, 255), off)

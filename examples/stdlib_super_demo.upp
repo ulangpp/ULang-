@@ -5,14 +5,14 @@
 // ULang++: Комплексная демонстрация стандартных библиотек
 // ==============================================================================
 
-use std.re
-use std.archive
-use std.csv
-use std.ini
-use std.sys
-use std.cli
-use std.log
-use std.math
+#include <std.re>
+#include <std.archive>
+#include <std.csv>
+#include <std.ini>
+#include <std.sys>
+#include <std.cli>
+#include <std.log>
+#include <std.math>
 
 // ------------------------------------------------------------------------------
 // 1. std.re (Регулярные выражения)

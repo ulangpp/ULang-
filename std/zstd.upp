@@ -3,7 +3,7 @@
 //
 // std/zstd.upp - LZ77 Sliding-Window Compression & Decompression
 
-use std.string
+#include <std.string>
 
 // Format: "UZS1" + literals (tag < 254) or back-ref (254, dist, len) or escape (255, byte)
 pub func compress(data: string) -> string {

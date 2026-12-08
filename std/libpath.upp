@@ -3,9 +3,9 @@
 //
 // std/libpath.upp - Filesystem Path Operations
 
-use std.io
-use std.fs
-use std.string
+#include <std.io>
+#include <std.fs>
+#include <std.string>
 
 struct Path {
     raw: string

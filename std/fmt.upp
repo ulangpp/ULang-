@@ -3,7 +3,7 @@
 //
 // std/fmt.al - Bare-metal formatting, hexadecimal dumps & numeric conversions
 
-use std.mem
+#include <std.mem>
 
 // Writes a hex character (0..15 -> '0'..'F') to buffer
 pub func write_hex_digit(bufAddr: int, offset: int, d: int) {

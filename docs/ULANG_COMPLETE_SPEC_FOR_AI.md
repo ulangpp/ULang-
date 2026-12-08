@@ -38,9 +38,9 @@
 - Pattern matching: `match val { pattern => { ... }, _ => { ... } }`
 
 ### 1.4 Module System & Imports
-- `use std.io` - Automatically searches adjacent compiler `result/` and system `ULangLibs` directories.
-- `use mymodule` - Imports `mymodule.upp` in the local directory or custom library path.
-- `use "./relative/path/mod.upp"` - Explicit relative path.
+- `#include <std.io>` - Automatically searches adjacent compiler `result/` and system `ULangLibs` directories.
+- `#include <mymodule>` - Imports `mymodule.upp` in the local directory or custom library path.
+- `#include <./relative/path/mod.upp>` - Explicit relative path.
 
 ### 1.5 Low-Level Bare-Metal & OS Development Features
 - `std.cpu`: `cpu.in8(port)`, `cpu.out8(port, val)`, `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`.
@@ -96,7 +96,7 @@ ulang++ version
 - ✅ Decorators
 - ✅ Const/constexpr
 - ✅ Public/private visibility
-- ✅ Module system with `use`
+- ✅ Module system with `#include <module>`
 - ✅ All standard control flow (if/elif/else, while, for, loop)
 - ✅ Break/continue
 - ✅ Lambda functions
@@ -230,8 +230,8 @@ func main() {
 
 ### Bare-metal Kernel
 ```ulang
-use std.cpu
-use std.idt
+#include <std.cpu>
+#include <std.idt>
 
 func kernel_main() {
     println("Hello from ring 0")

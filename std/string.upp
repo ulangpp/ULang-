@@ -3,7 +3,7 @@
 //
 // std/string.al - C-style string & memory buffer operations (equivalent to <string.h>)
 
-use std.mem
+#include <std.mem>
 
 // Computes the length of a null-terminated string starting at raw pointer `addr` (strlen)
 pub func strlen(addr: int) -> int {

@@ -3,7 +3,7 @@
 //
 // std/argparse.upp - CLI Flag, Option & Positional Argument Parser
 
-use std.string
+#include <std.string>
 
 struct ParsedArgs {
     program: string

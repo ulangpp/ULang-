@@ -3,7 +3,7 @@
 //
 // std/socket.upp - BSD-style Socket API backed by real Winsock2 (std.net)
 
-use std.net
+#include <std.net>
 
 AF_INET := 2
 SOCK_STREAM := 1

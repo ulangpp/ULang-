@@ -3,7 +3,7 @@
 //
 // std/pic.upp - 8259 Programmable Interrupt Controller (PIC) Driver
 
-use std.cpu
+#include <std.cpu>
 
 PIC1_CMD  := 32  // 0x20
 PIC1_DATA := 33  // 0x21

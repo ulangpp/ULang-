@@ -12,11 +12,11 @@
 // - Auto-Scaled Crisp Fonts (HiDPI 20x30px on >=1600px, 10x18px on >=1024px)
 // - 2D Vector Primitives, PS/2 + Keyboard GUI Desktop, VSync & Throughput Benchmark
 
-use std.mem
-use std.cpu
-use std.string
-use bits
-use hw
+#include <std.mem>
+#include <std.cpu>
+#include <std.string>
+#include <bits>
+#include <hw>
 
 g_vid_present := 0
 g_vid_backend := 0 // 0=VGA Text, 1=Bochs BGA, 2=VMware SVGA II, 3=Intel MMIO, 4=AMD, 5=Nvidia, 6=VirtIO, 7=VBE

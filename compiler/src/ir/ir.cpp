@@ -40,6 +40,7 @@ std::string_view opToString(Op op) {
     case Op::Println:    return "println";
     case Op::ConcatStr:  return "concat_str";
     case Op::IntToStr:   return "int_to_str";
+    case Op::FloatToStr: return "float_to_str";
     case Op::IntToFloat: return "int_to_float";
     case Op::FloatToInt: return "float_to_int";
     case Op::MathUnary:  return "math_unary";
@@ -82,6 +83,8 @@ std::string_view opToString(Op op) {
     case Op::RawStore:   return "raw_store";
     case Op::LoadGlobal: return "load_global";
     case Op::StoreGlobal: return "store_global";
+    case Op::GlobalAddr: return "global_addr";
+    case Op::SlotAddr:   return "slot_addr";
     case Op::FuncAddr:   return "func_addr";
     case Op::ClearErr:   return "clear_err";
     case Op::GetErrValue: return "get_err_value";
@@ -165,6 +168,9 @@ std::string Instruction::toString() const {
         break;
     case Op::IntToStr:
         ss << "  " << dst.toString() << " = int_to_str " << src1.toString();
+        break;
+    case Op::FloatToStr:
+        ss << "  " << dst.toString() << " = float_to_str " << src1.toString();
         break;
     case Op::IntToFloat:
     case Op::FloatToInt:
@@ -314,6 +320,12 @@ std::string Instruction::toString() const {
         break;
     case Op::StoreGlobal:
         ss << "  store_global @" << callName << " = " << src1.toString();
+        break;
+    case Op::GlobalAddr:
+        ss << "  " << dst.toString() << " = global_addr @" << callName;
+        break;
+    case Op::SlotAddr:
+        ss << "  " << dst.toString() << " = slot_addr " << src1.toString();
         break;
     case Op::FuncAddr:
         ss << "  " << dst.toString() << " = func_addr @" << callName;

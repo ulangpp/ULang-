@@ -3,7 +3,7 @@
 //
 // std/random.upp - Pseudo-Random Number Generation, Distributions & Shuffling
 
-use std.crypto
+#include <std.crypto>
 
 g_rng_state := 0
 g_rng_seeded := false

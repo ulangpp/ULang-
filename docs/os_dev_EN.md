@@ -102,7 +102,7 @@ still only partially checked.
 
 - **Still no separate linker:** one code buffer plus rodata/data and fixups;
   no object files or cross-module symbol resolution beyond source-level
-  `use`. Helper names are patched by a hardcoded allow-list. The ADR-0004
+  `#include <module>`. Helper names are patched by a hardcoded allow-list. The ADR-0004
   "POB" object format remains a design document only.
 - **No interrupts end-to-end:** `lidt` loads a table, but there is no ISR
   dispatch and no `iret`-returning handler generator.

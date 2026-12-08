@@ -1,16 +1,16 @@
 // ULangOS Desktop Environment: Window Manager, Taskbar, Start Menu, Tray, FileMgr, Terminal, Settings & ULangWeb UI
-use std.mem
-use std.string
-use bits
-use hw
-use video
-use i18n
-use fs
-use net
-use web
-use proc
-use wifi
-use console
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <video>
+#include <i18n>
+#include <fs>
+#include <net>
+#include <web>
+#include <proc>
+#include <wifi>
+#include <console>
 
 // Windows IDs: 1=Browser, 2=Terminal, 3=Files, 4=SysMon, 5=Settings
 // Window table: 6 slots x 32B: +0:open(0/1), +4:x, +8:y, +12:w, +16:h

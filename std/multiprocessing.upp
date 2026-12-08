@@ -3,8 +3,8 @@
 //
 // std/multiprocessing.upp - Cross-Platform Child Process Spawning, Pipes & CPU Info
 
-use std.mem
-use std.string
+#include <std.mem>
+#include <std.string>
 
 struct Process {
     pid: int

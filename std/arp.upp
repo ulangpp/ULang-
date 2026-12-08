@@ -3,7 +3,7 @@
 //
 // std/arp.al - Address Resolution Protocol (ARP) packet parsing and building
 
-use std.ethernet
+#include <std.ethernet>
 
 struct ArpPacket {
     hw_type: int

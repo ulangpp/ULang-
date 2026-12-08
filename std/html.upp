@@ -3,7 +3,7 @@
 //
 // std/html.upp - HTML Entity Escape & Unescape
 
-use std.string
+#include <std.string>
 
 pub func escape(s: string) -> string {
     out := ""

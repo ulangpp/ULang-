@@ -52,6 +52,7 @@ public:
 struct FuncCtx {
     std::string name;
     TypePtr ret;
+    std::unordered_map<std::string, TypePtr> typeParams;
 };
 
 class Checker {
@@ -105,7 +106,9 @@ private:
                                     const std::vector<TypePtr>& argTypes,
                                     const std::vector<std::pair<std::string, TypePtr>>& kwargTypes,
                                     const token::Token& callTok,
-                                    const std::string& calleeName = "");
+                                    const std::string& calleeName = "",
+                                    const std::vector<ast::ExpressionPtr>* argExprs = nullptr,
+                                    const std::shared_ptr<Scope>& sc = nullptr);
     void checkStructConstruction(const std::shared_ptr<StructType>& s,
                                  const std::vector<TypePtr>& argTypes,
                                  const token::Token& callTok);

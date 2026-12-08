@@ -125,6 +125,7 @@ constexpr KeywordEntry kKeywords[] = {
     case Kind::TildeGt: return "~>";
     case Kind::Tilde: return "~";
     case Kind::At: return "@";
+    case Kind::Ampersand: return "&";
     case Kind::PipeType: return "|";
     case Kind::Range: return "..";
     case Kind::RangeInclusive: return "..=";
@@ -183,6 +184,7 @@ constexpr KeywordEntry kKeywords[] = {
     case Kind::Case: return "case";
     case Kind::Err: return "err";
     case Kind::Import: return "import";
+    case Kind::Include: return "include";
     case Kind::Enum: return "enum";
     case Kind::Interface: return "interface";
     case Kind::Trait: return "trait";

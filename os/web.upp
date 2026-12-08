@@ -1,13 +1,13 @@
 // ULangWeb Engine v1.0: HTTP Client + HTML/CSS Parser + Block Layout + Clickable Link Renderer
-use std.mem
-use std.string
-use bits
-use hw
-use video
-use i18n
-use fs
-use net
-use console
+#include <std.mem>
+#include <std.string>
+#include <bits>
+#include <hw>
+#include <video>
+#include <i18n>
+#include <fs>
+#include <net>
+#include <console>
 
 // Display list: max 160 lines x 256B:
 //   +0: kind (0=text, 1=h1, 2=h2, 3=link, 4=hr, 5=pre)
