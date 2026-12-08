@@ -357,6 +357,9 @@ OS error codes.
 #### `std.signal` — Signals
 Signal handling.
 
+#### `std.ring3` — Ring 3 User Mode
+User-space facade over environment, filesystem, process, thread, and time modules (`getpid`, `getenv`, `listdir`, `thread_spawn`, `process_spawn`, and more).
+
 ---
 
 ### 11. Multithreading

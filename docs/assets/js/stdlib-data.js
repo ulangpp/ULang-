@@ -33,7 +33,7 @@ window.ULANG_STDLIB = [
       { sig: "mem.write_u64(addr: int, val: int, offset?: int)", doc: "Записывает 64-битное значение" },
       { sig: "mem.write_f64(addr: int, val: float, offset?: int)", doc: "Записывает 64-битный float" }
     ],
-    example: `use std.mem
+    example: `#include <std.mem>
 
 func main() -> int {
     buf := mem.alloc(64)
@@ -64,7 +64,7 @@ func main() -> int {
       { sig: "pub func getpid() -> int", doc: "Возвращает идентификатор текущего процесса (PID)" },
       { sig: "pub func exit_process(code: int)", doc: "Завершает процесс с кодом возврата code" }
     ],
-    example: `use std.os
+    example: `#include <std.os>
 
 func main() -> int {
     println("CWD: " + os.getcwd())
@@ -173,6 +173,40 @@ func main() -> int {
     ]
   },
   {
+    name: "std.ring3",
+    category: "system",
+    source: "std/ring3.upp",
+    structs: ["Process", "Thread"],
+    desc: "Интерфейс пользовательского режима (Ring 3): единый фасад над std.env, std.fs, std.process, std.multiprocessing, std.threading и std.time для процессов, потоков, окружения и файловых операций.",
+    funcs: [
+      { sig: "pub func getpid() -> int", doc: "PID текущего процесса" },
+      { sig: "pub func exit_process(code: int)", doc: "Завершает процесс с кодом code" },
+      { sig: "pub func getenv(name: string) -> string / setenv(name: string, value: string) -> bool", doc: "Чтение и установка переменных окружения" },
+      { sig: "pub func get_working_dir() -> string", doc: "Текущий рабочий каталог" },
+      { sig: "pub func exists(path: string) -> bool / is_file(path: string) -> bool / is_dir(path: string) -> bool", doc: "Проверка существования и типа пути" },
+      { sig: "pub func listdir(path: string) -> list[string]", doc: "Список имён записей в каталоге" },
+      { sig: "pub func file_size(path: string) -> int", doc: "Размер файла в байтах" },
+      { sig: "pub func join_path(a: string, b: string) -> string / parent_dir(p: string) -> string", doc: "Сборка и разбор путей" },
+      { sig: "pub func read_file(path: string) -> string / write_file(path: string, content: string) -> bool", doc: "Чтение и запись текстового файла" },
+      { sig: "pub func sleep_ms(ms: int) / uptime_ms() -> int", doc: "Сон и монотонное время работы" },
+      { sig: "pub func thread_current_id() -> int / thread_yield() -> int", doc: "Идентификатор и уступка текущего потока" },
+      { sig: "pub func thread_spawn(entry: any, arg: int) -> Thread / thread_join(t: Thread) -> int / thread_is_finished(t: Thread) -> bool", doc: "Запуск, ожидание и проверка потока" },
+      { sig: "pub func process_spawn(cmd: string) -> Process / process_alive(p: Process) -> bool / process_join(p: Process) -> int / process_terminate(p: Process) -> bool", doc: "Запуск и управление дочерним процессом" },
+      { sig: "pub func process_cpu_count() -> int", doc: "Число доступных ядер CPU" }
+    ],
+    example: `#include <std.ring3>
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("read: " + ring3.read_file(path))
+    ring3.sleep_ms(1)
+}`
+  },
+  {
     name: "std.udll",
     category: "system",
     source: "std/udll.upp",
@@ -185,7 +219,7 @@ func main() -> int {
       { sig: "pub func get_symbol(lib: Library, symbol_name: string) -> Symbol", doc: "Получает адрес функции/символа по имени" },
       { sig: "pub func is_valid(sym: Symbol) -> bool", doc: "Проверяет, что адрес символа не равен 0" }
     ],
-    example: `use std.udll
+    example: `#include <std.udll>
 
 func main() -> int {
     lib := udll.open("kernel32.dll")
@@ -512,7 +546,7 @@ func main() -> int {
       { sig: "string.is_empty / is_blank / is_alpha / is_alphanumeric / is_digit / is_numeric / is_lower / is_upper", doc: "Предикаты содержимого строки" },
       { sig: "std/string.upp: strlen(addr) / memcmp(s1, s2, n) / memcpy(dst, src, n) / memset(dst, val, n) / strcmp(s1, s2) / strcpy(dst, src)", doc: "Низкоуровневые операции по сырым адресам памяти" }
     ],
-    example: `use std.string
+    example: `#include <std.string>
 
 func main() -> int {
     raw := "  alpha, beta, gamma  "
@@ -750,7 +784,7 @@ func main() -> int {
       { sig: "pub func rc4(keyAddr, keyLen, dataAddr, dataLen, outAddr)", doc: "Потоковый шифр RC4 над буферами памяти" },
       { sig: "pub func band32 / bor32 / bxor32 / bnot32 / bxor8 / rotl32 / rotr32", doc: "32-битные и 8-битные побитовые операции и циклические сдвиги" }
     ],
-    example: `use std.crypto
+    example: `#include <std.crypto>
 
 func main() -> int {
     h := crypto.sha256("ULang++")

@@ -111,7 +111,7 @@ ulang++ version
 - ❌ Garbage collection (mark-sweep GC exists in runtime/ but not linked)
 - ❌ Green-thread scheduler (exists but not linked)
 - ❌ Real filesystems (bare-metal)
-- ❌ User mode (ring 3) for OS dev
+- ⚠️ Ring 3: `std.ring3` covers hosted user-mode programs (process, threads, env, files); bare-metal user-mode entry exists via `cpu.enter_userspace`, but there is no syscall/ISR runtime
 - ❌ Separate object files/relocations
 - ❌ Value semantics (`T&` references)
 - ❌ Coroutines/atomics (beyond basic async/await)
@@ -147,6 +147,7 @@ ulang++ version
 - `std.random` - Random number generation
 - `std.tempfile` - Temporary file operations
 - `std.os` - OS operations
+- `std.ring3` - Ring 3 user-mode facade (process, threads, env, files, time)
 - `std.environ` - Environment variables
 - `std.system` - System operations
 - `std.libpath` - Library path operations

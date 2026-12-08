@@ -414,7 +414,7 @@ Currently NOT implemented:
 - Green-thread scheduler (exists but not linked)
 - Value semantics (`T&` references)
 - Coroutines/atomics (beyond basic async/await)
-- Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems, syscalls, user mode (ring 3)
+- Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems or syscalls; Ring 3 entry exists via `cpu.enter_userspace`, but there is no user-mode kernel runtime (hosted user-space code can use `std.ring3`)
 - `float` values in `println()`
 
 ---

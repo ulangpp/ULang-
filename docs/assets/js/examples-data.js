@@ -40,7 +40,7 @@ window.ULANG_EXAMPLES = [
     return n * factorial(n - 1)
 }
 
-fn fib(n: int) -> int {
+func fib(n: int) -> int {
     a := 0
     b := 1
     for i in 0..n {
@@ -197,7 +197,7 @@ func main() -> int {
 Output file: report.txt
 Input count: 1
 First input: input.log`,
-    code: `use std.argparse
+    code: `#include <std.argparse>
 
 func main() -> int {
     parsed := argparse.parse_args(__argv__)
@@ -335,7 +335,7 @@ func main() -> int {
 First byte: 65
 Defer cleanup executed
 ~Buffer freeing memory`,
-    code: `use std.mem
+    code: `#include <std.mem>
 
 struct ManagedBuffer {
     ptr: int
@@ -471,7 +471,7 @@ func main() -> int {
     output: `{"service":"auth","port":8443,"tls":true}
 Valid JSON: true
 Service field: auth`,
-    code: `use std.json
+    code: `#include <std.json>
 
 func main() -> int {
     keys := ["service", "port", "tls"]
@@ -494,8 +494,8 @@ func main() -> int {
 host = 10.0.0.5
 [server]
 port = 9090`,
-    code: `use std.csv
-use std.ini
+    code: `#include <std.csv>
+#include <std.ini>
 
 func main() -> int {
     csv_raw := "id,role\n1,admin\n2,worker\n"
@@ -519,8 +519,8 @@ func main() -> int {
     cmd: "ulang++ run xml_html.upp",
     output: `Port: 8080
 Escaped: &lt;script&gt;alert(1)&lt;/script&gt;`,
-    code: `use std.xml
-use std.html
+    code: `#include <std.xml>
+#include <std.html>
 
 func main() -> int {
     doc := xml.parse("<config><http port=\\"8080\\"/></config>")
@@ -541,7 +541,7 @@ func main() -> int {
     cmd: "ulang++ run regex_demo.upp",
     output: `Найдено цифр/чисел: 4
 После замены: [NUM] - [NUM] OK`,
-    code: `use std.regex
+    code: `#include <std.regex>
 
 func main() -> int {
     line := "2026-12-06 status=200 latency=14ms"
@@ -563,8 +563,8 @@ func main() -> int {
     cmd: "ulang++ run ds_tree.upp",
     output: `Heap min pop: 5, 12, 30
 RBTree size: 3 | key 20 -> 200`,
-    code: `use std.heap
-use std.rbtree
+    code: `#include <std.heap>
+#include <std.rbtree>
 
 func main() -> int {
     h := heap.new_heap(16)
@@ -593,8 +593,8 @@ func main() -> int {
     cmd: "ulang++ run buf_cache.upp",
     output: `Packet hex: 484901000004d2
 Cache hit: active`,
-    code: `use std.bytes
-use std.cache
+    code: `#include <std.bytes>
+#include <std.cache>
 
 func main() -> int {
     buf := bytes.new_buffer(32)
@@ -621,9 +621,9 @@ func main() -> int {
     cmd: "ulang++ run math_ds.upp",
     output: `1/3 + 1/6 = 1/2
 Mean: 20.0 | Dot: 32.0`,
-    code: `use std.fractions
-use std.statistics
-use std.numulang
+    code: `#include <std.fractions>
+#include <std.statistics>
+#include <std.numulang>
 
 func main() -> int {
     f1 := fractions.new(1, 3)
@@ -652,8 +652,8 @@ func main() -> int {
     output: `SHA256 len: 64
 HMAC valid: true
 PBKDF2 key hex len: 64`,
-    code: `use std.crypto
-use std.hmac
+    code: `#include <std.crypto>
+#include <std.hmac>
 
 func main() -> int {
     h := crypto.sha256("ULang++")
@@ -677,7 +677,7 @@ func main() -> int {
     cmd: "ulang++ run aead.upp",
     output: `Расшифровано: Секретные данные
 ChaCha20 roundtrip OK: true`,
-    code: `use std.crypto
+    code: `#include <std.crypto>
 
 func main() -> int {
     token := crypto.encrypt_aead("my-strong-password", "Секретные данные")
@@ -702,9 +702,9 @@ func main() -> int {
     output: `UUID v4: 550e8400-e29b-41d4-a716-446655440000
 Token hex (32 chars): ...
 Base64 roundtrip: true`,
-    code: `use std.secrets
-use std.uuid
-use std.base64
+    code: `#include <std.secrets>
+#include <std.uuid>
+#include <std.base64>
 
 func main() -> int {
     id := uuid.v4_string()
@@ -729,8 +729,8 @@ func main() -> int {
     cmd: "ulang++ run fs_demo.upp",
     output: `Файлов найдено: 2
 Прочитано: вторая строка`,
-    code: `use std.fs
-use std.system
+    code: `#include <std.fs>
+#include <std.system>
 
 func main() -> int {
     dir := "tmp_ulang_docs_demo"
@@ -761,8 +761,8 @@ func main() -> int {
     cmd: "ulang++ run compress_demo.upp",
     output: `Исходный размер: 140 | Сжатый Gzip: ...
 Zlib roundtrip OK: true`,
-    code: `use std.zlib
-use std.gzip
+    code: `#include <std.zlib>
+#include <std.gzip>
 
 func main() -> int {
     src := "ULang++ native AOT compiler and stdlib! ULang++ native AOT compiler and stdlib! ULang++ native AOT compiler and stdlib! ULang++"
@@ -784,7 +784,7 @@ func main() -> int {
     cmd: "ulang++ run sqlite_demo.upp",
     output: `Inserted rowid: 1
 Rows count: 2`,
-    code: `use std.sqlite3
+    code: `#include <std.sqlite3>
 
 func main() -> int {
     conn := sqlite3.open_db(":memory:")
@@ -811,7 +811,7 @@ func main() -> int {
     output: `Listening on port: ...
 Server received: PING
 Client received: PONG`,
-    code: `use std.net
+    code: `#include <std.net>
 
 func main() -> int {
     srv := net.tcp_socket()
@@ -848,7 +848,7 @@ func main() -> int {
     cmd: "ulang++ run http_client.upp",
     output: `HTTP Status: 200
 Body length: ...`,
-    code: `use std.http
+    code: `#include <std.http>
 
 func main() -> int {
     resp := http.request_with_timeout("GET", "https://example.com/", "", "", 5000)
@@ -866,7 +866,7 @@ func main() -> int {
     cmd: "ulang++ run threads_demo.upp",
     output: `Worker 1 result: 100
 Worker 2 result: 200`,
-    code: `use std.threading
+    code: `#include <std.threading>
 
 func compute(val: int) -> int {
     return val * 10
@@ -899,7 +899,7 @@ func main() -> int {
     cmd: "ulang++ run async_demo.upp",
     output: `Async task result: 84
 Channel value: 777`,
-    code: `use std.asyncio
+    code: `#include <std.asyncio>
 
 func async_job(x: int) -> int {
     asyncio.sleep_ms(10)
@@ -929,7 +929,7 @@ func main() -> int {
     output: `[PASS] math_add
 [PASS] str_concat
 Passed: 2, Failed: 0`,
-    code: `use std.testing
+    code: `#include <std.testing>
 
 pub func fast_mul(a: int, b: int) -> int {
     return a * b
@@ -954,11 +954,11 @@ func main() -> int {
     cmd: "ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp && qemu-system-x86_64 -kernel kernel.elf -serial stdio",
     output: `ULang++ Kernel booted in Ring 0!
 IDT & PIC & PIT initialized`,
-    code: `use std.cpu
-use std.vga
-use std.idt
-use std.pic
-use std.pit
+    code: `#include <std.cpu>
+#include <std.vga>
+#include <std.idt>
+#include <std.pic>
+#include <std.pit>
 
 func kernel_main() {
     cpu.cli()
@@ -989,8 +989,8 @@ func kernel_main() {
     cmd: "ulang++ build --efi -o bootx64.efi uefi_app.upp",
     output: `ULang++ UEFI Boot Application
 PMM first free page: 2`,
-    code: `use std.mem
-use std.bitmap
+    code: `#include <std.mem>
+#include <std.bitmap>
 
 func main() -> int {
     println("ULang++ UEFI Boot Application")

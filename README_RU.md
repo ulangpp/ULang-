@@ -414,7 +414,7 @@ ulang++ build --gui -o app.exe main.upp
 - Green-thread scheduler (существует, но не линкуется)
 - Value semantics (`T&` ссылки)
 - Корутины/атомики (кроме базового async/await)
-- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем, syscalls, user mode (ring 3)
+- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем и syscalls; переход в Ring 3 доступен через `cpu.enter_userspace`, но полноценного ядерного runtime для user mode нет (в hosted-программах доступен `std.ring3`)
 - Вывод `float` в `println()`
 
 ---

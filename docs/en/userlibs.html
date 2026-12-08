@@ -113,10 +113,10 @@
 
           <section id="overview">
             <h2>1. What User Libraries Are<a class="headerlink" href="#overview" title="Permalink">¶</a></h2>
-            <p>A user library is a reusable third-party or in-house package consisting of one or more <code>.upp</code> source modules and/or compiled shared binaries (<code>.dll</code> on Windows, <code>.so</code> on Linux), installed into a user or system <code>ULangLibs</code> repository so any project can import it via <code>use my_lib</code> or <code>use my_lib.core</code>.</p>
+            <p>A user library is a reusable third-party or in-house package consisting of one or more <code>.upp</code> source modules and/or compiled shared binaries (<code>.dll</code> on Windows, <code>.so</code> on Linux), installed into a user or system <code>ULangLibs</code> repository so any project can import it via <code>#include &lt;my_lib&gt;</code> or <code>#include &lt;my_lib.core&gt;</code>.</p>
             <ul>
               <li><strong>100% offline by design:</strong> <code>ulang-lib</code> operates without remote servers or external registries — installing directly from local project directories, standalone <code>.upp</code> files, precompiled <code>.dll</code>/<code>.so</code> libraries, or <code>-r requirements.txt</code> path lists.</li>
-              <li><strong>Automatic native compilation:</strong> during installation, the package manager topologically sorts internal <code>use</code> dependencies across modules and compiles each module into a shared library with <code>ulang++ build --dll</code>.</li>
+              <li><strong>Automatic native compilation:</strong> during installation, the package manager topologically sorts internal <code>#include</code> dependencies across modules and compiles each module into a shared library with <code>ulang++ build --dll</code>.</li>
               <li><strong>Three package formats:</strong>
                 <ul>
                   <li><em>Single-file module</em> (<code>my_utils.upp</code>) → <code>single-file</code> or <code>source-only</code> mode;</li>
@@ -144,8 +144,8 @@ entry = "math_kit.upp"</pre></div>
             <h3 id="layout">Directory Layout &amp; Module Naming<a class="headerlink" href="#layout" title="Permalink">¶</a></h3>
             <p>If a <code>src/</code> subdirectory containing <code>.upp</code> files exists, modules are collected relative to <code>src/</code>; otherwise the project root is scanned. Auxiliary folders (<code>.git</code>, <code>.registry</code>, <code>build</code>, <code>dist</code>, <code>target</code>, <code>tests</code>, <code>test</code>, <code>examples</code>, <code>.ulang_libs</code>, <code>node_modules</code>, <code>__pycache__</code>) are ignored.</p>
             <ul>
-              <li><strong>Root module (<code>use math_kit</code>):</strong> selected via <code>entry</code> in the manifest, or auto-detected from <code>&lt;name&gt;.upp</code>, <code>lib.upp</code>, <code>init.upp</code>, <code>__init__.upp</code>, or <code>mod.upp</code>. If the entry file uses another name, root aliases <code>&lt;pkg&gt;.upp</code> / <code>&lt;pkg&gt;.dll</code> are generated automatically.</li>
-              <li><strong>Submodules (<code>use math_kit.vec</code>, <code>use math_kit.geo.aabb</code>):</strong> relative paths become dot-separated module names (e.g., <code>src/geo/aabb.upp</code> → <code>math_kit.geo.aabb</code>).</li>
+              <li><strong>Root module (<code>#include &lt;math_kit&gt;</code>):</strong> selected via <code>entry</code> in the manifest, or auto-detected from <code>&lt;name&gt;.upp</code>, <code>lib.upp</code>, <code>init.upp</code>, <code>__init__.upp</code>, or <code>mod.upp</code>. If the entry file uses another name, root aliases <code>&lt;pkg&gt;.upp</code> / <code>&lt;pkg&gt;.dll</code> are generated automatically.</li>
+              <li><strong>Submodules (<code>#include &lt;math_kit.vec&gt;</code>, <code>#include &lt;math_kit.geo.aabb&gt;</code>):</strong> relative paths become dot-separated module names (e.g., <code>src/geo/aabb.upp</code> → <code>math_kit.geo.aabb</code>).</li>
               <li><strong>Public API exports:</strong> functions, structs, and classes intended for consumers must be marked with <code>pub</code> (<code>pub func ...</code>).</li>
             </ul>
 
@@ -175,8 +175,8 @@ ulang-lib init my_kit --name my_kit
 # my_kit/
 # ├── ulang.pkg
 # ├── src/
-# │   ├── my_kit.upp    (root module: use my_kit)
-# │   └── core.upp      (submodule: use my_kit.core)
+# │   ├── my_kit.upp    (root module: #include &lt;my_kit&gt;)
+# │   └── core.upp      (submodule: #include &lt;my_kit.core&gt;)
 # └── tests/
 #     └── smoke.upp
 
@@ -230,7 +230,7 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
                   <tr><td><code>ulang-lib uninstall &lt;name&gt;</code></td><td><code>remove</code>, <code>rm</code></td><td>Uninstall package files recorded in <code>.registry</code> and delete <code>libs/&lt;name&gt;</code></td></tr>
                   <tr><td><code>ulang-lib list</code></td><td><code>ls</code></td><td>Display table of installed packages (<code>--system</code> checks system scope)</td></tr>
                   <tr><td><code>ulang-lib freeze</code></td><td>—</td><td>Print installed packages in <code>name==version</code> format</td></tr>
-                  <tr><td><code>ulang-lib show &lt;name&gt;</code></td><td><code>info</code></td><td>Inspect package metadata, exported modules (<code>use ...</code>), and files</td></tr>
+                  <tr><td><code>ulang-lib show &lt;name&gt;</code></td><td><code>info</code></td><td>Inspect package metadata, exported modules (<code>#include ...</code>), and files</td></tr>
                   <tr><td><code>ulang-lib init [dir]</code></td><td><code>new</code></td><td>Scaffold a new multi-module library project</td></tr>
                   <tr><td><code>ulang-lib build [dir]</code></td><td>—</td><td>Compile modules into <code>build/&lt;pkg&gt;/*.dll</code> (or <code>.so</code>) without installing</td></tr>
                 </tbody>
@@ -240,7 +240,7 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
 
           <section id="using">
             <h2>5. Importing in Code &amp; Compiler Search Order<a class="headerlink" href="#using" title="Permalink">¶</a></h2>
-            <p>Once installed, user libraries are imported identically to standard library modules using <code>use</code>. The compiler resolvers (<code>mod.cpp</code> and <code>dll_mod.cpp</code>) search for matching <code>.upp</code> sources or <code>.dll</code>/<code>.so</code> shared binaries in priority order:</p>
+            <p>Once installed, user libraries are imported identically to standard library modules using <code>#include</code>. The compiler resolvers (<code>mod.cpp</code> and <code>dll_mod.cpp</code>) search for matching <code>.upp</code> sources or <code>.dll</code>/<code>.so</code> shared binaries in priority order:</p>
             <ol>
               <li>Current source file's directory, parent directory, and current working directory (<code>cwd</code>);</li>
               <li>Directories listed in the <code>ULANG_LIB_PATH</code> environment variable;</li>
@@ -250,8 +250,8 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
             </ol>
             <div class="highlight-block">
               <div class="code-block-caption">Using an installed user library in app.upp</div>
-              <div class="highlight"><pre data-lang="ulang">use my_kit
-use my_kit.core as kit_core
+              <div class="highlight"><pre data-lang="ulang">#include &lt;my_kit&gt;
+#include &lt;my_kit.core&gt; as kit_core
 
 func main() -> int {
     println(my_kit.greet("ULang++"))

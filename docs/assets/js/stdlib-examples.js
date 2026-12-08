@@ -1,6 +1,6 @@
 // ULang++ 2.4.4 — Примеры кода для каждого модуля stdlib
 window.ULANG_STDLIB_EXAMPLES = {
-  "std.environ": `use std.environ
+  "std.environ": `#include <std.environ>
 
 func main() -> int {
     environ.set("ULANG_ENV", "production")
@@ -8,7 +8,7 @@ func main() -> int {
     println("Mode: " + mode)
     return 0
 }`,
-  "std.env": `use std.env
+  "std.env": `#include <std.env>
 
 func main() -> int {
     println("Host: " + env.hostname())
@@ -16,8 +16,8 @@ func main() -> int {
     println("Windows: " + string(env.is_windows()))
     return 0
 }`,
-  "std.system": `use std.system
-use std.fs
+  "std.system": `#include <std.system>
+#include <std.fs>
 
 func main() -> int {
     system.make_tree("tmp_sys_demo/sub")
@@ -27,7 +27,7 @@ func main() -> int {
     system.remove_tree("tmp_sys_demo")
     return 0
 }`,
-  "std.sys": `use std.sys
+  "std.sys": `#include <std.sys>
 
 func main() -> int {
     ram := sys.ram_usage()
@@ -36,7 +36,7 @@ func main() -> int {
     println("RAM MB: " + string(ram["total_mb"]))
     return 0
 }`,
-  "std.platform": `use std.platform
+  "std.platform": `#include <std.platform>
 
 func main() -> int {
     println("OS: " + platform.system() + " " + platform.release())
@@ -44,7 +44,7 @@ func main() -> int {
     println("Node: " + platform.node())
     return 0
 }`,
-  "std.process": `use std.process
+  "std.process": `#include <std.process>
 
 func main() -> int {
     pid := process.get_pid()
@@ -54,7 +54,18 @@ func main() -> int {
     println("Exit: " + string(res["exit_code"]))
     return 0
 }`,
-  "std.mmap": `use std.mmap
+  "std.ring3": `#include <std.ring3>
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("read: " + ring3.read_file(path))
+    ring3.sleep_ms(1)
+}`,
+  "std.mmap": `#include <std.mmap>
 
 func main() -> int {
     reg := mmap.map_anonymous(4096, 3) // RW
@@ -65,7 +76,7 @@ func main() -> int {
     mmap.unmap(reg)
     return 0
 }`,
-  "std.libpath": `use std.libpath
+  "std.libpath": `#include <std.libpath>
 
 func main() -> int {
     p := libpath.new_path("docs/guide.md")
@@ -74,7 +85,7 @@ func main() -> int {
     println("Ext: " + libpath.extension(p))
     return 0
 }`,
-  "std.path": `use std.path
+  "std.path": `#include <std.path>
 
 func main() -> int {
     joined := path.join("src", "compiler", "main.upp")
@@ -83,14 +94,14 @@ func main() -> int {
     println("Ext: " + path.ext(joined))
     return 0
 }`,
-  "std.errno": `use std.errno
+  "std.errno": `#include <std.errno>
 
 func main() -> int {
     println("EACCES(13): " + errno.strerror(13))
     println("ENOENT(2): " + errno.strerror(2))
     return 0
 }`,
-  "std.signal": `use std.signal
+  "std.signal": `#include <std.signal>
 
 func main() -> int {
     sig := signal.sigint()
@@ -98,7 +109,7 @@ func main() -> int {
     println("SIGTERM code: " + string(signal.sigterm()))
     return 0
 }`,
-  "std.stdlib": `use std.stdlib
+  "std.stdlib": `#include <std.stdlib>
 
 func main() -> int {
     println("abs(-42) = " + string(stdlib.abs(-42)))
@@ -106,7 +117,7 @@ func main() -> int {
     println("rand() = " + string(stdlib.rand()))
     return 0
 }`,
-  "std.power": `use std.power
+  "std.power": `#include <std.power>
 
 func main() -> int {
     println("Source: " + power.power_source())
@@ -115,14 +126,14 @@ func main() -> int {
     println("Battery: " + string(bat["percent"]))
     return 0
 }`,
-  "std.devices": `use std.devices
+  "std.devices": `#include <std.devices>
 
 func main() -> int {
     devs := devices.list("")
     println("Devices found: " + string(len(devs)))
     return 0
 }`,
-  "std.win32": `use std.win32
+  "std.win32": `#include <std.win32>
 
 func main() -> int {
     println("Windows edition: " + win32.edition())
@@ -130,7 +141,7 @@ func main() -> int {
     println("Services count: " + string(len(svcs)))
     return 0
 }`,
-  "std.cpu": `use std.cpu
+  "std.cpu": `#include <std.cpu>
 
 func kernel_panic(halt_now: bool) {
     if halt_now {
@@ -147,7 +158,7 @@ func kernel_main() {
         cpu.hlt()
     }
 }`,
-  "std.io": `use std.io
+  "std.io": `#include <std.io>
 
 func kernel_main() {
     io.vga_clear()
@@ -156,7 +167,7 @@ func kernel_main() {
     io.serial_putc(10)
     println("VGA + COM1 active")
 }`,
-  "std.idt": `use std.idt
+  "std.idt": `#include <std.idt>
 
 func setup_idt() {
     // Таблица по адресу 524288 (0x80000), IDTR по 524272
@@ -164,19 +175,19 @@ func setup_idt() {
     idt.write_pointer(524288, 256, 524272)
     idt.load(524272)
 }`,
-  "std.pic": `use std.pic
+  "std.pic": `#include <std.pic>
 
 func init_pic() {
     pic.remap(32, 40)   // IRQ0..15 -> 32..47
     pic.unmask_irq(0)   // Разрешить таймер
     pic.send_eoi(0)
 }`,
-  "std.pit": `use std.pit
+  "std.pit": `#include <std.pit>
 
 func init_timer() {
     pit.init(100) // 100 Гц (тик каждые 10 мс)
 }`,
-  "std.vga": `use std.vga
+  "std.vga": `#include <std.vga>
 
 func kernel_main() {
     attr := vga.make_color(15, 1) // Белый на синем
@@ -184,14 +195,14 @@ func kernel_main() {
     vga.put_entry_at(85, attr, 0, 0) // 'U'
     vga.set_cursor(0, 1)
 }`,
-  "std.serial": `use std.serial
+  "std.serial": `#include <std.serial>
 
 func init_com1() {
     com1 := serial.open(1016, 115200) // 0x3F8
     serial.write_byte(com1, 79)       // 'O'
     serial.write_byte(com1, 75)       // 'K'
 }`,
-  "std.keyboard": `use std.keyboard
+  "std.keyboard": `#include <std.keyboard>
 
 func poll_key() -> int {
     if keyboard.has_key() {
@@ -200,15 +211,15 @@ func poll_key() -> int {
     }
     return 0
 }`,
-  "std.pci": `use std.pci
+  "std.pci": `#include <std.pci>
 
 func check_pci_host() {
     vid := pci.get_vendor_id(0, 0, 0)
     did := pci.get_device_id(0, 0, 0)
     println("PCI 0:0.0 vendor=" + string(vid) + " dev=" + string(did))
 }`,
-  "std.bitmap": `use std.bitmap
-use std.mem
+  "std.bitmap": `#include <std.bitmap>
+#include <std.mem>
 
 func main() -> int {
     bm := mem.alloc(8)
@@ -220,29 +231,29 @@ func main() -> int {
     println("First free: " + string(bitmap.find_first_free(bm, 64)))
     return 0
 }`,
-  "std.fat32": `use std.fat32
-use std.mem
+  "std.fat32": `#include <std.fat32>
+#include <std.mem>
 
 func inspect_boot_sector(secAddr: int) {
     bpb := fat32.parse_bpb(secAddr)
     lba := fat32.cluster_to_lba(bpb, 2)
     println("Root cluster LBA: " + string(lba))
 }`,
-  "std.iso9660": `use std.iso9660
+  "std.iso9660": `#include <std.iso9660>
 
 func inspect_pvd(pvdAddr: int) {
     vd := iso9660.parse_pvd(pvdAddr)
     _ := vd
     println("ISO9660 PVD parsed")
 }`,
-  "std.elf_loader": `use std.elf_loader
+  "std.elf_loader": `#include <std.elf_loader>
 
 func inspect_elf(bufAddr: int) {
     hdr := elf_loader.parse_header(bufAddr)
     _ := hdr
     println("ELF64 header parsed")
 }`,
-  "std.ctype": `use std.ctype
+  "std.ctype": `#include <std.ctype>
 
 func main() -> int {
     println("is_digit('7'): " + string(ctype.is_digit(55)))
@@ -250,9 +261,9 @@ func main() -> int {
     println("to_lower('Z'): " + string(ctype.to_lower(90)))
     return 0
 }`,
-  "std.fmt": `use std.fmt
-use std.mem
-use std.string
+  "std.fmt": `#include <std.fmt>
+#include <std.mem>
+#include <std.string>
 
 func main() -> int {
     buf := mem.alloc(16)
@@ -261,7 +272,7 @@ func main() -> int {
     println("Hex64: " + string.from_bytes(buf, 16))
     return 0
 }`,
-  "std.unicodedata": `use std.unicodedata
+  "std.unicodedata": `#include <std.unicodedata>
 
 func main() -> int {
     println("Cat('A'): " + unicodedata.category(65))
@@ -269,7 +280,7 @@ func main() -> int {
     println("Printable(32): " + string(unicodedata.is_printable(32)))
     return 0
 }`,
-  "std.encoding": `use std.encoding
+  "std.encoding": `#include <std.encoding>
 
 func main() -> int {
     units := encoding.to_utf16("ULang++")
@@ -277,7 +288,7 @@ func main() -> int {
     println("Decoded: " + encoding.from_utf16(units))
     return 0
 }`,
-  "std.regex": `use std.regex
+  "std.regex": `#include <std.regex>
 
 func main() -> int {
     text := "port=8080 timeout=3000"
@@ -287,7 +298,7 @@ func main() -> int {
     println(regex.sub("[0-9]+", "X", text))
     return 0
 }`,
-  "std.re": `use std.re
+  "std.re": `#include <std.re>
 
 func main() -> int {
     line := "user=alice id=42"
@@ -296,7 +307,7 @@ func main() -> int {
     println("Replaced: " + re.replace("[0-9]+", "99", line))
     return 0
 }`,
-  "std.json": `use std.json
+  "std.json": `#include <std.json>
 
 func main() -> int {
     keys := ["name", "version", "aot"]
@@ -307,7 +318,7 @@ func main() -> int {
     println("Name: " + json.get_field(raw, "name"))
     return 0
 }`,
-  "std.csv": `use std.csv
+  "std.csv": `#include <std.csv>
 
 func main() -> int {
     w := csv.new_writer()
@@ -318,7 +329,7 @@ func main() -> int {
     println("Rows: " + string(len(rows)))
     return 0
 }`,
-  "std.ini": `use std.ini
+  "std.ini": `#include <std.ini>
 
 func main() -> int {
     conf := ini.parse_config("[db]\nhost = localhost\n")
@@ -327,7 +338,7 @@ func main() -> int {
     println(ini.dump(conf))
     return 0
 }`,
-  "std.xml": `use std.xml
+  "std.xml": `#include <std.xml>
 
 func main() -> int {
     doc := xml.parse("<app><server port=\\"8080\\"/></app>")
@@ -335,7 +346,7 @@ func main() -> int {
     println("Port: " + xml.get_attr(srv, "port"))
     return 0
 }`,
-  "std.html": `use std.html
+  "std.html": `#include <std.html>
 
 func main() -> int {
     esc := html.escape("<b>\\"A & B\\"</b>")
@@ -343,8 +354,8 @@ func main() -> int {
     println("Unescaped: " + html.unescape(esc))
     return 0
 }`,
-  "std.marshal": `use std.marshal
-use std.mem
+  "std.marshal": `#include <std.marshal>
+#include <std.mem>
 
 func main() -> int {
     buf := mem.alloc(16)
@@ -353,7 +364,7 @@ func main() -> int {
     println("Loaded: " + string(marshal.load_int64(buf)))
     return 0
 }`,
-  "std.base64": `use std.base64
+  "std.base64": `#include <std.base64>
 
 func main() -> int {
     enc := base64.encode("ULang++ 2.4.4")
@@ -362,7 +373,7 @@ func main() -> int {
     println("Decoded: " + dec)
     return 0
 }`,
-  "std.bytes": `use std.bytes
+  "std.bytes": `#include <std.bytes>
 
 func main() -> int {
     b := bytes.new_buffer(32)
@@ -373,7 +384,7 @@ func main() -> int {
     bytes.free_buffer(b)
     return 0
 }`,
-  "std.endian": `use std.endian
+  "std.endian": `#include <std.endian>
 
 func main() -> int {
     net16 := endian.htons(8080)
@@ -381,7 +392,7 @@ func main() -> int {
     println("htons(8080)=" + string(net16) + " ntohs=" + string(host16))
     return 0
 }`,
-  "std.hmac": `use std.hmac
+  "std.hmac": `#include <std.hmac>
 
 func main() -> int {
     sig := hmac.digest("api-secret", "payload-123")
@@ -389,7 +400,7 @@ func main() -> int {
     println("HMAC verified: " + string(ok))
     return 0
 }`,
-  "std.secrets": `use std.secrets
+  "std.secrets": `#include <std.secrets>
 
 func main() -> int {
     tok := secrets.token_hex(16)
@@ -399,7 +410,7 @@ func main() -> int {
     println("URL token len: " + string(len(urlTok)))
     return 0
 }`,
-  "std.uuid": `use std.uuid
+  "std.uuid": `#include <std.uuid>
 
 func main() -> int {
     id1 := uuid.v4_string()
@@ -408,7 +419,7 @@ func main() -> int {
     println("UUID 2: " + id2)
     return 0
 }`,
-  "std.net": `use std.net
+  "std.net": `#include <std.net>
 
 func main() -> int {
     srv := net.tcp_socket()
@@ -427,8 +438,8 @@ func main() -> int {
     net.close(srv)
     return 0
 }`,
-  "std.socket": `use std.socket
-use std.net
+  "std.socket": `#include <std.socket>
+#include <std.net>
 
 func main() -> int {
     ip := socket.resolve("localhost")
@@ -437,7 +448,7 @@ func main() -> int {
     net.close(s)
     return 0
 }`,
-  "std.http": `use std.http
+  "std.http": `#include <std.http>
 
 func main() -> int {
     raw := "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n"
@@ -447,14 +458,14 @@ func main() -> int {
     println("Response len: " + string(len(resp)))
     return 0
 }`,
-  "std.ssl": `use std.ssl
+  "std.ssl": `#include <std.ssl>
 
 func main() -> int {
     ctx := ssl.create_default_context()
     println("SSL verify_mode: " + string(ctx.verify_mode))
     return 0
 }`,
-  "std.urllib2": `use std.urllib2
+  "std.urllib2": `#include <std.urllib2>
 
 func main() -> int {
     q := urllib2.quote("hello world & ulang++")
@@ -463,7 +474,7 @@ func main() -> int {
     println("Host: " + parts.host + " Path: " + parts.path)
     return 0
 }`,
-  "std.email": `use std.email
+  "std.email": `#include <std.email>
 
 func main() -> int {
     msg := email.new_message("bot@example.com", "dev@example.com", "Build OK", "All 92 tests passed.")
@@ -471,14 +482,14 @@ func main() -> int {
     println("MIME length: " + string(len(raw)))
     return 0
 }`,
-  "std.netrc": `use std.netrc
+  "std.netrc": `#include <std.netrc>
 
 func main() -> int {
     entries := netrc.parse("machine api.local login admin password secret\n")
     println("Entries: " + string(len(entries)))
     return 0
 }`,
-  "std.ethernet": `use std.ethernet
+  "std.ethernet": `#include <std.ethernet>
 
 func main() -> int {
     pkt := [255, 255, 255, 255, 255, 255, 0, 17, 34, 51, 68, 85, 8, 0]
@@ -487,14 +498,14 @@ func main() -> int {
     println("Src MAC: " + ethernet.format_mac([0, 17, 34, 51, 68, 85]))
     return 0
 }`,
-  "std.arp": `use std.arp
+  "std.arp": `#include <std.arp>
 
 func main() -> int {
     println("ARP Request code: " + string(arp.arp_request()))
     println("ARP Reply code: " + string(arp.arp_reply()))
     return 0
 }`,
-  "std.icmp": `use std.icmp
+  "std.icmp": `#include <std.icmp>
 
 func main() -> int {
     pkt := [8, 0, 0, 0, 0, 1, 0, 2]
@@ -502,7 +513,7 @@ func main() -> int {
     println("Is Echo Request: " + string(hdr.msg_type == icmp.echo_request()))
     return 0
 }`,
-  "std.fs": `use std.fs
+  "std.fs": `#include <std.fs>
 
 func main() -> int {
     fs.write_text("fs_doc_tmp.txt", "line1\nline2\n")
@@ -511,7 +522,7 @@ func main() -> int {
     fs.remove_file("fs_doc_tmp.txt")
     return 0
 }`,
-  "std.files": `use std.files
+  "std.files": `#include <std.files>
 
 func main() -> int {
     files.write_text("files_tmp.txt", "hello files")
@@ -520,7 +531,7 @@ func main() -> int {
     files.remove("files_tmp.txt")
     return 0
 }`,
-  "std.tempfile": `use std.tempfile
+  "std.tempfile": `#include <std.tempfile>
 
 func main() -> int {
     dir := tempfile.gettempdir()
@@ -529,7 +540,7 @@ func main() -> int {
     println("Temp path: " + name)
     return 0
 }`,
-  "std.glob": `use std.glob
+  "std.glob": `#include <std.glob>
 
 func main() -> int {
     paths := ["main.upp", "notes.txt", "test_ir.cpp", "util.upp"]
@@ -537,7 +548,7 @@ func main() -> int {
     println("Matched .upp: " + string(len(upps)))
     return 0
 }`,
-  "std.grep": `use std.grep
+  "std.grep": `#include <std.grep>
 
 func main() -> int {
     lines := ["INFO boot", "ERROR disk full", "INFO ok", "ERROR timeout"]
@@ -545,7 +556,7 @@ func main() -> int {
     println("Errors: " + string(len(errs)))
     return 0
 }`,
-  "std.zlib": `use std.zlib
+  "std.zlib": `#include <std.zlib>
 
 func main() -> int {
     src := "ULang++ zlib compression test ULang++ zlib compression test!"
@@ -555,7 +566,7 @@ func main() -> int {
     println("Roundtrip OK: " + string(out == src))
     return 0
 }`,
-  "std.gzip": `use std.gzip
+  "std.gzip": `#include <std.gzip>
 
 func main() -> int {
     src := "ULang++ gzip stream payload ULang++ gzip stream payload!"
@@ -564,8 +575,8 @@ func main() -> int {
     println("Gzip size: " + string(len(gz)) + " OK=" + string(out == src))
     return 0
 }`,
-  "std.zipfile": `use std.zipfile
-use std.fs
+  "std.zipfile": `#include <std.zipfile>
+#include <std.fs>
 
 func main() -> int {
     zipfile.add_file("demo_doc.zip", "hello.txt", "Hello from Zip!")
@@ -577,8 +588,8 @@ func main() -> int {
     fs.remove_file("demo_doc.zip")
     return 0
 }`,
-  "std.tarfile": `use std.tarfile
-use std.fs
+  "std.tarfile": `#include <std.tarfile>
+#include <std.fs>
 
 func main() -> int {
     tarfile.add_file("demo_doc.tar", "readme.txt", "Hello TAR!")
@@ -589,7 +600,7 @@ func main() -> int {
     fs.remove_file("demo_doc.tar")
     return 0
 }`,
-  "std.bz2": `use std.bz2
+  "std.bz2": `#include <std.bz2>
 
 func main() -> int {
     comp := bz2.compress("sample bz2 payload")
@@ -597,7 +608,7 @@ func main() -> int {
     println("Roundtrip OK: " + string(rest == "sample bz2 payload"))
     return 0
 }`,
-  "std.lzma": `use std.lzma
+  "std.lzma": `#include <std.lzma>
 
 func main() -> int {
     comp := lzma.compress("sample lzma payload")
@@ -605,7 +616,7 @@ func main() -> int {
     println("Roundtrip OK: " + string(rest == "sample lzma payload"))
     return 0
 }`,
-  "std.zstd": `use std.zstd
+  "std.zstd": `#include <std.zstd>
 
 func main() -> int {
     comp := zstd.compress("sample zstd payload")
@@ -613,8 +624,8 @@ func main() -> int {
     println("Roundtrip OK: " + string(rest == "sample zstd payload"))
     return 0
 }`,
-  "std.archive": `use std.archive
-use std.io
+  "std.archive": `#include <std.archive>
+#include <std.io>
 
 func main() -> int {
     io.make_dir("arc_src")
@@ -626,7 +637,7 @@ func main() -> int {
     io.delete_file("arc_src")
     return 0
 }`,
-  "std.threading": `use std.threading
+  "std.threading": `#include <std.threading>
 
 func worker(x: int) -> int {
     return x * 3
@@ -639,7 +650,7 @@ func main() -> int {
     println("Thread result: " + string(res))
     return 0
 }`,
-  "std.asyncio": `use std.asyncio
+  "std.asyncio": `#include <std.asyncio>
 
 func task_fn(v: int) -> int {
     asyncio.sleep_ms(5)
@@ -652,7 +663,7 @@ func main() -> int {
     println("Await: " + string(asyncio.await_task(fut)))
     return 0
 }`,
-  "std.multiprocessing": `use std.multiprocessing
+  "std.multiprocessing": `#include <std.multiprocessing>
 
 func main() -> int {
     println("CPUs: " + string(multiprocessing.cpu_count()))
@@ -660,7 +671,7 @@ func main() -> int {
     println("Exit code: " + string(res.exit_code))
     return 0
 }`,
-  "std.sched": `use std.sched
+  "std.sched": `#include <std.sched>
 
 func main() -> int {
     s := sched.new_scheduler()
@@ -670,7 +681,7 @@ func main() -> int {
     println("Next ID: " + string(sched.next_event(s)))
     return 0
 }`,
-  "std.sqlite3": `use std.sqlite3
+  "std.sqlite3": `#include <std.sqlite3>
 
 func main() -> int {
     db := sqlite3.open_db(":memory:")
@@ -681,7 +692,7 @@ func main() -> int {
     sqlite3.close_db(db)
     return 0
 }`,
-  "std.db": `use std.db
+  "std.db": `#include <std.db>
 
 func main() -> int {
     conn := db.sqlite(":memory:")
@@ -692,7 +703,7 @@ func main() -> int {
     conn.close()
     return 0
 }`,
-  "std.heap": `use std.heap
+  "std.heap": `#include <std.heap>
 
 func main() -> int {
     h := heap.new_heap(8)
@@ -703,7 +714,7 @@ func main() -> int {
     println("Next: " + string(heap.peek(h)))
     return 0
 }`,
-  "std.queue": `use std.queue
+  "std.queue": `#include <std.queue>
 
 func main() -> int {
     q := queue.new_queue()
@@ -713,7 +724,7 @@ func main() -> int {
     println("Len: " + string(queue.length(q)))
     return 0
 }`,
-  "std.rbtree": `use std.rbtree
+  "std.rbtree": `#include <std.rbtree>
 
 func main() -> int {
     t := rbtree.new_tree()
@@ -723,7 +734,7 @@ func main() -> int {
     println("Find 50: " + string(rbtree.find(t, 50, -1)))
     return 0
 }`,
-  "std.ringbuf": `use std.ringbuf
+  "std.ringbuf": `#include <std.ringbuf>
 
 func main() -> int {
     rb := ringbuf.new_ringbuf(4)
@@ -733,7 +744,7 @@ func main() -> int {
     println("Popped slot: " + string(ringbuf.pop_tail(rb)))
     return 0
 }`,
-  "std.cache": `use std.cache
+  "std.cache": `#include <std.cache>
 
 func main() -> int {
     c := cache.new_cache(16)
@@ -742,7 +753,7 @@ func main() -> int {
     println("Val: " + string(cache.get(c, "token", "")))
     return 0
 }`,
-  "std.itertools": `use std.itertools
+  "std.itertools": `#include <std.itertools>
 
 func main() -> int {
     seq := itertools.range_step(0, 10, 2)
@@ -751,7 +762,7 @@ func main() -> int {
     println("Last acc: " + string(acc[len(acc) - 1]))
     return 0
 }`,
-  "std.functools": `use std.functools
+  "std.functools": `#include <std.functools>
 
 func main() -> int {
     nums := [2, 3, 4]
@@ -767,7 +778,7 @@ func main() -> int {
     println("Keys: " + string(len(keys(m))))
     return 0
 }`,
-  "std.math": `use std.math
+  "std.math": `#include <std.math>
 
 func main() -> int {
     r := 3.0
@@ -776,7 +787,7 @@ func main() -> int {
     println("floor(3.9) = " + string(math.floor(3.9)))
     return 0
 }`,
-  "std.fractions": `use std.fractions
+  "std.fractions": `#include <std.fractions>
 
 func main() -> int {
     a := fractions.new(1, 4)
@@ -785,7 +796,7 @@ func main() -> int {
     println("1/4 + 1/2 = " + fractions.to_string(s))
     return 0
 }`,
-  "std.statistics": `use std.statistics
+  "std.statistics": `#include <std.statistics>
 
 func main() -> int {
     data: list[float] = [10.0, 20.0, 30.0, 40.0]
@@ -794,7 +805,7 @@ func main() -> int {
     println("Stdev: " + string(statistics.stdev(data)))
     return 0
 }`,
-  "std.numulang": `use std.numulang
+  "std.numulang": `#include <std.numulang>
 
 func main() -> int {
     a := numulang.ones(3)
@@ -803,7 +814,7 @@ func main() -> int {
     println("Sum: " + string(numulang.sum(b)))
     return 0
 }`,
-  "std.random": `use std.random
+  "std.random": `#include <std.random>
 
 func main() -> int {
     random.seed(42)
@@ -811,7 +822,7 @@ func main() -> int {
     println("Float: " + string(random.random()))
     return 0
 }`,
-  "std.time": `use std.time
+  "std.time": `#include <std.time>
 
 func main() -> int {
     t0 := time.monotonic_ms()
@@ -821,7 +832,7 @@ func main() -> int {
     println("Fmt: " + time.format_duration(3665))
     return 0
 }`,
-  "std.datetime": `use std.datetime
+  "std.datetime": `#include <std.datetime>
 
 func main() -> int {
     now := datetime.now_utc()
@@ -829,7 +840,7 @@ func main() -> int {
     println("2024 leap: " + string(datetime.is_leap_year(2024)))
     return 0
 }`,
-  "std.argparse": `use std.argparse
+  "std.argparse": `#include <std.argparse>
 
 func main() -> int {
     p := argparse.parse_args(["app", "--verbose", "--out=build.log", "src.upp"])
@@ -838,14 +849,14 @@ func main() -> int {
     println("Input: " + argparse.positional_at(p, 0))
     return 0
 }`,
-  "std.cli": `use std.cli
+  "std.cli": `#include <std.cli>
 
 func main() -> int {
     println(cli.color("green", "[OK]") + " Сборка завершена")
     println(cli.progress_bar(4, 5, 20, "Прогресс:"))
     return 0
 }`,
-  "std.logging": `use std.logging
+  "std.logging": `#include <std.logging>
 
 func main() -> int {
     logging.set_level(20) // INFO
@@ -854,7 +865,7 @@ func main() -> int {
     logging.warning("Низкий заряд кэша")
     return 0
 }`,
-  "std.testing": `use std.testing
+  "std.testing": `#include <std.testing>
 
 func main() -> int {
     testing.reset()
@@ -863,7 +874,7 @@ func main() -> int {
     testing.assert_contains("sub", "ULang++ 2.4.4", "2.4.4")
     return testing.summary()
 }`,
-  "std.curses": `use std.curses
+  "std.curses": `#include <std.curses>
 
 func draw_banner() {
     curses.initscr()
@@ -871,7 +882,7 @@ func draw_banner() {
     curses.addstr("ULang++ Console UI")
     curses.endwin()
 }`,
-  "std.colorsys": `use std.colorsys
+  "std.colorsys": `#include <std.colorsys>
 
 func main() -> int {
     hsv := colorsys.rgb_to_hsv(1.0, 0.5, 0.0)
@@ -879,8 +890,8 @@ func main() -> int {
     println("H=" + string(hsv.h) + " R=" + string(rgb.r))
     return 0
 }`,
-  "std.wave": `use std.wave
-use std.mem
+  "std.wave": `#include <std.wave>
+#include <std.mem>
 
 func main() -> int {
     hdr := mem.alloc(44)

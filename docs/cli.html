@@ -188,7 +188,7 @@ bash scripts/build_std_so.sh</pre></div>
             <p><strong>Общие коды возврата:</strong> <code>0</code> — успех; <code>1</code> — ошибка чтения файла, синтаксическая/семантическая ошибка или ошибка линковки; <code>2</code> — неверные аргументы или неизвестная опция CLI.</p>
 
             <h3 id="cmd-build">Команда <code>build</code> — компиляция в нативный бинарник<a class="headerlink" href="#cmd-build" title="Ссылка">¶</a></h3>
-            <p>Запускает полный конвейер компиляции: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Загружает все модули <code>use</code>, подставляет dunder-переменные (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code> и др.) согласно выбранной цели, а затем записывает готовый бинарник на диск без вызова внешнего компоновщика.</p>
+            <p>Запускает полный конвейер компиляции: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Загружает все модули <code>#include</code>, подставляет dunder-переменные (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code> и др.) согласно выбранной цели, а затем записывает готовый бинарник на диск без вызова внешнего компоновщика.</p>
             <ul>
               <li><code>-o &lt;output&gt;</code> — путь к выходному файлу. По умолчанию: <code>&lt;name&gt;.exe</code> (Windows), <code>&lt;name&gt;</code> (Linux), либо <code>.dll</code>/<code>.so</code> при <code>--dll</code>. Если указать имя с расширением <code>.dll</code> или <code>.so</code>, режим библиотеки включается автоматически.</li>
               <li><code>--target &lt;target&gt;</code> — целевая платформа (по умолчанию нативная: <code>windows/amd64</code> или <code>linux/amd64</code>).</li>
@@ -216,7 +216,7 @@ ulang++ build --arch arm64 --target linux/arm64 -o server_arm64 app.upp</pre></d
             </div>
 
             <h3 id="cmd-check">Команда <code>check</code> — быстрая проверка типов и синтаксиса<a class="headerlink" href="#cmd-check" title="Ссылка">¶</a></h3>
-            <p>Выполняет токенизацию, разбор AST, разрешение импортов (<code>use</code>) и полную статическую проверку типов (<code>typecheck::Checker</code>), не переходя к понижению в IR и генерации машинного кода. Удобна для мгновенной валидации в редакторах, CI-скриптах и при правке больших проектов.</p>
+            <p>Выполняет токенизацию, разбор AST, разрешение импортов (<code>#include</code>) и полную статическую проверку типов (<code>typecheck::Checker</code>), не переходя к понижению в IR и генерации машинного кода. Удобна для мгновенной валидации в редакторах, CI-скриптах и при правке больших проектов.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Пример вывода check</div>
               <div class="highlight"><pre data-lang="bash">ulang++ check app.upp

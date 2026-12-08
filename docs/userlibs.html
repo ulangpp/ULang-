@@ -113,10 +113,10 @@
 
           <section id="overview">
             <h2>1. Что это такое и какие задачи решает<a class="headerlink" href="#overview" title="Ссылка">¶</a></h2>
-            <p>Пользовательская библиотека — это переиспользуемый пакет с одним или несколькими модулями (<code>.upp</code>) и/или скомпилированными разделяемыми библиотеками (<code>.dll</code> на Windows, <code>.so</code> на Linux), который устанавливается в локальное или системное хранилище <code>ULangLibs</code> и затем подключается из любого проекта короткой директивой <code>use my_lib</code> или <code>use my_lib.core</code>.</p>
+            <p>Пользовательская библиотека — это переиспользуемый пакет с одним или несколькими модулями (<code>.upp</code>) и/или скомпилированными разделяемыми библиотеками (<code>.dll</code> на Windows, <code>.so</code> на Linux), который устанавливается в локальное или системное хранилище <code>ULangLibs</code> и затем подключается из любого проекта короткой директивой <code>#include &lt;my_lib&gt;</code> или <code>#include &lt;my_lib.core&gt;</code>.</p>
             <ul>
               <li><strong>100% офлайн-архитектура:</strong> <code>ulang-lib</code> работает без интернета и удалённых серверов — установка идёт напрямую из локальной папки, отдельного <code>.upp</code>-файла, готового бинарника <code>.dll</code>/<code>.so</code> или списка путей <code>-r requirements.txt</code>.</li>
-              <li><strong>Автоматическая нативная компиляция:</strong> при установке исходников менеджер разрешает внутренние зависимости между модулями пакета (топологическая сортировка <code>use</code>) и автоматически собирает каждый модуль командой <code>ulang++ build --dll</code>.</li>
+              <li><strong>Автоматическая нативная компиляция:</strong> при установке исходников менеджер разрешает внутренние зависимости между модулями пакета (топологическая сортировка <code>#include</code>) и автоматически собирает каждый модуль командой <code>ulang++ build --dll</code>.</li>
               <li><strong>Три формы поставки пакетов:</strong>
                 <ul>
                   <li><em>Однофайловый модуль</em> (<code>my_utils.upp</code>) → режимы <code>single-file</code> или <code>source-only</code>;</li>
@@ -144,8 +144,8 @@ entry = "math_kit.upp"</pre></div>
             <h3 id="layout">Структура директорий и именование модулей<a class="headerlink" href="#layout" title="Ссылка">¶</a></h3>
             <p>Если в проекте присутствует подкаталог <code>src/</code> с файлами <code>.upp</code>, модули собираются из <code>src/</code>; иначе сканируется корень проекта. Служебные папки (<code>.git</code>, <code>.registry</code>, <code>build</code>, <code>dist</code>, <code>target</code>, <code>tests</code>, <code>test</code>, <code>examples</code>, <code>.ulang_libs</code>, <code>node_modules</code>, <code>__pycache__</code>) автоматически пропускаются.</p>
             <ul>
-              <li><strong>Корневой модуль (<code>use math_kit</code>):</strong> выбирается по полю <code>entry</code> в манифесте, либо автоматически среди кандидатов <code>&lt;name&gt;.upp</code>, <code>lib.upp</code>, <code>init.upp</code>, <code>__init__.upp</code>, <code>mod.upp</code>. При установке с другим именем entry-файла дополнительно создаётся алиас <code>&lt;pkg&gt;.upp</code> / <code>&lt;pkg&gt;.dll</code>.</li>
-              <li><strong>Подмодули (<code>use math_kit.vec</code>, <code>use math_kit.geo.aabb</code>):</strong> относительный путь от базы преобразуется через точку (<code>src/geo/aabb.upp</code> → <code>math_kit.geo.aabb</code>).</li>
+              <li><strong>Корневой модуль (<code>#include &lt;math_kit&gt;</code>):</strong> выбирается по полю <code>entry</code> в манифесте, либо автоматически среди кандидатов <code>&lt;name&gt;.upp</code>, <code>lib.upp</code>, <code>init.upp</code>, <code>__init__.upp</code>, <code>mod.upp</code>. При установке с другим именем entry-файла дополнительно создаётся алиас <code>&lt;pkg&gt;.upp</code> / <code>&lt;pkg&gt;.dll</code>.</li>
+              <li><strong>Подмодули (<code>#include &lt;math_kit.vec&gt;</code>, <code>#include &lt;math_kit.geo.aabb&gt;</code>):</strong> относительный путь от базы преобразуется через точку (<code>src/geo/aabb.upp</code> → <code>math_kit.geo.aabb</code>).</li>
               <li><strong>Экспорт символов:</strong> все функции, структуры и классы, доступные пользователям библиотеки, должны помечаться модификатором <code>pub</code> (<code>pub func ...</code>).</li>
             </ul>
 
@@ -175,8 +175,8 @@ ulang-lib init my_kit --name my_kit
 # my_kit/
 # ├── ulang.pkg
 # ├── src/
-# │   ├── my_kit.upp    (корневой модуль: use my_kit)
-# │   └── core.upp      (подмодуль: use my_kit.core)
+# │   ├── my_kit.upp    (корневой модуль: #include &lt;my_kit&gt;)
+# │   └── core.upp      (подмодуль: #include &lt;my_kit.core&gt;)
 # └── tests/
 #     └── smoke.upp
 
@@ -230,7 +230,7 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
                   <tr><td><code>ulang-lib uninstall &lt;name&gt;</code></td><td><code>remove</code>, <code>rm</code></td><td>Удалить пакет, все его файлы по реестру и папку <code>libs/&lt;name&gt;</code></td></tr>
                   <tr><td><code>ulang-lib list</code></td><td><code>ls</code></td><td>Вывести таблицу установленных библиотек (<code>--system</code> — только системные)</td></tr>
                   <tr><td><code>ulang-lib freeze</code></td><td>—</td><td>Вывести установленные пакеты в формате <code>name==version</code></td></tr>
-                  <tr><td><code>ulang-lib show &lt;name&gt;</code></td><td><code>info</code></td><td>Показать метаданные, список модулей (<code>use ...</code>) и список файлов</td></tr>
+                  <tr><td><code>ulang-lib show &lt;name&gt;</code></td><td><code>info</code></td><td>Показать метаданные, список модулей (<code>#include ...</code>) и список файлов</td></tr>
                   <tr><td><code>ulang-lib init [dir]</code></td><td><code>new</code></td><td>Создать каркас новой многомодульной библиотеки</td></tr>
                   <tr><td><code>ulang-lib build [dir]</code></td><td>—</td><td>Собрать модули пакета в <code>build/&lt;pkg&gt;/*.dll</code> (или <code>.so</code>) без установки</td></tr>
                 </tbody>
@@ -240,7 +240,7 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
 
           <section id="using">
             <h2>5. Подключение в коде и порядок поиска в компиляторе<a class="headerlink" href="#using" title="Ссылка">¶</a></h2>
-            <p>После установки библиотека импортируется так же, как модули стандартной библиотеки — через <code>use</code>. Загрузчики <code>mod.cpp</code> и <code>dll_mod.cpp</code> компилятора автоматически ищут нужный модуль <code>.upp</code> или нативную библиотеку <code>.dll</code>/<code>.so</code> в строгом порядке приоритета:</p>
+            <p>После установки библиотека импортируется так же, как модули стандартной библиотеки — через <code>#include</code>. Загрузчики <code>mod.cpp</code> и <code>dll_mod.cpp</code> компилятора автоматически ищут нужный модуль <code>.upp</code> или нативную библиотеку <code>.dll</code>/<code>.so</code> в строгом порядке приоритета:</p>
             <ol>
               <li>Каталог исходного файла, родительский каталог и текущая рабочая директория (<code>cwd</code>);</li>
               <li>Пути, перечисленные в переменной среды <code>ULANG_LIB_PATH</code>;</li>
@@ -250,8 +250,8 @@ ulang-lib install ./my_kit --target ./.ulang_libs</pre></div>
             </ol>
             <div class="highlight-block">
               <div class="code-block-caption">Использование установленной библиотеки в приложении app.upp</div>
-              <div class="highlight"><pre data-lang="ulang">use my_kit
-use my_kit.core as kit_core
+              <div class="highlight"><pre data-lang="ulang">#include &lt;my_kit&gt;
+#include &lt;my_kit.core&gt; as kit_core
 
 func main() -> int {
     println(my_kit.greet("ULang++"))

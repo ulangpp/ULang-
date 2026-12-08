@@ -506,7 +506,7 @@ func kernel_main() {
 - Green-thread scheduler (существует, но не линкуется)
 - Value semantics (`T&` ссылки)
 - Корутины/атомики (кроме базового async/await)
-- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем, syscalls, user mode (ring 3)
+- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем и syscalls; переход в Ring 3 доступен через `cpu.enter_userspace`, но полноценного ядерного runtime для user mode нет
 - Вывод `float` в `println()`
 
 ---
@@ -537,3 +537,35 @@ func area(r: float) -> float {
     return math.PI * r * r
 }
 ```
+
+---
+
+## 16. Ring 3 (пользовательский режим)
+
+Прикладные программы ULang++ исполняются в Ring 3 под управлением ОС. Модуль `std.ring3` — высокоуровневый фасад над `std.env`, `std.fs`, `std.process`, `std.multiprocessing`, `std.threading` и `std.time`:
+
+```ulang
+#include <std.ring3>
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("size: " + string(ring3.file_size(path)))
+    println("read: " + ring3.read_file(path))
+
+    println("thread: " + string(ring3.thread_current_id()))
+    ring3.sleep_ms(1)
+}
+```
+
+Основные группы функций:
+- **Процесс:** `ring3.getpid()`, `ring3.exit_process(code)`, `ring3.process_spawn(cmd)`, `ring3.process_alive(p)`, `ring3.process_join(p)`, `ring3.process_terminate(p)`, `ring3.process_cpu_count()`
+- **Окружение:** `ring3.getenv(name)`, `ring3.setenv(name, value)`, `ring3.get_working_dir()`
+- **Файловая система:** `ring3.exists`, `ring3.is_file`, `ring3.is_dir`, `ring3.listdir`, `ring3.file_size`, `ring3.read_file`, `ring3.write_file`, `ring3.join_path`, `ring3.parent_dir`
+- **Потоки и время:** `ring3.thread_current_id()`, `ring3.thread_yield()`, `ring3.thread_spawn(entry, arg)`, `ring3.thread_join(t)`, `ring3.thread_is_finished(t)`, `ring3.sleep_ms(ms)`, `ring3.uptime_ms()`
+
+В bare-metal ядре переход из Ring 0 в Ring 3 выполняется инструкцией `cpu.enter_userspace(rip, rsp, rflags, cs, ss)` (`iretq` с селекторами пользовательского режима). `std.ring3` в ядре недоступен — он рассчитан на программу, уже запущенную ОС.

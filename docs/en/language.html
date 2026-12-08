@@ -141,6 +141,12 @@
           <li><a href="#modules">13. Modules &amp; DLL/.so</a></li>
           <li><a href="#builtins">14. Builtin Functions</a></li>
           <li><a href="#optimizer">15. IR Optimizer Passes</a></li>
+          <li><a href="#ring3">16. Ring 3 &amp; User Mode</a>
+            <ul>
+              <li><a href="#ring3-stdlib">The std.ring3 module</a></li>
+              <li><a href="#ring3-baremetal">Ring 0 → Ring 3 transition</a></li>
+            </ul>
+          </li>
         </ul>
         <h3>Previous / Next</h3>
         <p class="topless"><a href="index.html">← Home</a></p>
@@ -159,7 +165,7 @@
 
           <section id="structure">
             <h2>1. Program Structure &amp; Block Syntax<a class="headerlink" href="#structure" title="Permalink">¶</a></h2>
-            <p id="entry-points">Source files use the <code>.upp</code> extension. Top-level ordering typically places module imports (<code>use</code>), module constants and globals, type declarations (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>), and functions (<code>func</code> / <code>fn</code>).</p>
+            <p id="entry-points">Source files use the <code>.upp</code> extension. Top-level ordering typically places module imports (<code>#include</code>), module constants and globals, type declarations (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>), and functions (<code>func</code> / <code>fn</code>).</p>
             <ul>
               <li><strong>Entry point:</strong> <code>func main() -&gt; int</code> (or <code>func main()</code>), or <code>func kernel_main()</code> for OS kernels (<code>--multiboot</code> / <code>--freestanding</code>). Top-level loose statements are also supported and gathered into the generated startup function.</li>
               <li><strong>Blocks:</strong> delimited with curly braces <code>{ ... }</code>.</li>
@@ -168,7 +174,7 @@
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">ULang++ Program Skeleton</div>
-              <div class="highlight"><pre data-lang="ulang">use std.math
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.math&gt;
 
 const APP_TAG: string = "demo"
 
@@ -176,7 +182,7 @@ func area(r: float) -> float {
     return math.PI * r * r
 }
 
-fn greet(name: string) {
+func greet(name: string) {
     println("Hello, " + name + "!")
 }
 
@@ -645,7 +651,7 @@ println(res)
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Concurrent async functions and await</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 async func compute(x: int) -> int {
     asyncio.yield_now()
@@ -672,7 +678,7 @@ async func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Launching background tasks with ba and wait</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 func main() -> int {
     ba {
@@ -705,7 +711,7 @@ func main() -> int {
             </div>
             <div class="highlight-block">
               <div class="code-block-caption">Communicating across fibers via AsyncChannel</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 ch := asyncio.new_channel(4)
 
@@ -739,7 +745,7 @@ func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Native OS threads and mutex synchronization in std.threading</div>
-              <div class="highlight"><pre data-lang="ulang">use std.threading
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.threading&gt;
 
 g_lock := threading.new_lock()
 g_shared := 0
@@ -823,7 +829,7 @@ async func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">RAII destructor, defer, and exception catching</div>
-              <div class="highlight"><pre data-lang="ulang">use std.mem
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.mem&gt;
 
 struct Buf { ptr: int }
 func ~Buf(self: Buf) {
@@ -851,10 +857,10 @@ func main() -> int {
           <section id="modules">
             <h2>13. Modules, Packages &amp; DLL/<code>.so</code><a class="headerlink" href="#modules" title="Permalink">¶</a></h2>
             <ul>
-              <li><code>use std.crypto</code> — import a standard library module.</li>
-              <li><code>use std.path as p</code> — import with an alias.</li>
-              <li><code>use "./helpers/utils.upp"</code> — local relative module import.</li>
-              <li><code>use my_pkg</code> — import a package installed with <code>ulang-lib</code> (<code>ProgramData/ULangLibs/libs/</code> or <code>/var/lib/ULangLibs/libs/</code>).</li>
+              <li><code>#include &lt;std.crypto&gt;</code> — import a standard library module.</li>
+              <li><code>#include &lt;std.path&gt; as p</code> — import with an alias.</li>
+              <li><code>#include "./helpers/utils.upp"</code> — local relative module import.</li>
+              <li><code>#include &lt;my_pkg&gt;</code> — import a package installed with <code>ulang-lib</code> (<code>ProgramData/ULangLibs/libs/</code> or <code>/var/lib/ULangLibs/libs/</code>).</li>
               <li><code>pub func ...</code> — export a function beyond the module (including into PE32+ DLL and ELF64 <code>.so</code> export tables under <code>--dll</code>).</li>
             </ul>
           </section>
@@ -887,6 +893,36 @@ func main() -> int {
               <li><strong>Local CSE</strong> — eliminates duplicate pure subexpressions within a basic block, invalidating on register writes.</li>
               <li><strong>Tail Call Optimization (TCO)</strong> — lowers tail-recursive calls (such as <code>return gcd(b, a % b)</code>) into in-place argument updates and loop back-edges.</li>
             </ol>
+          </section>
+
+          <section id="ring3">
+            <h2>16. Ring 3 &amp; User Mode (<code>std.ring3</code>)<a class="headerlink" href="#ring3" title="Permalink">¶</a></h2>
+            <p id="ring3-stdlib">ULang++ applications run in user mode (Ring 3) under the control of the operating system. The <code>std.ring3</code> module is a high-level facade over <code>std.env</code>, <code>std.fs</code>, <code>std.process</code>, <code>std.multiprocessing</code>, <code>std.threading</code>, and <code>std.time</code>: it provides a single user-space API without direct access to Ring-0 intrinsics.</p>
+            <ul>
+              <li><strong>Process:</strong> <code>ring3.getpid()</code>, <code>ring3.exit_process(code)</code>, <code>ring3.process_spawn(cmd)</code>, <code>ring3.process_alive(p)</code>, <code>ring3.process_join(p)</code>, <code>ring3.process_terminate(p)</code>, <code>ring3.process_cpu_count()</code>.</li>
+              <li><strong>Environment:</strong> <code>ring3.getenv(name)</code>, <code>ring3.setenv(name, value)</code>, <code>ring3.get_working_dir()</code>.</li>
+              <li><strong>Filesystem:</strong> <code>ring3.exists(path)</code>, <code>ring3.is_file(path)</code>, <code>ring3.is_dir(path)</code>, <code>ring3.listdir(path)</code>, <code>ring3.file_size(path)</code>, <code>ring3.read_file(path)</code>, <code>ring3.write_file(path, content)</code>, <code>ring3.join_path(a, b)</code>, <code>ring3.parent_dir(path)</code>.</li>
+              <li><strong>Threads &amp; time:</strong> <code>ring3.thread_current_id()</code>, <code>ring3.thread_yield()</code>, <code>ring3.thread_spawn(entry, arg)</code>, <code>ring3.thread_join(t)</code>, <code>ring3.thread_is_finished(t)</code>, <code>ring3.sleep_ms(ms)</code>, <code>ring3.uptime_ms()</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">A user-space program using std.ring3</div>
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.ring3&gt;
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("size: " + string(ring3.file_size(path)))
+    println("read: " + ring3.read_file(path))
+
+    println("thread: " + string(ring3.thread_current_id()))
+    ring3.sleep_ms(1)
+}</pre></div>
+            </div>
+            <p id="ring3-baremetal"><strong>Ring 0 → Ring 3 transition.</strong> In a bare-metal kernel, user mode is entered separately: <code>cpu.enter_userspace(rip, rsp, rflags, cs, ss)</code> performs <code>iretq</code> with prepared Ring 3 selectors. <code>std.ring3</code> is not available inside the kernel — it targets a program that is already started by the OS. See <a href="osdev.html">OS Dev</a> for descriptor tables and intrinsics.</p>
           </section>
         </div>
       </div>

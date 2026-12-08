@@ -31,7 +31,7 @@ All engines share runtime builtins and types:
 
 `pkg/parser` is a Pratt parser recording structured diagnostics with source positions.
 - **Blocks**: Canonical syntax uses curly braces `{ ... }`. Python-style `:` and indentation are supported for backward compatibility.
-- **Declarations**: `fn name(params) -> ReturnType { ... }` or `pub fn`. Variables use `name: Type = val;` or `name := val;`.
+- **Declarations**: `func name(params) -> ReturnType { ... }` or `pub func`. Variables use `name: Type = val` or `name := val` (statements end with a newline, not `;`).
 - **Constructs**: Strict type checking ensures that every AST node has unambiguous semantics across all execution tiers.
 
 ## Type Checker

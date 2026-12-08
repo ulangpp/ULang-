@@ -80,9 +80,10 @@
         <ul>
           <li><a href="#boot">1. Multiboot 1+2 Boot Path</a></li>
           <li><a href="#intrinsics">2. Ring-0 Intrinsics (std.cpu &amp; ud2)</a></li>
-          <li><a href="#drivers">3. Hardware Drivers &amp; Interrupts</a></li>
-          <li><a href="#uefi">4. UEFI Applications (--efi)</a></li>
-          <li><a href="#qemu">5. Testing in QEMU</a></li>
+          <li><a href="#ring3">3. Ring 3 &amp; std.ring3</a></li>
+          <li><a href="#drivers">4. Hardware Drivers &amp; Interrupts</a></li>
+          <li><a href="#uefi">5. UEFI Applications (--efi)</a></li>
+          <li><a href="#qemu">6. Testing in QEMU</a></li>
         </ul>
         <h3>Previous topic</h3>
         <p class="topless"><a href="cli.html">← CLI &amp; Compilation</a></p>
@@ -102,8 +103,8 @@
             <p>The <code>--target linux/amd64/multiboot</code> (or <code>--target freestanding-elf</code>) flag emits an ELF32 (<code>EM_386</code>) image containing Multiboot 1 (<code>0x1BADB002</code>) and Multiboot 2 headers, a flat 64-bit GDT, a 32-bit to 64-bit Long Mode trampoline (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping of the first 8 MB, a free-list heap allocator, and <code>println()</code> output routed to both VGA (<code>0xB8000</code>) and COM1 (<code>0x3F8</code>).</p>
             <div class="highlight-block">
               <div class="code-block-caption">kernel.upp</div>
-              <div class="highlight"><pre data-lang="ulang">use std.cpu
-use std.vga
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
+#include &lt;std.vga&gt;
 
 func kernel_main() {
     cpu.cli()
@@ -139,8 +140,23 @@ func kernel_main() {
             </div>
           </section>
 
+          <section id="ring3">
+            <h2>3. Ring 3 &amp; User Mode<a class="headerlink" href="#ring3" title="Permalink">¶</a></h2>
+            <p>The kernel runs in Ring 0. To hand control to Ring 3 code, prepare a GDT with user selectors, a TSS and user stacks, mark the required pages as user-accessible, then call <code>cpu.enter_userspace(rip, rsp, rflags, cs, ss)</code> — the intrinsic performs <code>iretq</code> with the Ring 3 selectors. Control returns to the kernel only through an interrupt or a system call.</p>
+            <div class="highlight-block">
+              <div class="code-block-caption">Ring 0 → Ring 3 transition</div>
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
+
+func enter_user_mode(entry: int, user_stack: int) {
+    // cs = 0x1B, ss = 0x23 — example Ring 3 selectors from the GDT
+    cpu.enter_userspace(entry, user_stack, 0x202, 0x1B, 0x23)
+}</pre></div>
+            </div>
+            <p>For applications already started by an operating system, use the <code>std.ring3</code> module: it provides process, thread, environment, and file operations without direct access to Ring-0 intrinsics. This module is not available inside a bare-metal kernel.</p>
+          </section>
+
           <section id="drivers">
-            <h2>3. Hardware Modules &amp; Interrupts<a class="headerlink" href="#drivers" title="Permalink">¶</a></h2>
+            <h2>4. Hardware Modules &amp; Interrupts<a class="headerlink" href="#drivers" title="Permalink">¶</a></h2>
             <ul>
               <li><code>std.vga</code>, <code>std.serial</code>, <code>std.keyboard</code> — 80x25 VGA text buffer, UART serial port, and PS/2 Set-1 scancodes.</li>
               <li><code>std.idt</code>, <code>std.pic</code>, <code>std.pit</code> — IDT gate descriptors, 8259 PIC remapping, and PIT timer configuration.</li>
@@ -149,7 +165,7 @@ func kernel_main() {
           </section>
 
           <section id="uefi">
-            <h2>4. UEFI Applications (<code>--efi</code>)<a class="headerlink" href="#uefi" title="Permalink">¶</a></h2>
+            <h2>5. UEFI Applications (<code>--efi</code>)<a class="headerlink" href="#uefi" title="Permalink">¶</a></h2>
             <div class="highlight-block">
               <div class="code-block-caption">Building an EFI_APPLICATION</div>
               <div class="highlight"><pre data-lang="bash">ulang++ build --efi -o bootx64.efi uefi_app.upp
@@ -158,7 +174,7 @@ ulang++ build --target windows/arm64/efi -o bootaa64.efi uefi_app.upp</pre></div
           </section>
 
           <section id="qemu">
-            <h2>5. Building &amp; Running in QEMU<a class="headerlink" href="#qemu" title="Permalink">¶</a></h2>
+            <h2>6. Building &amp; Running in QEMU<a class="headerlink" href="#qemu" title="Permalink">¶</a></h2>
             <div class="highlight-block">
               <div class="code-block-caption">Booting a Multiboot kernel in QEMU</div>
               <div class="highlight"><pre data-lang="bash">ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp

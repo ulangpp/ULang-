@@ -141,6 +141,12 @@
           <li><a href="#modules">13. Модули и DLL/.so</a></li>
           <li><a href="#builtins">14. Встроенные функции</a></li>
           <li><a href="#optimizer">15. Оптимизации IR</a></li>
+          <li><a href="#ring3">16. Ring 3 и пользовательский режим</a>
+            <ul>
+              <li><a href="#ring3-stdlib">Модуль std.ring3</a></li>
+              <li><a href="#ring3-baremetal">Переход Ring 0 → Ring 3</a></li>
+            </ul>
+          </li>
         </ul>
         <h3>Предыдущий / Следующий</h3>
         <p class="topless"><a href="index.html">← Главная</a></p>
@@ -159,7 +165,7 @@
 
           <section id="structure">
             <h2>1. Структура программы и синтаксис блоков<a class="headerlink" href="#structure" title="Ссылка">¶</a></h2>
-            <p id="entry-points">Исходные файлы имеют расширение <code>.upp</code>. Порядок секций в файле: директивы импорта (<code>use</code>), константы и глобальные переменные модуля, объявления типов (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>) и функции (<code>func</code> / <code>fn</code>).</p>
+            <p id="entry-points">Исходные файлы имеют расширение <code>.upp</code>. Порядок секций в файле: директивы импорта (<code>#include</code>), константы и глобальные переменные модуля, объявления типов (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>) и функции (<code>func</code> / <code>fn</code>).</p>
             <ul>
               <li><strong>Точка входа:</strong> функция <code>func main() -> int</code> (или <code>func main()</code>), либо <code>func kernel_main()</code> при сборке ядра ОС (<code>--multiboot</code> / <code>--freestanding</code>). Также поддерживаются инструкции верхнего уровня (top-level statements), которые собираются во внутреннюю стартовую функцию.</li>
               <li><strong>Блоки:</strong> оформляются фигурными скобками <code>{ ... }</code>.</li>
@@ -168,7 +174,7 @@
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Каркас программы на ULang++</div>
-              <div class="highlight"><pre data-lang="ulang">use std.math
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.math&gt;
 
 const APP_TAG: string = "demo"
 
@@ -176,7 +182,7 @@ func area(r: float) -> float {
     return math.PI * r * r
 }
 
-fn greet(name: string) {
+func greet(name: string) {
     println("Привет, " + name + "!")
 }
 
@@ -645,7 +651,7 @@ println(res)
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Параллельные async-функции и await</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 async func compute(x: int) -> int {
     asyncio.yield_now()
@@ -672,7 +678,7 @@ async func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Запуск фоновых блоков ba и ожидание wait</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 func main() -> int {
     ba {
@@ -705,7 +711,7 @@ func main() -> int {
             </div>
             <div class="highlight-block">
               <div class="code-block-caption">Обмен данными между задачами через AsyncChannel</div>
-              <div class="highlight"><pre data-lang="ulang">use std.asyncio
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.asyncio&gt;
 
 ch := asyncio.new_channel(4)
 
@@ -739,7 +745,7 @@ func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Нативные потоки ОС и мьютекс в std.threading</div>
-              <div class="highlight"><pre data-lang="ulang">use std.threading
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.threading&gt;
 
 g_lock := threading.new_lock()
 g_shared := 0
@@ -823,7 +829,7 @@ async func main() -> int {
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">RAII-деструктор, defer и перехват исключений</div>
-              <div class="highlight"><pre data-lang="ulang">use std.mem
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.mem&gt;
 
 struct Buf { ptr: int }
 func ~Buf(self: Buf) {
@@ -851,10 +857,10 @@ func main() -> int {
           <section id="modules">
             <h2>13. Модули, пакеты и DLL/<code>.so</code><a class="headerlink" href="#modules" title="Ссылка">¶</a></h2>
             <ul>
-              <li><code>use std.crypto</code> — подключение модуля стандартной библиотеки.</li>
-              <li><code>use std.path as p</code> — подключение с псевдонимом.</li>
-              <li><code>use "./helpers/utils.upp"</code> — локальный импорт по относительному пути.</li>
-              <li><code>use my_pkg</code> — подключение пакета, установленного через <code>ulang-lib</code> (<code>ProgramData/ULangLibs/libs/</code> или <code>/var/lib/ULangLibs/libs/</code>).</li>
+              <li><code>#include &lt;std.crypto&gt;</code> — подключение модуля стандартной библиотеки.</li>
+              <li><code>#include &lt;std.path&gt; as p</code> — подключение с псевдонимом.</li>
+              <li><code>#include "./helpers/utils.upp"</code> — локальный импорт по относительному пути.</li>
+              <li><code>#include &lt;my_pkg&gt;</code> — подключение пакета, установленного через <code>ulang-lib</code> (<code>ProgramData/ULangLibs/libs/</code> или <code>/var/lib/ULangLibs/libs/</code>).</li>
               <li><code>pub func ...</code> — экспорт функции за пределы модуля (в том числе в таблицу экспортов PE32+ DLL и ELF64 <code>.so</code> при сборке с <code>--dll</code>).</li>
             </ul>
           </section>
@@ -887,6 +893,36 @@ func main() -> int {
               <li><strong>Local CSE</strong> — устраняет повторное вычисление одинаковых чистых выражений внутри базового блока с инвалидацией при переопределении регистров.</li>
               <li><strong>Tail Call Optimization (TCO)</strong> — преобразует хвостовой рекурсивный вызов (например <code>return gcd(b, a % b)</code>) в параллельное обновление аргументов и переход на начало функции.</li>
             </ol>
+          </section>
+
+          <section id="ring3">
+            <h2>16. Ring 3 и пользовательский режим (<code>std.ring3</code>)<a class="headerlink" href="#ring3" title="Ссылка">¶</a></h2>
+            <p id="ring3-stdlib">Прикладные программы ULang++ исполняются в пользовательском режиме (Ring 3) под управлением операционной системы. Модуль <code>std.ring3</code> — это высокоуровневый фасад над <code>std.env</code>, <code>std.fs</code>, <code>std.process</code>, <code>std.multiprocessing</code>, <code>std.threading</code> и <code>std.time</code>: он даёт единый набор функций для юзерспейса без прямого доступа к Ring-0 интринсикам.</p>
+            <ul>
+              <li><strong>Процесс:</strong> <code>ring3.getpid()</code>, <code>ring3.exit_process(code)</code>, <code>ring3.process_spawn(cmd)</code>, <code>ring3.process_alive(p)</code>, <code>ring3.process_join(p)</code>, <code>ring3.process_terminate(p)</code>, <code>ring3.process_cpu_count()</code>.</li>
+              <li><strong>Окружение:</strong> <code>ring3.getenv(name)</code>, <code>ring3.setenv(name, value)</code>, <code>ring3.get_working_dir()</code>.</li>
+              <li><strong>Файловая система:</strong> <code>ring3.exists(path)</code>, <code>ring3.is_file(path)</code>, <code>ring3.is_dir(path)</code>, <code>ring3.listdir(path)</code>, <code>ring3.file_size(path)</code>, <code>ring3.read_file(path)</code>, <code>ring3.write_file(path, content)</code>, <code>ring3.join_path(a, b)</code>, <code>ring3.parent_dir(path)</code>.</li>
+              <li><strong>Потоки и время:</strong> <code>ring3.thread_current_id()</code>, <code>ring3.thread_yield()</code>, <code>ring3.thread_spawn(entry, arg)</code>, <code>ring3.thread_join(t)</code>, <code>ring3.thread_is_finished(t)</code>, <code>ring3.sleep_ms(ms)</code>, <code>ring3.uptime_ms()</code>.</li>
+            </ul>
+            <div class="highlight-block">
+              <div class="code-block-caption">Пользовательская программа с std.ring3</div>
+              <div class="highlight"><pre data-lang="ulang">#include &lt;std.ring3&gt;
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("size: " + string(ring3.file_size(path)))
+    println("read: " + ring3.read_file(path))
+
+    println("thread: " + string(ring3.thread_current_id()))
+    ring3.sleep_ms(1)
+}</pre></div>
+            </div>
+            <p id="ring3-baremetal"><strong>Переход Ring 0 → Ring 3.</strong> В bare-metal ядре пользовательский режим включается отдельно: <code>cpu.enter_userspace(rip, rsp, rflags, cs, ss)</code> выполняет <code>iretq</code> с подготовленными селекторами Ring 3. Модуль <code>std.ring3</code> в ядре недоступен — он рассчитан на программу, которую уже запустила ОС. Подробнее о дескрипторах и интринсиках см. <a href="osdev.html">OS Dev</a>.</p>
           </section>
         </div>
       </div>

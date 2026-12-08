@@ -506,7 +506,7 @@ Currently NOT implemented:
 - Green-thread scheduler (exists but not linked)
 - Value semantics (`T&` references)
 - Coroutines/atomics (beyond basic async/await)
-- Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems, syscalls, user mode (ring 3)
+- Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems, or syscalls; Ring 3 entry is available via `cpu.enter_userspace`, but there is no full user-mode kernel runtime
 - `float` values in `println()`
 
 ---
@@ -537,3 +537,35 @@ func area(r: float) -> float {
     return math.PI * r * r
 }
 ```
+
+---
+
+## 16. Ring 3 (User Mode)
+
+ULang++ applications run in Ring 3 under the control of the operating system. The `std.ring3` module is a high-level facade over `std.env`, `std.fs`, `std.process`, `std.multiprocessing`, `std.threading`, and `std.time`:
+
+```ulang
+#include <std.ring3>
+
+func main() {
+    println("PID: " + string(ring3.getpid()))
+    println("CPUs: " + string(ring3.process_cpu_count()))
+    println("cwd: " + ring3.get_working_dir())
+
+    path := ring3.join_path(ring3.get_working_dir(), "ring3_demo.txt")
+    _ := ring3.write_file(path, "hello from ring 3")
+    println("size: " + string(ring3.file_size(path)))
+    println("read: " + ring3.read_file(path))
+
+    println("thread: " + string(ring3.thread_current_id()))
+    ring3.sleep_ms(1)
+}
+```
+
+Main function groups:
+- **Process:** `ring3.getpid()`, `ring3.exit_process(code)`, `ring3.process_spawn(cmd)`, `ring3.process_alive(p)`, `ring3.process_join(p)`, `ring3.process_terminate(p)`, `ring3.process_cpu_count()`
+- **Environment:** `ring3.getenv(name)`, `ring3.setenv(name, value)`, `ring3.get_working_dir()`
+- **Filesystem:** `ring3.exists`, `ring3.is_file`, `ring3.is_dir`, `ring3.listdir`, `ring3.file_size`, `ring3.read_file`, `ring3.write_file`, `ring3.join_path`, `ring3.parent_dir`
+- **Threads & time:** `ring3.thread_current_id()`, `ring3.thread_yield()`, `ring3.thread_spawn(entry, arg)`, `ring3.thread_join(t)`, `ring3.thread_is_finished(t)`, `ring3.sleep_ms(ms)`, `ring3.uptime_ms()`
+
+In a bare-metal kernel the Ring 0 → Ring 3 transition is performed by `cpu.enter_userspace(rip, rsp, rflags, cs, ss)` (`iretq` with user-mode selectors). `std.ring3` is not available inside the kernel — it targets a program that is already started by the OS.

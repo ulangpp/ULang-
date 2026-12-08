@@ -188,7 +188,7 @@ bash scripts/build_std_so.sh</pre></div>
             <p><strong>Standard exit codes:</strong> <code>0</code> — success; <code>1</code> — file read error, syntax/type error, or linker failure; <code>2</code> — invalid arguments or unknown CLI option.</p>
 
             <h3 id="cmd-build">Command <code>build</code> — compile to native binary<a class="headerlink" href="#cmd-build" title="Permalink">¶</a></h3>
-            <p>Runs the full compilation pipeline: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Resolves all <code>use</code> imports, substitutes dunder variables (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code>, etc.) for the chosen target, and writes the final binary directly without any external linker.</p>
+            <p>Runs the full compilation pipeline: <em>Lexer → Parser → Module Loader → Typechecker → IR Lowering → 9-Pass IR Optimizer → Codegen (x64/x86/ARM64) → Native Linker</em>. Resolves all <code>#include</code> imports, substitutes dunder variables (<code>__os__</code>, <code>__arch__</code>, <code>__exe__</code>, etc.) for the chosen target, and writes the final binary directly without any external linker.</p>
             <ul>
               <li><code>-o &lt;output&gt;</code> — output file path. Defaults to <code>&lt;name&gt;.exe</code> (Windows), <code>&lt;name&gt;</code> (Linux), or <code>.dll</code>/<code>.so</code> with <code>--dll</code>. Specifying a <code>.dll</code> or <code>.so</code> extension enables shared-library mode automatically.</li>
               <li><code>--target &lt;target&gt;</code> — target platform (defaults to host: <code>windows/amd64</code> or <code>linux/amd64</code>).</li>
@@ -216,7 +216,7 @@ ulang++ build --arch arm64 --target linux/arm64 -o server_arm64 app.upp</pre></d
             </div>
 
             <h3 id="cmd-check">Command <code>check</code> — fast syntax &amp; type check<a class="headerlink" href="#cmd-check" title="Permalink">¶</a></h3>
-            <p>Performs tokenization, AST parsing, <code>use</code> import resolution, and full static typechecking (<code>typecheck::Checker</code>) without IR lowering or machine code generation. Ideal for fast editor diagnostics, CI scripts, and refactoring large projects.</p>
+            <p>Performs tokenization, AST parsing, <code>#include</code> import resolution, and full static typechecking (<code>typecheck::Checker</code>) without IR lowering or machine code generation. Ideal for fast editor diagnostics, CI scripts, and refactoring large projects.</p>
             <div class="highlight-block">
               <div class="code-block-caption">Example output of check</div>
               <div class="highlight"><pre data-lang="bash">ulang++ check app.upp

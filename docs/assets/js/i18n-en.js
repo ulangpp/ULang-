@@ -128,6 +128,25 @@ window.ULANG_I18N_EN = {
         "Memory consumption and uptime of a process"
       ]
     },
+    "std.ring3": {
+      desc: "User-mode (Ring 3) interface: a unified facade over std.env, std.fs, std.process, std.multiprocessing, std.threading, and std.time for process, thread, environment, and file operations.",
+      docs: [
+        "PID of the current process",
+        "Terminates the process with the given exit code",
+        "Reads and sets environment variables",
+        "Current working directory",
+        "Checks path existence and type",
+        "Lists directory entry names",
+        "File size in bytes",
+        "Joins and splits paths",
+        "Reads and writes a text file",
+        "Sleep and monotonic uptime",
+        "Current thread ID and thread yield",
+        "Spawns, joins, and checks a thread",
+        "Spawns and manages a child process",
+        "Number of available CPU cores"
+      ]
+    },
     "std.udll": {
       desc: "Dynamic loading of native shared libraries (.dll on Windows, .so on Linux) and runtime symbol address resolution.",
       docs: [
@@ -1214,7 +1233,7 @@ window.ULANG_I18N_EN = {
     }
   },
   stdlibExamples: {
-    "std.idt": `use std.idt
+    "std.idt": `#include <std.idt>
 
 func isr_stub() { }
 
@@ -1224,19 +1243,19 @@ func setup_idt() {
     idt.write_pointer(524288, 256, 524272)
     idt.load(524272)
 }`,
-    "std.pic": `use std.pic
+    "std.pic": `#include <std.pic>
 
 func init_irqs() {
     pic.remap(32, 40)
     pic.unmask_irq(0)   // Enable PIT timer IRQ
     pic.send_eoi(0)
 }`,
-    "std.pit": `use std.pit
+    "std.pit": `#include <std.pit>
 
 func init_timer() {
     pit.init(100) // 100 Hz (1 tick every 10 ms)
 }`,
-    "std.vga": `use std.vga
+    "std.vga": `#include <std.vga>
 
 func draw_banner() {
     attr := vga.make_color(15, 1) // White on blue
@@ -1244,14 +1263,14 @@ func draw_banner() {
     vga.put_char_at(0, 0, 85, attr) // 'U'
     vga.set_cursor(1, 0)
 }`,
-    "std.cli": `use std.cli
+    "std.cli": `#include <std.cli>
 
 func main() -> int {
     println(cli.color("green", "[OK]") + " Build finished")
     println(cli.progress_bar(4, 5, 20, "Progress:"))
     return 0
 }`,
-    "std.logging": `use std.logging
+    "std.logging": `#include <std.logging>
 
 func main() -> int {
     logging.set_level(logging.LEVEL_INFO)
