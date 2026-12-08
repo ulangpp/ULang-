@@ -1,0 +1,83 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+
+// std/ring3.upp - Ring 3 (user mode) standard library interface
+
+#include <std.env>
+#include <std.fs>
+#include <std.process>
+#include <std.threading>
+#include <std.time>
+
+pub func getpid() -> int {
+    return process.get_pid()
+}
+
+pub func exit_process(code: int) {
+    exit(code)
+}
+
+pub func getenv(name: string) -> string {
+    return env.get_env(name)
+}
+
+pub func setenv(name: string, value: string) -> bool {
+    return env.set_env(name, value)
+}
+
+pub func get_working_dir() -> string {
+    return env.working_dir()
+}
+
+pub func is_file(path: string) -> bool {
+    return fs.is_file(path)
+}
+
+pub func is_dir(path: string) -> bool {
+    return fs.is_dir(path)
+}
+
+pub func exists(path: string) -> bool {
+    return fs.exists(path)
+}
+
+pub func listdir(path: string) -> list[string] {
+    return fs.list_dir(path)
+}
+
+pub func file_size(path: string) -> int {
+    return fs.file_size(path)
+}
+
+pub func join_path(a: string, b: string) -> string {
+    return fs.join_path(a, b)
+}
+
+pub func parent_dir(p: string) -> string {
+    return fs.parent_dir(p)
+}
+
+pub func read_file(path: string) -> string {
+    return fs.read_text(path)
+}
+
+pub func write_file(path: string, content: string) -> bool {
+    return fs.write_text(path, content)
+}
+
+pub func sleep_ms(ms: int) {
+    time.sleep_ms(ms)
+}
+
+pub func uptime_ms() -> int {
+    return time.monotonic_ms()
+}
+
+pub func thread_current_id() -> int {
+    return threading.current_thread_id()
+}
+
+pub func thread_yield() -> int {
+    threading.yield_thread()
+    return 0
+}

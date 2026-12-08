@@ -1,0 +1,14 @@
+// examples/ring3_demo.upp - Ring 3 (user mode) std module demo
+
+#include <std.ring3>
+
+func main() {
+    println("ring3 getpid: " + string(ring3.getpid()))
+    println("ring3 getenv PATH: " + ring3.getenv("PATH"))
+    println("ring3 working_dir: " + ring3.get_working_dir())
+    println("ring3 exists README.md: " + string(ring3.exists("README.md")))
+    println("ring3 file_size README.md: " + string(ring3.file_size("README.md")))
+    println("ring3 join_path: " + ring3.join_path("/tmp", "x.upp"))
+    println("ring3 uptime_ms: " + string(ring3.uptime_ms()))
+    ring3.sleep_ms(1)
+}
