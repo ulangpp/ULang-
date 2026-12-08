@@ -249,15 +249,20 @@ uint32_t elfSysVHash(const std::string& name) {
 
 bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string& outputPath) {
     constexpr uint64_t elfBaseAddr = 0x400000;
-    uint64_t textBase = elfBaseAddr + 0x1000;
-    uint64_t rodataBase = elfBaseAddr + 0x2000;
 
     std::vector<uint8_t> rodata;
     rodata.push_back('\n');
     rodata.push_back(0);
     rodata.insert(rodata.end(), art.readOnlyData.begin(), art.readOnlyData.end());
 
-    const uint32_t dataFileOff = alignUp(static_cast<uint32_t>(0x2000 + rodata.size()), 0x1000u);
+    const uint32_t rodataFileOff = alignUp(0x1000u + 0x2000u + static_cast<uint32_t>(art.code.size()), 0x1000u);
+    const uint32_t dataFileOff = alignUp(static_cast<uint32_t>(rodataFileOff + (rodata.empty() ? 1u : rodata.size())), 0x1000u);
+
+    uint64_t textBase = elfBaseAddr + 0x1000;
+    uint64_t rodataBase = elfBaseAddr + rodataFileOff;
+
+    std::vector<uint8_t> text;
+
     const uint64_t dataBase = elfBaseAddr + dataFileOff;
     // Ten hidden slots at the end: heap_cur, free_head, heap_end, heap_lock, argc, argv, 4 async sched slots.
     const uint64_t heapSlotVa = dataBase + art.globals.size() * 8;
@@ -269,8 +274,6 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     const uint64_t schedSlotBaseVa = argvSlotVa + 8;
     const uint64_t dataSize = (art.globals.size() + 10) * 8;
     (void)heapLockSlotVa;
-
-    std::vector<uint8_t> text;
 
     // 1. _start: capture argc/argv, allocate 64MB heap via sys_brk
     text.insert(text.end(), {0x48, 0x8B, 0x34, 0x24});                   // mov rsi, [rsp] (argc)
@@ -981,12 +984,12 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     while (text.size() % 16 != 0) text.push_back(0x90);
 
     // 7. User code
+    std::vector<uint8_t> userCodeCopy = art.code;
     uint32_t userCodeStart = static_cast<uint32_t>(text.size());
     uint32_t mainTarget = userCodeStart + art.entryOffset;
     int32_t relMain = static_cast<int32_t>(mainTarget) - static_cast<int32_t>(callMainPatch + 4);
     std::memcpy(&text[callMainPatch], &relMain, 4);
 
-    std::vector<uint8_t> userCodeCopy = art.code;
     for (const auto& fix : art.callFixups) {
         uint32_t targetHelper = 0;
         if (fix.funcName == "ulang_print") targetHelper = printOff;
@@ -1068,7 +1071,7 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     put32(elf, 0);      // e_flags
     put16(elf, 64);     // e_ehsize
     put16(elf, 56);     // e_phentsize
-    put16(elf, art.globals.empty() ? 2 : 3); // e_phnum
+    put16(elf, 3); // e_phnum
     put16(elf, 64);     // e_shentsize
     put16(elf, 0);      // e_shnum
     put16(elf, 0);      // e_shstrndx
@@ -1086,7 +1089,7 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     // Program Header 2: .rodata (R)
     put32(elf, 1);      // PT_LOAD
     put32(elf, 4);      // PF_R
-    put64(elf, 0x2000); // p_offset
+    put64(elf, rodataFileOff); // p_offset
     put64(elf, rodataBase); // p_vaddr
     put64(elf, rodataBase); // p_paddr
     put64(elf, rodataFileSize); // p_filesz
@@ -1109,8 +1112,8 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
     while (elf.size() < 0x1000) elf.push_back(0);
     elf.insert(elf.end(), text.begin(), text.end());
 
-    // Pad to 0x2000
-    while (elf.size() < 0x2000) elf.push_back(0);
+    // Pad to rodataFileOff
+    while (elf.size() < rodataFileOff) elf.push_back(0);
     elf.insert(elf.end(), rodata.begin(), rodata.end());
 
     if (!art.globals.empty()) {
