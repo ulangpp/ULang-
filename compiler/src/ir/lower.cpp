@@ -266,6 +266,17 @@ public:
             auto savedRefLocals = refLocals;
             auto savedContinue = loopContinue;
             auto savedBreak = loopBreak;
+            int savedRetJson = currentReturnsJson;
+            currentReturnsJson = 0;
+            if (decl->returnType) {
+                for (const auto& rt : decl->returnType->types) {
+                    if (rt.find("json") != std::string::npos) {
+                        currentReturnsJson = 1;
+                        if (rt.find("list") != std::string::npos) currentReturnsJson = 3;
+                        if (rt.find("map") != std::string::npos) currentReturnsJson = 2;
+                    }
+                }
+            }
             const auto& bodyStmts = decl->body ? decl->body->statements
                                                : std::vector<ast::StatementPtr>{};
             if (fn->isAsync) {
@@ -279,6 +290,7 @@ public:
             refLocals = std::move(savedRefLocals);
             loopContinue = std::move(savedContinue);
             loopBreak = std::move(savedBreak);
+            currentReturnsJson = savedRetJson;
             typeSubst = saved;
             return fn;
         }
@@ -617,6 +629,12 @@ public:
     VReg lowerListEq(VReg left, VReg right, Type elemType, bool negate);
     VReg lowerStringEq(VReg left, VReg right, bool negate);
     VReg lowerBoolToStr(VReg value);
+    static bool isJsonType(const std::shared_ptr<typecheck::Type>& type);
+    VReg coerceJsonValue(VReg value);
+    // Contextual hint for json containers: 0 none, 1 list[json], 2 map[.., json].
+    int jsonContainerHint = 0;
+    // Return context: 0 none, 1 json, 2 map[.., json], 3 list[json].
+    int currentReturnsJson = 0;
     VReg emitStringConst(const std::string& value);
     VReg lowerDunder(const ast::Identifier& expr);
     VReg emitIntConst(int64_t value);
@@ -836,7 +854,20 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             return;
         }
 
+        jsonContainerHint = 0;
+        bool declIsJson = false;
+        if (s->typeAnnotation) {
+            for (const auto& tn : s->typeAnnotation->types) {
+                if (tn == "json") { declIsJson = true; }
+                if (tn.find("json") != std::string::npos) {
+                    if (tn.find("list") != std::string::npos) jsonContainerHint = 1;
+                    if (tn.find("map") != std::string::npos) jsonContainerHint = 2;
+                }
+            }
+        }
         VReg valReg = lowerExpression(*s->value);
+        jsonContainerHint = 0;
+        if (declIsJson) valReg = coerceJsonValue(valReg);
         VReg localReg = currentFn->newVReg(valReg.type);
         emit(Instruction{Op::Copy, localReg, valReg});
         locals[s->name->value] = localReg;
@@ -867,7 +898,12 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
     } else if (auto* s = dynamic_cast<const ast::ReturnStatement*>(&stmt)) {
         auto snapshot = snapshotActiveDestructors();
         if (s->value) {
+            jsonContainerHint = 0;
+            if (currentReturnsJson == 2) jsonContainerHint = 2;
+            if (currentReturnsJson == 3) jsonContainerHint = 1;
             VReg valReg = lowerExpression(*s->value);
+            jsonContainerHint = 0;
+            if (currentReturnsJson == 1) valReg = coerceJsonValue(valReg);
             auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, valReg});
             retDestructors[inst.get()] = std::move(snapshot);
             emit(std::move(inst));
@@ -1565,6 +1601,29 @@ VReg LoweringContext::lowerListConcat(VReg left, VReg right, Type elemType) {
     emit(Instruction{Op::Store, {}, header, totalLen, 8});
     emit(Instruction{Op::Store, {}, header, totalLen, 16});
     return header;
+}
+
+bool LoweringContext::isJsonType(const std::shared_ptr<typecheck::Type>& type) {
+    return type && type->toString() == "json";
+}
+
+// `json` has no runtime tag: it is lowered as a pointer. To keep scalar
+// values usable (println/string/int), they are stored as JSON text.
+VReg LoweringContext::coerceJsonValue(VReg value) {
+    if (value.type == Type::I64) {
+        VReg str = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::IntToStr, str, value});
+        return str;
+    }
+    if (value.type == Type::F64) {
+        VReg str = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::FloatToStr, str, value});
+        return str;
+    }
+    if (value.type == Type::I8) {
+        return lowerBoolToStr(value);
+    }
+    return value;
 }
 
 VReg LoweringContext::lowerBoolToStr(VReg value) {
@@ -3043,8 +3102,16 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         VReg dataPtr = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::Alloc, dataPtr, capBytes});
 
+        bool listElemIsJson = (jsonContainerHint == 1);
+        jsonContainerHint = 0;
+        if (auto ltIt = checker.types().find(&e); ltIt != checker.types().end()) {
+            if (auto* lt = dynamic_cast<typecheck::ListType*>(ltIt->second.get())) {
+                listElemIsJson = listElemIsJson || isJsonType(lt->elem());
+            }
+        }
         for (size_t i = 0; i < expr->elements.size(); ++i) {
             VReg elReg = lowerExpression(*expr->elements[i]);
+            if (listElemIsJson) elReg = coerceJsonValue(elReg);
             emit(Instruction{Op::Store, {}, dataPtr, elReg, static_cast<int64_t>(i * 8)});
         }
 
@@ -3072,9 +3139,17 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         VReg bucketsPtr = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::Alloc, bucketsPtr, bucketsBytes});
 
+        bool mapValIsJson = (jsonContainerHint == 2);
+        jsonContainerHint = 0;
+        if (auto mtIt = checker.types().find(&e); mtIt != checker.types().end()) {
+            if (auto* mt = dynamic_cast<typecheck::MapType*>(mtIt->second.get())) {
+                mapValIsJson = mapValIsJson || isJsonType(mt->val());
+            }
+        }
         for (size_t i = 0; i < expr->pairs.size(); ++i) {
             VReg kReg = lowerExpression(*expr->pairs[i]->key);
             VReg vReg = lowerExpression(*expr->pairs[i]->value);
+            if (mapValIsJson) vReg = coerceJsonValue(vReg);
             emit(Instruction{Op::Store, {}, bucketsPtr, kReg, static_cast<int64_t>(i * 16)});
             emit(Instruction{Op::Store, {}, bucketsPtr, vReg, static_cast<int64_t>(i * 16 + 8)});
         }
@@ -3303,7 +3378,20 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         return objReg;
     }
     if (auto* expr = dynamic_cast<const ast::AssignExpression*>(&e)) {
+        jsonContainerHint = 0;
+        bool assignIsJson = false;
+        if (auto tgtIt = checker.types().find(expr->target.get()); tgtIt != checker.types().end()) {
+            if (isJsonType(tgtIt->second)) assignIsJson = true;
+            if (auto* mt = dynamic_cast<typecheck::MapType*>(tgtIt->second.get())) {
+                if (isJsonType(mt->val())) jsonContainerHint = 2;
+            }
+            if (auto* lt = dynamic_cast<typecheck::ListType*>(tgtIt->second.get())) {
+                if (isJsonType(lt->elem())) jsonContainerHint = 1;
+            }
+        }
         VReg valReg = lowerExpression(*expr->value);
+        jsonContainerHint = 0;
+        if (assignIsJson) valReg = coerceJsonValue(valReg);
 
         if (auto* tgt = dynamic_cast<ast::Identifier*>(expr->target.get())) {
             auto refIt = refLocals.find(tgt->value);
@@ -3440,6 +3528,81 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 emit(std::move(jmpBack));
 
                 currentBlock = appendBlock;
+                // Grow the bucket array when it is full; appending past the
+                // capacity used to overwrite unrelated heap memory.
+                VReg appCap = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Load, appCap, collReg, {}, 16});
+                VReg appHasRoom = currentFn->newVReg(Type::I8);
+                emit(Instruction{Op::Lt, appHasRoom, mapLen, appCap});
+                Block* mapRoomBlock = currentFn->newBlock("map_store_room");
+                Block* mapGrowBlock = currentFn->newBlock("map_store_grow");
+                Instruction brRoom{Op::Branch};
+                brRoom.src1 = appHasRoom;
+                brRoom.target = mapRoomBlock;
+                brRoom.elseTgt = mapGrowBlock;
+                emit(std::move(brRoom));
+
+                currentBlock = mapGrowBlock;
+                VReg growTwo = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::ConstInt, growTwo, {}, {}, 2});
+                VReg newCap = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Mul, newCap, appCap, growTwo});
+                VReg growSixteen = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::ConstInt, growSixteen, {}, {}, 16});
+                VReg newBytes = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Mul, newBytes, newCap, growSixteen});
+                VReg newBuckets = currentFn->newVReg(Type::Ptr);
+                emit(Instruction{Op::Alloc, newBuckets, newBytes});
+
+                VReg copyIdx = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::ConstInt, copyIdx, {}, {}, 0});
+                Block* copyCond = currentFn->newBlock("map_grow_copy_cond");
+                Block* copyBody = currentFn->newBlock("map_grow_copy_body");
+                Block* copyDone = currentFn->newBlock("map_grow_copy_done");
+                Instruction jmpCopyCond{Op::Jmp};
+                jmpCopyCond.target = copyCond;
+                emit(std::move(jmpCopyCond));
+
+                currentBlock = copyCond;
+                VReg copyMore = currentFn->newVReg(Type::I8);
+                emit(Instruction{Op::Lt, copyMore, copyIdx, mapLen});
+                Instruction brCopy{Op::Branch};
+                brCopy.src1 = copyMore;
+                brCopy.target = copyBody;
+                brCopy.elseTgt = copyDone;
+                emit(std::move(brCopy));
+
+                currentBlock = copyBody;
+                VReg copyOff = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Mul, copyOff, copyIdx, growSixteen});
+                VReg copySrc = currentFn->newVReg(Type::Ptr);
+                emit(Instruction{Op::Add, copySrc, bucketsPtr, copyOff});
+                VReg copyDst = currentFn->newVReg(Type::Ptr);
+                emit(Instruction{Op::Add, copyDst, newBuckets, copyOff});
+                VReg copyKey = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Load, copyKey, copySrc, {}, 0});
+                VReg copyVal = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Load, copyVal, copySrc, {}, 8});
+                emit(Instruction{Op::Store, {}, copyDst, copyKey, 0});
+                emit(Instruction{Op::Store, {}, copyDst, copyVal, 8});
+                VReg copyOne = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::ConstInt, copyOne, {}, {}, 1});
+                VReg copyNext = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::Add, copyNext, copyIdx, copyOne});
+                emit(Instruction{Op::Copy, copyIdx, copyNext});
+                Instruction jmpCopyLoop{Op::Jmp};
+                jmpCopyLoop.target = copyCond;
+                emit(std::move(jmpCopyLoop));
+
+                currentBlock = copyDone;
+                emit(Instruction{Op::Store, {}, collReg, newBuckets, 0});
+                emit(Instruction{Op::Store, {}, collReg, newCap, 16});
+                emit(Instruction{Op::Copy, bucketsPtr, newBuckets});
+                Instruction jmpRoom{Op::Jmp};
+                jmpRoom.target = mapRoomBlock;
+                emit(std::move(jmpRoom));
+
+                currentBlock = mapRoomBlock;
                 // Append is reached directly from the loop condition, so it
                 // must create its own constants instead of reusing values
                 // defined in the loop body or step blocks.
@@ -5059,6 +5222,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                     if (fnName == "push" && args.size() == 2) {
                         VReg lst = args[0];
                         VReg val = args[1];
+                        if (auto itL = checker.types().find(expr->arguments[0].get()); itL != checker.types().end()) {
+                            if (auto* lt = dynamic_cast<typecheck::ListType*>(itL->second.get())) {
+                                if (isJsonType(lt->elem())) val = coerceJsonValue(val);
+                            }
+                        }
                         VReg dataPtr = currentFn->newVReg(Type::Ptr);
                         emit(Instruction{Op::Load, dataPtr, lst, {}, 0});
                         VReg lenReg = currentFn->newVReg(Type::I64);
@@ -5420,6 +5588,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         if ((fnName == "push" || fnName == "append") && args.size() == 2) {
             VReg lst = args[0];
             VReg val = args[1];
+            if (auto itL = checker.types().find(expr->arguments[0].get()); itL != checker.types().end()) {
+                if (auto* lt = dynamic_cast<typecheck::ListType*>(itL->second.get())) {
+                    if (isJsonType(lt->elem())) val = coerceJsonValue(val);
+                }
+            }
             VReg dataPtr = currentFn->newVReg(Type::Ptr);
             emit(Instruction{Op::Load, dataPtr, lst, {}, 0});
             VReg lenReg = currentFn->newVReg(Type::I64);
@@ -5794,7 +5967,16 @@ std::vector<VReg> LoweringContext::lowerCallArgs(const std::vector<ast::Expressi
         if (decl && i < decl->params.size() && isRefAnnotation(decl->params[i]->typeAnnotation.get())) {
             out.push_back(lowerLvalueAddress(*argExprs[i]));
         } else {
-            out.push_back(lowerExpression(*argExprs[i]));
+            VReg arg = lowerExpression(*argExprs[i]);
+            if (decl && i < decl->params.size()) {
+                const auto& annotation = decl->params[i]->typeAnnotation;
+                if (annotation) {
+                    for (const auto& tn : annotation->types) {
+                        if (tn == "json") { arg = coerceJsonValue(arg); break; }
+                    }
+                }
+            }
+            out.push_back(arg);
         }
     }
     return out;
@@ -5991,22 +6173,46 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                 Function* irFn = fIt->second;
                 if (s->isExternDll || !s->body) continue;
                 ctx.currentModule = s->moduleName;
+                int savedRetJson = ctx.currentReturnsJson;
+                ctx.currentReturnsJson = 0;
+                if (s->returnType) {
+                    for (const auto& rt : s->returnType->types) {
+                        if (rt.find("json") != std::string::npos) {
+                            ctx.currentReturnsJson = 1;
+                            if (rt.find("list") != std::string::npos) ctx.currentReturnsJson = 3;
+                            if (rt.find("map") != std::string::npos) ctx.currentReturnsJson = 2;
+                        }
+                    }
+                }
                 if (irFn->isAsync) {
                     ctx.lowerAsyncFunction(irFn, s->params, s->body->statements, false);
                 } else {
                     ctx.lowerFunctionBody(irFn, s->params, s->body->statements, false);
                 }
+                ctx.currentReturnsJson = savedRetJson;
                 ctx.currentModule.clear();
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
                 for (const auto& m : s->methods) {
                     if (m && m->func) {
                         std::string mName = s->name + "." + m->func->name;
                         Function* irFn = ctx.functions[mName];
+                        int savedRetJson = ctx.currentReturnsJson;
+                        ctx.currentReturnsJson = 0;
+                        if (m->func->returnType) {
+                            for (const auto& rt : m->func->returnType->types) {
+                                if (rt.find("json") != std::string::npos) {
+                                    ctx.currentReturnsJson = 1;
+                                    if (rt.find("list") != std::string::npos) ctx.currentReturnsJson = 3;
+                                    if (rt.find("map") != std::string::npos) ctx.currentReturnsJson = 2;
+                                }
+                            }
+                        }
                         if (irFn->isAsync) {
                             ctx.lowerAsyncFunction(irFn, m->func->params, m->func->body->statements, true);
                         } else {
                             ctx.lowerFunctionBody(irFn, m->func->params, m->func->body->statements, true);
                         }
+                        ctx.currentReturnsJson = savedRetJson;
                     }
                 }
             }

@@ -347,17 +347,17 @@ func main() -> int {
   {
     name: "std.win32",
     category: "system",
-    source: "builtin",
+    source: "std/win32.upp",
     desc: "Интеграция с Windows: системный реестр, службы Windows, WMI-запросы, редакция и версия Windows.",
     funcs: [
-      { sig: "win32.edition() -> string / version_info() -> map[string, json] / license_status() -> map[string, json]", doc: "Сведения о Windows" },
-      { sig: "win32.reg_open_key(root: string, path: string, mode?: string) -> int", doc: "Открыть ключ реестра" },
-      { sig: "win32.reg_read_value(key: int, name: string) -> json", doc: "Прочитать значение из реестра" },
-      { sig: "win32.reg_write_value(key: int, name: string, val: string | int, kind?: string) -> bool", doc: "Записать значение в реестр" },
+      { sig: "win32.edition() -> string / version_info() -> map[string, json] / license_status() -> map[string, json]", doc: "Сведения о Windows (версии — строки)" },
+      { sig: "win32.reg_open_key(root: string, path: string, mode: string) -> int", doc: "Открыть ключ реестра; mode: \"\" — чтение, \"write\" — запись (создаёт ключ)" },
+      { sig: "win32.reg_read_value(key: int, name: string) -> string", doc: "Прочитать значение (числа — в десятичном виде)" },
+      { sig: "win32.reg_write_value(key: int, name: string, val: string, kind: string) -> bool / reg_write_int(key: int, name: string, val: int, kind: string) -> bool", doc: "Записать строку или число; kind: \"\", \"expand\", \"binary\", \"qword\"" },
       { sig: "win32.reg_enum_keys(key: int) -> list[string] / reg_close_key(key: int) -> bool", doc: "Перечисление подключей и закрытие" },
       { sig: "win32.service_list() -> list[map[string, json]] / service_info(name: string)", doc: "Список и статус служб Windows" },
-      { sig: "win32.service_start(name: string) / service_stop(name: string) -> bool", doc: "Запуск и остановка служб" },
-      { sig: "win32.wmi_query(wql: string) -> list[json] / wmi_get_class(cls: string) -> list[json]", doc: "Запросы к WMI" }
+      { sig: "win32.service_start(name: string) / service_stop(name: string) -> bool", doc: "Запуск и остановка служб (нужны права администратора)" },
+      { sig: "win32.wmi_query(wql: string) -> list[json] / wmi_get_class(cls: string) -> list[json]", doc: "Запросы к WMI; каждая строка — компактный JSON" }
     ]
   },
 

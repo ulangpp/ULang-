@@ -1,0 +1,732 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// std/win32.upp - Native Windows integration: version info, Registry, services & WMI.
+//
+// The module talks to advapi32/kernel32 through __native_dlopen/__native_dlsym,
+// so it needs no import library and works from a normal user-mode process.
+
+#include <std.mem>
+#include <std.string>
+
+// Registry roots.
+HKEY_CLASSES_ROOT := 2147483648
+HKEY_CURRENT_USER := 2147483649
+HKEY_LOCAL_MACHINE := 2147483650
+HKEY_USERS := 2147483651
+HKEY_CURRENT_CONFIG := 2147483653
+
+// Access masks.
+KEY_READ := 131097
+KEY_ALL_ACCESS := 983103
+
+// Registry value types.
+REG_SZ := 1
+REG_EXPAND_SZ := 2
+REG_BINARY := 3
+REG_DWORD := 4
+REG_MULTI_SZ := 7
+REG_QWORD := 11
+
+// Service control manager.
+SC_MANAGER_CONNECT := 1
+SC_MANAGER_ENUMERATE_SERVICE := 4
+SERVICE_WIN32 := 48
+SERVICE_STATE_ALL := 3
+ERROR_MORE_DATA := 234
+SERVICE_START := 16
+SERVICE_STOP := 32
+SERVICE_QUERY_STATUS := 4
+SERVICE_CONTROL_STOP := 1
+
+// ENUM_SERVICE_STATUSA entry size on 64-bit Windows.
+ENUM_SERVICE_STATUS_SIZE := 48
+
+g_w32_inited := 0
+g_w32_ok := 0
+g_k32 := 0
+g_adv := 0
+
+g_fn_RegOpenKeyExA := 0
+g_fn_RegCreateKeyExA := 0
+g_fn_RegCloseKey := 0
+g_fn_RegQueryValueExA := 0
+g_fn_RegSetValueExA := 0
+g_fn_RegEnumKeyExA := 0
+
+g_fn_OpenSCManagerA := 0
+g_fn_OpenServiceA := 0
+g_fn_CloseServiceHandle := 0
+g_fn_EnumServicesStatusA := 0
+g_fn_StartServiceA := 0
+g_fn_ControlService := 0
+
+g_fn_GetVersionExA := 0
+
+// Process capture helpers (lazily resolved from kernel32).
+g_fn_CreatePipe := 0
+g_fn_SetHandleInformation := 0
+g_fn_CreateProcessA := 0
+g_fn_ReadFile := 0
+g_fn_WaitForSingleObject := 0
+g_fn_GetExitCodeProcess := 0
+g_fn_CloseHandle := 0
+
+func w32_trim(s: string) -> string {
+    n := string.length(s)
+    start := 0
+    while start < n {
+        c := s[start]
+        if c == 32 or c == 9 or c == 10 or c == 13 { start = start + 1 } else { break }
+    }
+    end := n
+    while end > start {
+        c := s[end - 1]
+        if c == 32 or c == 9 or c == 10 or c == 13 { end = end - 1 } else { break }
+    }
+    if start == 0 and end == n { return s }
+    return string.substring(s, start, end)
+}
+
+func w32_upper(s: string) -> string {
+    out := ""
+    for i in 0..string.length(s) {
+        c := s[i]
+        if c >= 97 and c <= 122 { c = c - 32 }
+        out = out + string.from_code_point(c)
+    }
+    return out
+}
+
+func w32_lower(s: string) -> string {
+    out := ""
+    for i in 0..string.length(s) {
+        c := s[i]
+        if c >= 65 and c <= 90 { c = c + 32 }
+        out = out + string.from_code_point(c)
+    }
+    return out
+}
+
+func w32_split_lines(s: string) -> list[string] {
+    out: list[string] = []
+    cur := ""
+    for i in 0..string.length(s) {
+        c := s[i]
+        if c == 10 {
+            out = push(out, w32_trim(cur))
+            cur = ""
+        } elif c != 13 {
+            cur = cur + string.from_code_point(c)
+        }
+    }
+    out = push(out, w32_trim(cur))
+    return out
+}
+
+func w32_ptr_to_str(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 { return "" }
+    out := ""
+    for i in 0..n {
+        out = out + string.from_code_point(mem.read_u8(ptr, i))
+    }
+    return out
+}
+
+func w32_close_handle(h: int) {
+    if h != 0 and g_fn_CloseHandle != 0 {
+        pClose := g_fn_CloseHandle
+        pClose(h)
+    }
+}
+
+func w32_run_capture(cmd: string) -> string {
+    if not w32_init() or g_fn_CreatePipe == 0 or g_fn_CreateProcessA == 0 {
+        return ""
+    }
+    sa := mem.alloc(24)
+    mem.write_u32(sa, 24, 0)
+    mem.write_u32(sa, 0, 4)
+    mem.write_u64(sa, 0, 8)
+    mem.write_u32(sa, 1, 16)
+    mem.write_u32(sa, 0, 20)
+
+    pPipe := g_fn_CreatePipe
+    outReadPtr := mem.alloc(8)
+    outWritePtr := mem.alloc(8)
+    mem.write_u64(outReadPtr, 0, 0)
+    mem.write_u64(outWritePtr, 0, 0)
+    ok := pPipe(outReadPtr, outWritePtr, sa, 0)
+    outR := mem.read_u64(outReadPtr, 0)
+    outW := mem.read_u64(outWritePtr, 0)
+    mem.free(outReadPtr)
+    mem.free(outWritePtr)
+    mem.free(sa)
+    if ok == 0 { return "" }
+
+    if g_fn_SetHandleInformation != 0 {
+        pSetH := g_fn_SetHandleInformation
+        pSetH(outR, 1, 0)
+    }
+
+    si := mem.alloc(104)
+    for i in 0..13 { mem.write_u64(si, 0, i * 8) }
+    mem.write_u32(si, 104, 0)
+    mem.write_u32(si, 256, 60)
+    mem.write_u64(si, 0, 80)
+    mem.write_u64(si, outW, 88)
+    mem.write_u64(si, outW, 96)
+
+    pi := mem.alloc(24)
+    for i in 0..3 { mem.write_u64(pi, 0, i * 8) }
+
+    cCmd := w32_cstr(cmd)
+    pCP := g_fn_CreateProcessA
+    created := pCP(0, cCmd, 0, 0, 1, 134217728, 0, 0, si, pi)
+    mem.free(cCmd)
+    mem.free(si)
+    w32_close_handle(outW)
+
+    if created == 0 {
+        w32_close_handle(outR)
+        mem.free(pi)
+        return ""
+    }
+
+    hProc := mem.read_u64(pi, 0)
+    hThread := mem.read_u64(pi, 8)
+    mem.free(pi)
+
+    text := ""
+    if g_fn_ReadFile != 0 {
+        pRead := g_fn_ReadFile
+        buf := mem.alloc(4096)
+        gotPtr := mem.alloc(4)
+        loop {
+            mem.write_u32(gotPtr, 0, 0)
+            r := pRead(outR, buf, 4096, gotPtr, 0)
+            got := mem.read_u32(gotPtr, 0)
+            if r == 0 or got == 0 { break }
+            text = text + w32_ptr_to_str(buf, got)
+        }
+        mem.free(gotPtr)
+        mem.free(buf)
+    }
+    w32_close_handle(outR)
+
+    if g_fn_WaitForSingleObject != 0 {
+        pWait := g_fn_WaitForSingleObject
+        pWait(hProc, 4294967295)
+    }
+    w32_close_handle(hThread)
+    w32_close_handle(hProc)
+    return text
+}
+
+func w32_cstr(s: string) -> int {
+    n := string.length(s)
+    buf := mem.alloc(n + 1)
+    for i in 0..n {
+        mem.write_u8(buf, s[i], i)
+    }
+    mem.write_u8(buf, 0, n)
+    return buf
+}
+
+func w32_ptr_str(ptr: int, maxLen: int) -> string {
+    if ptr == 0 { return "" }
+    out := ""
+    for i in 0..maxLen {
+        b := mem.read_u8(ptr, i)
+        if b == 0 { break }
+        out = out + string.from_code_point(b)
+    }
+    return out
+}
+
+func w32_buf_str(ptr: int, n: int) -> string {
+    if ptr == 0 or n <= 0 { return "" }
+    out := ""
+    for i in 0..n {
+        b := mem.read_u8(ptr, i)
+        if b == 0 { break }
+        out = out + string.from_code_point(b)
+    }
+    return out
+}
+
+func w32_hex(dataPtr: int, n: int) -> string {
+    digits := "0123456789abcdef"
+    out := ""
+    for i in 0..n {
+        b := mem.read_u8(dataPtr, i)
+        hi := b / 16
+        lo := b % 16
+        out = out + string.from_code_point(digits[hi]) + string.from_code_point(digits[lo])
+    }
+    return out
+}
+
+func w32_root_handle(root: string) -> int {
+    r := w32_upper(w32_trim(root))
+    if r == "HKLM" or r == "HKEY_LOCAL_MACHINE" { return HKEY_LOCAL_MACHINE }
+    if r == "HKCU" or r == "HKEY_CURRENT_USER" { return HKEY_CURRENT_USER }
+    if r == "HKCR" or r == "HKEY_CLASSES_ROOT" { return HKEY_CLASSES_ROOT }
+    if r == "HKU" or r == "HKEY_USERS" { return HKEY_USERS }
+    if r == "HKCC" or r == "HKEY_CURRENT_CONFIG" { return HKEY_CURRENT_CONFIG }
+    return 0
+}
+
+func w32_init() -> bool {
+    if g_w32_inited == 1 { return g_w32_ok == 1 }
+    g_w32_inited = 1
+    g_k32 = __native_dlopen("kernel32.dll")
+    g_adv = __native_dlopen("advapi32.dll")
+    if g_k32 == 0 or g_adv == 0 { return false }
+
+    g_fn_GetVersionExA = __native_dlsym(g_k32, "GetVersionExA")
+    g_fn_CreatePipe = __native_dlsym(g_k32, "CreatePipe")
+    g_fn_SetHandleInformation = __native_dlsym(g_k32, "SetHandleInformation")
+    g_fn_CreateProcessA = __native_dlsym(g_k32, "CreateProcessA")
+    g_fn_ReadFile = __native_dlsym(g_k32, "ReadFile")
+    g_fn_WaitForSingleObject = __native_dlsym(g_k32, "WaitForSingleObject")
+    g_fn_GetExitCodeProcess = __native_dlsym(g_k32, "GetExitCodeProcess")
+    g_fn_CloseHandle = __native_dlsym(g_k32, "CloseHandle")
+
+    g_fn_RegOpenKeyExA = __native_dlsym(g_adv, "RegOpenKeyExA")
+    g_fn_RegCreateKeyExA = __native_dlsym(g_adv, "RegCreateKeyExA")
+    g_fn_RegCloseKey = __native_dlsym(g_adv, "RegCloseKey")
+    g_fn_RegQueryValueExA = __native_dlsym(g_adv, "RegQueryValueExA")
+    g_fn_RegSetValueExA = __native_dlsym(g_adv, "RegSetValueExA")
+    g_fn_RegEnumKeyExA = __native_dlsym(g_adv, "RegEnumKeyExA")
+
+    g_fn_OpenSCManagerA = __native_dlsym(g_adv, "OpenSCManagerA")
+    g_fn_OpenServiceA = __native_dlsym(g_adv, "OpenServiceA")
+    g_fn_CloseServiceHandle = __native_dlsym(g_adv, "CloseServiceHandle")
+    g_fn_EnumServicesStatusA = __native_dlsym(g_adv, "EnumServicesStatusA")
+    g_fn_StartServiceA = __native_dlsym(g_adv, "StartServiceA")
+    g_fn_ControlService = __native_dlsym(g_adv, "ControlService")
+
+    g_w32_ok = 1
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// Registry keys (exported)
+// ---------------------------------------------------------------------------
+
+func w32_reg_open(root: string, path: string, access: int) -> int {
+    if not w32_init() { return 0 }
+    hRoot := w32_root_handle(root)
+    if hRoot == 0 { return 0 }
+
+    cp := w32_cstr(path)
+    outBuf := mem.alloc(8)
+    mem.write_u64(outBuf, 0, 0)
+    pfn := g_fn_RegOpenKeyExA
+    rc := pfn(hRoot, cp, 0, access, outBuf)
+    if rc != 0 and access == KEY_ALL_ACCESS and g_fn_RegCreateKeyExA != 0 {
+        // Write mode opens or creates the key.
+        disp := mem.alloc(4)
+        mem.write_u32(disp, 0, 0)
+        pCreate := g_fn_RegCreateKeyExA
+        rc = pCreate(hRoot, cp, 0, 0, 0, access, 0, outBuf, disp)
+        mem.free(disp)
+    }
+    h := mem.read_u64(outBuf, 0)
+    mem.free(outBuf)
+    mem.free(cp)
+    if rc != 0 { return 0 }
+    return h
+}
+
+pub func reg_open_key(root: string, path: string, mode: string) -> int {
+    m := w32_lower(w32_trim(mode))
+    if m == "write" or m == "w" or m == "rw" or m == "all" {
+        return w32_reg_open(root, path, KEY_ALL_ACCESS)
+    }
+    return w32_reg_open(root, path, KEY_READ)
+}
+
+pub func reg_close_key(key: int) -> bool {
+    if not w32_init() or key == 0 or g_fn_RegCloseKey == 0 { return false }
+    pfn := g_fn_RegCloseKey
+    return pfn(key) == 0
+}
+
+pub func reg_read_value(key: int, name: string) -> string {
+    if not w32_init() or key == 0 or g_fn_RegQueryValueExA == 0 { return "" }
+    dataBuf := mem.alloc(65536)
+    mem.zero(dataBuf, 65536)
+    sizeBuf := mem.alloc(4)
+    mem.write_u32(sizeBuf, 65536, 0)
+    typeBuf := mem.alloc(4)
+    mem.write_u32(typeBuf, 0, 0)
+
+    cp := w32_cstr(name)
+    pfn := g_fn_RegQueryValueExA
+    rc := pfn(key, cp, 0, typeBuf, dataBuf, sizeBuf)
+    mem.free(cp)
+    if rc != 0 {
+        mem.free(dataBuf)
+        mem.free(sizeBuf)
+        mem.free(typeBuf)
+        return ""
+    }
+
+    vtype := mem.read_u32(typeBuf, 0)
+    n := mem.read_u32(sizeBuf, 0)
+    result := ""
+    if vtype == REG_SZ or vtype == REG_EXPAND_SZ {
+        result = w32_buf_str(dataBuf, n)
+    } elif vtype == REG_DWORD {
+        // json numbers are not printable/convertible yet, so numeric values
+        // are returned as decimal strings.
+        result = string(mem.read_u32(dataBuf, 0))
+    } elif vtype == REG_QWORD {
+        result = string(mem.read_u64(dataBuf, 0))
+    } elif vtype == REG_BINARY {
+        result = w32_hex(dataBuf, n)
+    } elif vtype == REG_MULTI_SZ {
+        s := w32_buf_str(dataBuf, n)
+        result = s
+    } else {
+        result = w32_buf_str(dataBuf, n)
+    }
+
+    mem.free(dataBuf)
+    mem.free(sizeBuf)
+    mem.free(typeBuf)
+    return result
+}
+
+func w32_reg_write_raw(key: int, name: string, vtype: int, dataPtr: int, size: int) -> bool {
+    if not w32_init() or key == 0 or g_fn_RegSetValueExA == 0 { return false }
+    cpName := w32_cstr(name)
+    pfn := g_fn_RegSetValueExA
+    rc := pfn(key, cpName, 0, vtype, dataPtr, size)
+    mem.free(cpName)
+    return rc == 0
+}
+
+func w32_reg_write_str(key: int, name: string, value: string, kind: string) -> bool {
+    k := w32_lower(w32_trim(kind))
+    vtype := REG_SZ
+    if k == "expand_sz" or k == "expand" { vtype = REG_EXPAND_SZ }
+    if k == "binary" { vtype = REG_BINARY }
+    cpData := w32_cstr(value)
+    size := string.length(value) + 1
+    if vtype == REG_BINARY { size = string.length(value) / 2 }
+    ok := w32_reg_write_raw(key, name, vtype, cpData, size)
+    mem.free(cpData)
+    return ok
+}
+
+func w32_reg_write_int(key: int, name: string, value: int, kind: string) -> bool {
+    k := w32_lower(w32_trim(kind))
+    vtype := REG_DWORD
+    size := 4
+    if k == "qword" or k == "qword64" {
+        vtype = REG_QWORD
+        size = 8
+    }
+    cpData := mem.alloc(8)
+    mem.write_u64(cpData, value, 0)
+    ok := w32_reg_write_raw(key, name, vtype, cpData, size)
+    mem.free(cpData)
+    return ok
+}
+
+pub func reg_write_value(key: int, name: string, value: string, kind: string) -> bool {
+    return w32_reg_write_str(key, name, value, kind)
+}
+
+pub func reg_write_int(key: int, name: string, value: int, kind: string) -> bool {
+    return w32_reg_write_int(key, name, value, kind)
+}
+
+pub func reg_enum_keys(key: int) -> list[string] {
+    out: list[string] = []
+    if not w32_init() or key == 0 or g_fn_RegEnumKeyExA == 0 { return out }
+    nameBuf := mem.alloc(512)
+    lenBuf := mem.alloc(4)
+    idx := 0
+    loop {
+        mem.zero(nameBuf, 512)
+        mem.write_u32(lenBuf, 0, 511)
+        pfn := g_fn_RegEnumKeyExA
+        rc := pfn(key, idx, nameBuf, lenBuf, 0, 0, 0, 0)
+        if rc != 0 { break }
+        n := mem.read_u32(lenBuf, 0)
+        out = push(out, w32_buf_str(nameBuf, n))
+        idx = idx + 1
+        if idx > 65535 { break }
+    }
+    mem.free(nameBuf)
+    mem.free(lenBuf)
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Windows version / edition
+// ---------------------------------------------------------------------------
+
+func w32_nt_current_version() -> int {
+    if not w32_init() { return 0 }
+    return reg_open_key("HKLM", "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "")
+}
+
+pub func edition() -> string {
+    hKey := w32_nt_current_version()
+    if hKey == 0 { return "" }
+    name := string(reg_read_value(hKey, "ProductName"))
+    ver := string(reg_read_value(hKey, "DisplayVersion"))
+    _ := reg_close_key(hKey)
+    if name == "" { return ver }
+    if ver == "" { return name }
+    return name + " " + ver
+}
+
+pub func version_info() -> map[string, json] {
+    // Pre-size the map: dynamic map stores do not grow the bucket array yet.
+    out: map[string, json] = {"product_name": "", "display_version": "", "edition_id": "", "major": "", "minor": "", "build": ""}
+    if not w32_init() { return out }
+
+    major := 0
+    minor := 0
+    build := 0
+    if g_fn_GetVersionExA != 0 {
+        // OSVERSIONINFOA: dwOSVersionInfoSize, major, minor, build, platform, szCSDVersion[128]
+        verBuf := mem.alloc(148)
+        mem.zero(verBuf, 148)
+        mem.write_u32(verBuf, 148, 0)
+        pfn := g_fn_GetVersionExA
+        if pfn(verBuf) != 0 {
+            major = mem.read_u32(verBuf, 4)
+            minor = mem.read_u32(verBuf, 8)
+            build = mem.read_u32(verBuf, 12)
+        }
+        mem.free(verBuf)
+    }
+
+    hKey := w32_nt_current_version()
+    product := ""
+    display := ""
+    editionId := ""
+    if hKey != 0 {
+        product = string(reg_read_value(hKey, "ProductName"))
+        display = string(reg_read_value(hKey, "DisplayVersion"))
+        editionId = string(reg_read_value(hKey, "EditionID"))
+        // GetVersionExA reports stale values without an app manifest, so the
+        // registry is the authoritative source for the build number.
+        bnum := string(reg_read_value(hKey, "CurrentBuildNumber"))
+        if bnum != "" { build = int(bnum) }
+        maj := int(reg_read_value(hKey, "CurrentMajorVersionNumber"))
+        minr := int(reg_read_value(hKey, "CurrentMinorVersionNumber"))
+        if maj > 0 { major = maj }
+        if minr > 0 { minor = minr }
+        _ := reg_close_key(hKey)
+    }
+
+    out["product_name"] = product
+    out["display_version"] = display
+    out["edition_id"] = editionId
+    out["major"] = string(major)
+    out["minor"] = string(minor)
+    out["build"] = string(build)
+    return out
+}
+
+pub func license_status() -> map[string, json] {
+    out: map[string, json] = {"status": "", "product_id": "", "edition_id": ""}
+    if not w32_init() { return out }
+    hKey := w32_nt_current_version()
+    if hKey == 0 {
+        out["status"] = "unknown"
+        return out
+    }
+    productId := string(reg_read_value(hKey, "ProductId"))
+    editionId := string(reg_read_value(hKey, "EditionID"))
+    _ := reg_close_key(hKey)
+    status := "unknown"
+    if productId != "" { status = "activated_or_unknown" }
+    out["status"] = status
+    out["product_id"] = productId
+    out["edition_id"] = editionId
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Services
+// ---------------------------------------------------------------------------
+
+func w32_service_state_name(state: int) -> string {
+    if state == 1 { return "stopped" }
+    if state == 2 { return "start_pending" }
+    if state == 3 { return "stop_pending" }
+    if state == 4 { return "running" }
+    if state == 5 { return "continue_pending" }
+    if state == 6 { return "pause_pending" }
+    if state == 7 { return "paused" }
+    return "unknown"
+}
+
+func w32_enum_services() -> list[map[string, json]] {
+    out: list[map[string, json]] = []
+    if not w32_init() or g_fn_OpenSCManagerA == 0 or g_fn_EnumServicesStatusA == 0 {
+        return out
+    }
+    pOpen := g_fn_OpenSCManagerA
+    hSCM := pOpen(0, 0, SC_MANAGER_ENUMERATE_SERVICE)
+    if hSCM == 0 { return out }
+
+    cap := 262144
+    stats := mem.alloc(cap)
+    needed := mem.alloc(4)
+    returned := mem.alloc(4)
+    resume := mem.alloc(4)
+    mem.write_u32(needed, 0, 0)
+    mem.write_u32(returned, 0, 0)
+    mem.write_u32(resume, 0, 0)
+
+    pEnum := g_fn_EnumServicesStatusA
+    rc := pEnum(hSCM, SERVICE_WIN32, SERVICE_STATE_ALL, stats, cap, needed, returned, resume)
+    if rc == 0 and mem.read_u32(needed, 0) > 0 {
+        want := mem.read_u32(needed, 0) + 4096
+        mem.free(stats)
+        cap = want
+        stats = mem.alloc(cap)
+        mem.write_u32(returned, 0, 0)
+        mem.write_u32(resume, 0, 0)
+        rc = pEnum(hSCM, SERVICE_WIN32, SERVICE_STATE_ALL, stats, cap, needed, returned, resume)
+    }
+
+    count := mem.read_u32(returned, 0)
+    for i in 0..count {
+        base := i * ENUM_SERVICE_STATUS_SIZE
+        namePtr := mem.read_u64(stats, base)
+        displayPtr := mem.read_u64(stats, base + 8)
+        state := mem.read_u32(stats, base + 20)
+        entry: map[string, json] = {"name": "", "display_name": "", "state": ""}
+        entry["name"] = w32_ptr_str(namePtr, 256)
+        entry["display_name"] = w32_ptr_str(displayPtr, 512)
+        entry["state"] = w32_service_state_name(state)
+        out = push(out, entry)
+    }
+
+    mem.free(stats)
+    mem.free(needed)
+    mem.free(returned)
+    mem.free(resume)
+    if g_fn_CloseServiceHandle != 0 {
+        pClose := g_fn_CloseServiceHandle
+        pClose(hSCM)
+    }
+    return out
+}
+
+pub func service_list() -> list[map[string, json]] {
+    return w32_enum_services()
+}
+
+pub func service_info(name: string) -> map[string, json] {
+    entry: map[string, json] = {"name": "", "state": ""}
+    services := w32_enum_services()
+    target := w32_lower(name)
+    for s in services {
+        if w32_lower(string(s["name"])) == target {
+            return s
+        }
+    }
+    entry["name"] = name
+    entry["state"] = "not_found"
+    return entry
+}
+
+func w32_open_service(name: string) -> int {
+    if not w32_init() or g_fn_OpenSCManagerA == 0 or g_fn_OpenServiceA == 0 { return 0 }
+    pOpenSCM := g_fn_OpenSCManagerA
+    hSCM := pOpenSCM(0, 0, SC_MANAGER_CONNECT)
+    if hSCM == 0 { return 0 }
+    cp := w32_cstr(name)
+    pOpen := g_fn_OpenServiceA
+    hSvc := pOpen(hSCM, cp, SERVICE_START + SERVICE_STOP + SERVICE_QUERY_STATUS)
+    mem.free(cp)
+    if g_fn_CloseServiceHandle != 0 {
+        pClose := g_fn_CloseServiceHandle
+        pClose(hSCM)
+    }
+    return hSvc
+}
+
+func w32_close_service(h: int) {
+    if h != 0 and g_fn_CloseServiceHandle != 0 {
+        pClose := g_fn_CloseServiceHandle
+        pClose(h)
+    }
+}
+
+pub func service_start(name: string) -> bool {
+    hSvc := w32_open_service(name)
+    if hSvc == 0 or g_fn_StartServiceA == 0 { return false }
+    pfn := g_fn_StartServiceA
+    rc := pfn(hSvc, 0, 0)
+    w32_close_service(hSvc)
+    return rc != 0
+}
+
+pub func service_stop(name: string) -> bool {
+    hSvc := w32_open_service(name)
+    if hSvc == 0 or g_fn_ControlService == 0 { return false }
+    statusBuf := mem.alloc(32)
+    mem.zero(statusBuf, 32)
+    pfn := g_fn_ControlService
+    rc := pfn(hSvc, SERVICE_CONTROL_STOP, statusBuf)
+    mem.free(statusBuf)
+    w32_close_service(hSvc)
+    return rc != 0
+}
+
+// ---------------------------------------------------------------------------
+// WMI (through PowerShell's CIM bridge)
+// ---------------------------------------------------------------------------
+
+func w32_ps_quote(s: string) -> string {
+    // Escape single quotes so the WQL can live inside a PowerShell
+    // single-quoted string, which keeps the command line free of nested
+    // double quotes.
+    out := ""
+    for i in 0..string.length(s) {
+        c := s[i]
+        out = out + string.from_code_point(c)
+        if c == 39 { out = out + "'" }
+    }
+    return out
+}
+
+// Each WMI row is returned as its compact JSON text (a JSON string value),
+// so callers can feed it to json.query/json.parse without this module
+// depending on a json shared library.
+func w32_wmi_rows(wql: string) -> list[json] {
+    out: list[json] = []
+    if not w32_init() { return out }
+    q := string.from_code_point(34)
+    props := "$_.PSObject.Properties | Where-Object { $_.Name -notlike 'Cim*' -and $_.Name -ne 'PSComputerName' -and $_.Value -ne $null }"
+    script := "Get-CimInstance -Query '" + w32_ps_quote(wql) + "' | ForEach-Object { $o = @{}; " + props + " | ForEach-Object { $o[$_.Name] = $_.Value }; $o | ConvertTo-Json -Compress }"
+    cmd := "powershell -NoProfile -NonInteractive -Command " + q + script + q
+    raw := w32_run_capture(cmd)
+    for line in w32_split_lines(raw) {
+        if line == "" { continue }
+        out = push(out, line)
+    }
+    return out
+}
+
+pub func wmi_query(wql: string) -> list[json] {
+    return w32_wmi_rows(wql)
+}
+
+pub func wmi_get_class(cls: string) -> list[json] {
+    return w32_wmi_rows("SELECT * FROM " + cls)
+}
+
