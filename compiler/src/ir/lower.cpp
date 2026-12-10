@@ -6189,6 +6189,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                 } else {
                     ctx.lowerFunctionBody(irFn, s->params, s->body->statements, false);
                 }
+                s->body.reset();
                 ctx.currentReturnsJson = savedRetJson;
                 ctx.currentModule.clear();
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
@@ -6212,6 +6213,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                         } else {
                             ctx.lowerFunctionBody(irFn, m->func->params, m->func->body->statements, true);
                         }
+                        m->func->body.reset();
                         ctx.currentReturnsJson = savedRetJson;
                     }
                 }
