@@ -160,6 +160,48 @@ Token Lexer::nextToken() {
         atLineStart_ = true;
         return tok;
 
+    case '#': {
+        // Preprocessor-style include directive: `#include <std.io>` (or
+        // `#include "std.io"`).  The whole directive becomes one Include
+        // token whose literal is the module path.
+        readChar(); // consume '#'
+        std::string_view directive = readIdentifier();
+        if (directive != "include") {
+            tok = make(Kind::Illegal, "#", line, col);
+            break;
+        }
+        skipWhitespace();
+        std::string path;
+        if (ch_ == '<') {
+            readChar();
+            while (ch_ != '>' && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
+                path.push_back(ch_);
+                readChar();
+            }
+            if (ch_ == '>') readChar();
+        } else if (ch_ == '"' || ch_ == '\'') {
+            const char quote = ch_;
+            readChar();
+            while (ch_ != quote && ch_ != '\n' && ch_ != '\r' && ch_ != 0) {
+                path.push_back(ch_);
+                readChar();
+            }
+            if (ch_ == quote) readChar();
+        } else {
+            tok = make(Kind::Illegal, "#include", line, col);
+            break;
+        }
+        const std::size_t first = path.find_first_not_of(" \t");
+        const std::size_t last = path.find_last_not_of(" \t");
+        if (first == std::string::npos) {
+            path.clear();
+        } else {
+            path = path.substr(first, last - first + 1);
+        }
+        tok = make(Kind::Include, poolString(std::move(path)), line, col);
+        break;
+    }
+
     case '=':
         if (peekChar() == '=') {
             if (peekCharN(2) == '=') {
@@ -284,6 +326,10 @@ Token Lexer::nextToken() {
             tok = make(Kind::StreamAsync, "&>>", line, col);
             readChar();
             readChar();
+            readChar();
+        } else if (pendingIllegalAmp_) {
+            pendingIllegalAmp_ = false;
+            tok = make(Kind::Illegal, view_.substr(pos_, 1), line, col);
             readChar();
         } else if (peekChar() == '&') {
             pendingIllegalAmp_ = true;
