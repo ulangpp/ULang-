@@ -18,6 +18,7 @@
 /bin/
 /compiler/build/
 /compiler/build_bin/
+/build/
 *.exe
 *.exe~
 *.dll

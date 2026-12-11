@@ -6,6 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const STDLIB = require('./stdlib_data.json');
+const { SEMANTIC_LEGEND, getDocumentIndex, dropDocumentIndex } = require('./scope_index');
+const { createVarColorizer } = require('./var_colors');
 
 const KEYWORDS = [
   { name: 'func', doc: 'Declare a function or destructor (`func ~Type(self: Type)`).' },
@@ -294,6 +296,14 @@ function parseDocumentInfo(doc) {
       });
       continue;
     }
+    // #include
+    const incMatch = /^\s*#include\s*<([A-Za-z_][A-Za-z0-9_.]*)>/.exec(line);
+    if (incMatch) {
+      const modPath = incMatch[1];
+      const parts = modPath.split('.').filter(Boolean);
+      imports.set(parts[parts.length - 1] || modPath, { modulePath: modPath, line: i });
+      continue;
+    }
 
     // struct / class / enum / interface / trait
     const typeMatch = /^\s*(?:pub\s+)?(struct|class|enum|interface|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
@@ -437,6 +447,13 @@ function registerProviders(context) {
     vscode.languages.registerDefinitionProvider('ulang', {
       provideDefinition(doc, position) {
         const lineText = doc.lineAt(position.line).text;
+        const incLine = /^\s*#include\s*<([A-Za-z_][A-Za-z0-9_.]*)>/.exec(lineText);
+        if (incLine) {
+          const target = resolveModuleFile(incLine[1], doc.uri.fsPath);
+          if (target) {
+            return new vscode.Location(vscode.Uri.file(target), new vscode.Position(0, 0));
+          }
+        }
 
         // Jump from `use std.foo` or `use "./foo.upp"`
         const useLine = /^\s*(?:use|import)\s+([A-Za-z_][A-Za-z0-9_.]*|"[^"]+")/.exec(lineText);
@@ -450,12 +467,18 @@ function registerProviders(context) {
         const wordRange = doc.getWordRangeAtPosition(position, /~?[A-Za-z_][A-Za-z0-9_]*/);
         if (!wordRange) return null;
         const word = doc.getText(wordRange);
-        const { symbols, imports } = parseDocumentInfo(doc);
+        const { imports } = parseDocumentInfo(doc);
+        const idx = getDocumentIndex(doc);
+        const offset = doc.offsetAt(position);
 
         // Check `mod.member`
         const prefix = lineText.slice(0, wordRange.start.character);
         const dotMatch = /([A-Za-z_][A-Za-z0-9_]*)\.$/.exec(prefix);
         if (dotMatch) {
+          const memberSym = idx.resolveMember(dotMatch[1], word, offset);
+          if (memberSym) {
+            return new vscode.Location(doc.uri, memberSym.selectionRange.start);
+          }
           const modAlias = dotMatch[1];
           const imp = imports.get(modAlias);
           if (imp) {
@@ -477,7 +500,7 @@ function registerProviders(context) {
           }
         }
 
-        const local = symbols.find(s => s.name === word);
+        const local = idx.resolve(word, offset);
         if (local) {
           return new vscode.Location(doc.uri, local.selectionRange.start);
         }
@@ -513,8 +536,11 @@ function registerProviders(context) {
         }
 
         // Local symbol hover
-        const { symbols } = parseDocumentInfo(doc);
-        const sym = symbols.find(s => s.name === word);
+        const idx = getDocumentIndex(doc);
+        const offset = doc.offsetAt(position);
+        const sym = dotMatch
+          ? idx.resolveMember(dotMatch[1], word, offset)
+          : idx.resolve(word, offset);
         if (sym) {
           const md = new vscode.MarkdownString();
           md.appendCodeblock(sym.signature, 'ulang');
@@ -551,7 +577,8 @@ function registerProviders(context) {
           const linePrefix = doc.lineAt(position).text.slice(0, position.character);
 
           // `use std.`
-          if (/^\s*(?:use|import)\s+std\.[A-Za-z0-9_]*$/.test(linePrefix)) {
+          if (
+  /^\s*(?:use|import)\s+std\.[A-Za-z0-9_]*$/.test(linePrefix) || /^\s*#include\s*<std\.[A-Za-z0-9_]*$/.test(linePrefix)) {
             return Object.keys(STDLIB.modules).sort().map(modName => {
               const item = new vscode.CompletionItem(modName, vscode.CompletionItemKind.Module);
               item.detail = `std.${modName}`;
@@ -576,17 +603,18 @@ function registerProviders(context) {
           }
 
           const items = [];
-          const { symbols, imports } = parseDocumentInfo(doc);
+          const { imports } = parseDocumentInfo(doc);
+          const visible = getDocumentIndex(doc).visibleSymbols(doc.offsetAt(position));
 
-          for (const s of symbols) {
+          for (const s of visible) {
             const itemKind =
-              s.kind === vscode.SymbolKind.Function || s.kind === vscode.SymbolKind.Method
+              s.semanticType === 'function'
                 ? vscode.CompletionItemKind.Function
-                : s.kind === vscode.SymbolKind.Constant
+                : s.semanticType === 'type'
+                ? vscode.CompletionItemKind.Struct
+                : s.readonly
                 ? vscode.CompletionItemKind.Constant
-                : s.kind === vscode.SymbolKind.Variable
-                ? vscode.CompletionItemKind.Variable
-                : vscode.CompletionItemKind.Struct;
+                : vscode.CompletionItemKind.Variable;
             const item = new vscode.CompletionItem(s.name, itemKind);
             item.detail = s.signature;
             items.push(item);
@@ -682,6 +710,71 @@ function registerProviders(context) {
       '(',
       ','
     )
+  );
+    context.subscriptions.push(
+    vscode.languages.registerDocumentHighlightProvider('ulang', {
+      provideDocumentHighlights(doc, position) {
+        const wordRange = doc.getWordRangeAtPosition(position, /~?[A-Za-z_][A-Za-z0-9_]*/);
+        if (!wordRange) return [];
+        const prefix = doc.lineAt(position.line).text.slice(0, wordRange.start.character);
+        if (/\.$/.test(prefix)) return [];
+
+        const idx = getDocumentIndex(doc);
+        const sym = idx.resolve(doc.getText(wordRange), doc.offsetAt(position));
+        if (!sym) return [];
+
+        return idx.findReferences(sym).map(r =>
+          new vscode.DocumentHighlight(
+            r,
+            r.isEqual(sym.selectionRange)
+              ? vscode.DocumentHighlightKind.Write
+              : vscode.DocumentHighlightKind.Read
+          )
+        );
+      }
+    }),
+
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      'ulang',
+      {
+        provideDocumentSemanticTokens(doc) {
+          const idx = getDocumentIndex(doc);
+          const builder = new vscode.SemanticTokensBuilder(SEMANTIC_LEGEND);
+          const seen = new Set();
+
+          for (const sym of idx.symbols) {
+            for (const r of idx.findReferences(sym)) {
+              const key = `${r.start.line}:${r.start.character}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+
+              const mods = [];
+              if (r.isEqual(sym.selectionRange)) mods.push('declaration');
+              if (sym.readonly) mods.push('readonly');
+              builder.push(r, sym.semanticType, mods);
+            }
+          }
+          return builder.build();
+        }
+      },
+      SEMANTIC_LEGEND
+    ),
+
+    vscode.languages.registerRenameProvider('ulang', {
+      provideRenameEdits(doc, position, newName) {
+        const wordRange = doc.getWordRangeAtPosition(position, /[A-Za-z_][A-Za-z0-9_]*/);
+        if (!wordRange) return null;
+        const idx = getDocumentIndex(doc);
+        const sym = idx.resolve(doc.getText(wordRange), doc.offsetAt(position));
+        if (!sym || sym.semanticType === 'property') return null;
+
+        const edit = new vscode.WorkspaceEdit();
+        for (const r of idx.findReferences(sym)) {
+          edit.replace(doc.uri, r, newName);
+        }
+        return edit;
+      }
+    })
   );
 }
 
@@ -862,6 +955,7 @@ function activate(context) {
 
   registerProviders(context);
   registerCommands(context);
+  createVarColorizer(context);
 
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument(doc => {
@@ -888,6 +982,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidCloseTextDocument(doc => {
       diagnosticCollection.delete(doc.uri);
+      dropDocumentIndex(doc);
     })
   );
 

@@ -203,6 +203,13 @@
           ],
           "description": "Default target passed to `ulang++ build`."
         },
+        "ulangpp.variableColorStep": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Per-channel RGB offset (0-30) for subtle variable tinting."
+        },
         "ulangpp.showStatusBar": {
           "type": "boolean",
           "default": true,
