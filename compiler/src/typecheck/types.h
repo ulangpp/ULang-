@@ -194,9 +194,18 @@ public:
     std::string toString() const override { return "module " + name; }
 };
 
+// Raw function pointer type for FFI (dlsym results)
+class FuncPtrType : public Type {
+public:
+    std::string toString() const override { return "fnptr"; }
+};
+
 // Builtin error & FileHandle types
 std::shared_ptr<StructType> getErrorType();
 std::shared_ptr<StructType> getFileHandleType();
+
+// Singleton for raw function pointer type
+TypePtr getFuncPtr();
 
 // Type utilities
 TypePtr newUnion(const std::vector<TypePtr>& ts);

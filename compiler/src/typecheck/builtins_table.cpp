@@ -968,7 +968,7 @@ const std::unordered_map<std::string, std::string>& getGlobalSigs() {
         {"__native_chdir", "(string)->int"},
         {"__native_dlclose", "(int)->bool"},
         {"__native_dlopen", "(string)->int"},
-        {"__native_dlsym", "(int,string)->int"},
+        {"__native_dlsym", "(int,string)->fnptr"},
         {"__native_mmap", "(int,int)->int"},
         {"__native_munmap", "(int,int)->bool"},
         {"__native_sleep_ms", "(int)->int"},

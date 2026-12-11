@@ -17,37 +17,37 @@ g_fs_is_linux := 0
 g_fs_lib := 0
 
 // Windows handles
-g_fn_GetFileAttributesA := 0
-g_fn_FindFirstFileA := 0
-g_fn_FindNextFileA := 0
-g_fn_FindClose := 0
-g_fn_CreateDirectoryA := 0
-g_fn_RemoveDirectoryA := 0
-g_fn_DeleteFileA := 0
-g_fn_CopyFileA := 0
-g_fn_MoveFileExA := 0
-g_fn_GetFullPathNameA := 0
-g_fn_GetStdHandle := 0
-g_fn_ReadFile := 0
-g_fn_CreateFileA := 0
-g_fn_GetFileSizeEx := 0
-g_fn_CloseHandle := 0
+g_fn_GetFileAttributesA: fnptr = null
+g_fn_FindFirstFileA: fnptr = null
+g_fn_FindNextFileA: fnptr = null
+g_fn_FindClose: fnptr = null
+g_fn_CreateDirectoryA: fnptr = null
+g_fn_RemoveDirectoryA: fnptr = null
+g_fn_DeleteFileA: fnptr = null
+g_fn_CopyFileA: fnptr = null
+g_fn_MoveFileExA: fnptr = null
+g_fn_GetFullPathNameA: fnptr = null
+g_fn_GetStdHandle: fnptr = null
+g_fn_ReadFile: fnptr = null
+g_fn_CreateFileA: fnptr = null
+g_fn_GetFileSizeEx: fnptr = null
+g_fn_CloseHandle: fnptr = null
 
 // Linux libc handles
-g_fn_access := 0
-g_fn_opendir := 0
-g_fn_readdir := 0
-g_fn_closedir := 0
-g_fn_lc_mkdir := 0
-g_fn_lc_rmdir := 0
-g_fn_lc_unlink := 0
-g_fn_lc_rename := 0
-g_fn_realpath := 0
-g_fn_lc_open := 0
-g_fn_lc_read := 0
-g_fn_lc_write := 0
-g_fn_lc_lseek := 0
-g_fn_lc_close := 0
+g_fn_access: fnptr = null
+g_fn_opendir: fnptr = null
+g_fn_readdir: fnptr = null
+g_fn_closedir: fnptr = null
+g_fn_lc_mkdir: fnptr = null
+g_fn_lc_rmdir: fnptr = null
+g_fn_lc_unlink: fnptr = null
+g_fn_lc_rename: fnptr = null
+g_fn_realpath: fnptr = null
+g_fn_lc_open: fnptr = null
+g_fn_lc_read: fnptr = null
+g_fn_lc_write: fnptr = null
+g_fn_lc_lseek: fnptr = null
+g_fn_lc_close: fnptr = null
 
 func fs_cstr(s: string) -> int {
     n := string.length(s)

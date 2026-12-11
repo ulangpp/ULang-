@@ -1753,8 +1753,9 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
                  "check argument count and types");
         return (!ov->sigs.empty() && ov->sigs[0]->ret) ? ov->sigs[0]->ret : getInvalid();
     }
-    if (calleeT == getInt()) {
-        // Raw function pointer / JIT code address call (Op::CallPtr -> I64)
+    if (auto fp = std::dynamic_pointer_cast<FuncPtrType>(calleeT)) {
+        // Raw FFI function pointer call (from __native_dlsym)
+        (void)fp;
         return getInt();
     }
     if (isEscapeHatch(calleeT)) return getJSON();

@@ -24,6 +24,8 @@ TypePtr getAny() { static auto t = std::make_shared<Basic>("any"); return t; }
 TypePtr getNever() { static auto t = std::make_shared<Basic>("never"); return t; }
 TypePtr getInvalid() { static auto t = std::make_shared<Basic>("<invalid>"); return t; }
 
+TypePtr getFuncPtr() { static auto t = std::make_shared<FuncPtrType>(); return t; }
+
 std::shared_ptr<StructType> getErrorType() {
     static auto err = [] {
         auto s = std::make_shared<StructType>();
@@ -338,6 +340,8 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
     }
     if (dst == getJSON()) return true;
     if (dst == getInt() && std::dynamic_pointer_cast<FuncType>(src)) return true;
+    if (dst == getInt() && std::dynamic_pointer_cast<FuncPtrType>(src)) return true;
+    if (dst == getFuncPtr() && src == getNull()) return true;
 
     if (auto su = std::dynamic_pointer_cast<UnionType>(src)) {
         for (const auto& m : su->types) {
@@ -478,6 +482,7 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
     if (s == "never") return getNever();
     if (s == "error") return getErrorType();
     if (s == "FileHandle") return getFileHandleType();
+    if (s == "fnptr") return getFuncPtr();
 
     if (localTypes) {
         auto it = localTypes->find(s);

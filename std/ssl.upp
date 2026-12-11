@@ -15,25 +15,25 @@ struct SSLContext {
 }
 
 g_crypt32 := 0
-g_fn_CertOpenSystemStoreA := 0
-g_fn_CertEnumCertificatesInStore := 0
-g_fn_CertFreeCertificateContext := 0
-g_fn_CertCloseStore := 0
+g_fn_CertOpenSystemStoreA: fnptr = null
+g_fn_CertEnumCertificatesInStore: fnptr = null
+g_fn_CertFreeCertificateContext: fnptr = null
+g_fn_CertCloseStore: fnptr = null
 
 g_ssl_lib := 0
-g_fn_TLS_client_method := 0
-g_fn_SSL_CTX_new := 0
-g_fn_SSL_CTX_free := 0
-g_fn_SSL_CTX_set_default_verify_paths := 0
-g_fn_SSL_CTX_set_verify := 0
-g_fn_SSL_new := 0
-g_fn_SSL_set_fd := 0
-g_fn_SSL_set1_host := 0
-g_fn_SSL_connect := 0
-g_fn_SSL_write := 0
-g_fn_SSL_read := 0
-g_fn_SSL_shutdown := 0
-g_fn_SSL_free := 0
+g_fn_TLS_client_method: fnptr = null
+g_fn_SSL_CTX_new: fnptr = null
+g_fn_SSL_CTX_free: fnptr = null
+g_fn_SSL_CTX_set_default_verify_paths: fnptr = null
+g_fn_SSL_CTX_set_verify: fnptr = null
+g_fn_SSL_new: fnptr = null
+g_fn_SSL_set_fd: fnptr = null
+g_fn_SSL_set1_host: fnptr = null
+g_fn_SSL_connect: fnptr = null
+g_fn_SSL_write: fnptr = null
+g_fn_SSL_read: fnptr = null
+g_fn_SSL_shutdown: fnptr = null
+g_fn_SSL_free: fnptr = null
 
 func ssl_cstr(s: string) -> int {
     n := string.length(s)

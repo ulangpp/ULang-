@@ -47,30 +47,30 @@ g_w32_ok := 0
 g_k32 := 0
 g_adv := 0
 
-g_fn_RegOpenKeyExA := 0
-g_fn_RegCreateKeyExA := 0
-g_fn_RegCloseKey := 0
-g_fn_RegQueryValueExA := 0
-g_fn_RegSetValueExA := 0
-g_fn_RegEnumKeyExA := 0
+g_fn_RegOpenKeyExA: fnptr = null
+g_fn_RegCreateKeyExA: fnptr = null
+g_fn_RegCloseKey: fnptr = null
+g_fn_RegQueryValueExA: fnptr = null
+g_fn_RegSetValueExA: fnptr = null
+g_fn_RegEnumKeyExA: fnptr = null
 
-g_fn_OpenSCManagerA := 0
-g_fn_OpenServiceA := 0
-g_fn_CloseServiceHandle := 0
-g_fn_EnumServicesStatusA := 0
-g_fn_StartServiceA := 0
-g_fn_ControlService := 0
+g_fn_OpenSCManagerA: fnptr = null
+g_fn_OpenServiceA: fnptr = null
+g_fn_CloseServiceHandle: fnptr = null
+g_fn_EnumServicesStatusA: fnptr = null
+g_fn_StartServiceA: fnptr = null
+g_fn_ControlService: fnptr = null
 
-g_fn_GetVersionExA := 0
+g_fn_GetVersionExA: fnptr = null
 
 // Process capture helpers (lazily resolved from kernel32).
-g_fn_CreatePipe := 0
-g_fn_SetHandleInformation := 0
-g_fn_CreateProcessA := 0
-g_fn_ReadFile := 0
-g_fn_WaitForSingleObject := 0
-g_fn_GetExitCodeProcess := 0
-g_fn_CloseHandle := 0
+g_fn_CreatePipe: fnptr = null
+g_fn_SetHandleInformation: fnptr = null
+g_fn_CreateProcessA: fnptr = null
+g_fn_ReadFile: fnptr = null
+g_fn_WaitForSingleObject: fnptr = null
+g_fn_GetExitCodeProcess: fnptr = null
+g_fn_CloseHandle: fnptr = null
 
 func w32_trim(s: string) -> string {
     n := string.length(s)

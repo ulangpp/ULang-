@@ -30,36 +30,36 @@ g_th_lib := 0
 g_pt_lib := 0
 
 // Windows handles
-g_fn_GetCurrentThreadId := 0
-g_fn_CreateThread := 0
-g_fn_WaitForSingleObject := 0
-g_fn_GetExitCodeThread := 0
-g_fn_CloseHandle := 0
-g_fn_SwitchToThread := 0
-g_fn_InitCS := 0
-g_fn_EnterCS := 0
-g_fn_TryEnterCS := 0
-g_fn_LeaveCS := 0
-g_fn_DeleteCS := 0
-g_fn_CreateEventA := 0
-g_fn_SetEvent := 0
-g_fn_ResetEvent := 0
+g_fn_GetCurrentThreadId: fnptr = null
+g_fn_CreateThread: fnptr = null
+g_fn_WaitForSingleObject: fnptr = null
+g_fn_GetExitCodeThread: fnptr = null
+g_fn_CloseHandle: fnptr = null
+g_fn_SwitchToThread: fnptr = null
+g_fn_InitCS: fnptr = null
+g_fn_EnterCS: fnptr = null
+g_fn_TryEnterCS: fnptr = null
+g_fn_LeaveCS: fnptr = null
+g_fn_DeleteCS: fnptr = null
+g_fn_CreateEventA: fnptr = null
+g_fn_SetEvent: fnptr = null
+g_fn_ResetEvent: fnptr = null
 
 // Linux pthread handles
-g_fn_pthread_self := 0
-g_fn_pthread_create := 0
-g_fn_pthread_join := 0
-g_fn_pthread_tryjoin_np := 0
-g_fn_sched_yield := 0
-g_fn_pt_mutex_init := 0
-g_fn_pt_mutex_lock := 0
-g_fn_pt_mutex_trylock := 0
-g_fn_pt_mutex_unlock := 0
-g_fn_pt_mutex_destroy := 0
-g_fn_pt_cond_init := 0
-g_fn_pt_cond_wait := 0
-g_fn_pt_cond_broadcast := 0
-g_fn_pt_cond_destroy := 0
+g_fn_pthread_self: fnptr = null
+g_fn_pthread_create: fnptr = null
+g_fn_pthread_join: fnptr = null
+g_fn_pthread_tryjoin_np: fnptr = null
+g_fn_sched_yield: fnptr = null
+g_fn_pt_mutex_init: fnptr = null
+g_fn_pt_mutex_lock: fnptr = null
+g_fn_pt_mutex_trylock: fnptr = null
+g_fn_pt_mutex_unlock: fnptr = null
+g_fn_pt_mutex_destroy: fnptr = null
+g_fn_pt_cond_init: fnptr = null
+g_fn_pt_cond_wait: fnptr = null
+g_fn_pt_cond_broadcast: fnptr = null
+g_fn_pt_cond_destroy: fnptr = null
 
 func th_ensure_init() -> bool {
     if g_th_inited == 1 {

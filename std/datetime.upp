@@ -21,9 +21,9 @@ struct DateTime {
 g_dt_inited := 0
 g_dt_is_linux := 0
 g_dt_lib := 0
-g_fn_GetSystemTime := 0
-g_fn_GetLocalTime := 0
-g_fn_localtime_r := 0
+g_fn_GetSystemTime: fnptr = null
+g_fn_GetLocalTime: fnptr = null
+g_fn_localtime_r: fnptr = null
 
 func dt_ensure_init() -> bool {
     if g_dt_inited == 1 { return g_dt_lib != 0 }

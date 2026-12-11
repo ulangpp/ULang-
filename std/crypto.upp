@@ -319,11 +319,11 @@ pub func sha256(msg: string) -> string {
 g_bc_inited := 0
 g_bc_is_linux := 0
 g_bc_lib := 0
-g_fn_BCryptGenRandom := 0
-g_fn_getrandom := 0
-g_fn_lc_open := 0
-g_fn_lc_read := 0
-g_fn_lc_close := 0
+g_fn_BCryptGenRandom: fnptr = null
+g_fn_getrandom: fnptr = null
+g_fn_lc_open: fnptr = null
+g_fn_lc_read: fnptr = null
+g_fn_lc_close: fnptr = null
 
 func bc_ensure_init() -> bool {
     if g_bc_inited == 1 {

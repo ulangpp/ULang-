@@ -32,27 +32,27 @@ g_mp_is_linux := 0
 g_mp_lib := 0
 
 // Windows handles
-g_fn_GetSystemInfo := 0
-g_fn_CreatePipe := 0
-g_fn_SetHandleInformation := 0
-g_fn_CreateProcessA := 0
-g_fn_ReadFile := 0
-g_fn_WaitForSingleObject := 0
-g_fn_GetExitCodeProcess := 0
-g_fn_TerminateProcess := 0
-g_fn_CloseHandle := 0
+g_fn_GetSystemInfo: fnptr = null
+g_fn_CreatePipe: fnptr = null
+g_fn_SetHandleInformation: fnptr = null
+g_fn_CreateProcessA: fnptr = null
+g_fn_ReadFile: fnptr = null
+g_fn_WaitForSingleObject: fnptr = null
+g_fn_GetExitCodeProcess: fnptr = null
+g_fn_TerminateProcess: fnptr = null
+g_fn_CloseHandle: fnptr = null
 
 // Linux libc handles
-g_fn_sysconf := 0
-g_fn_pipe := 0
-g_fn_fork := 0
-g_fn_dup2 := 0
-g_fn_execv := 0
-g_fn_exit_now := 0
-g_fn_lc_read := 0
-g_fn_lc_close := 0
-g_fn_waitpid := 0
-g_fn_kill := 0
+g_fn_sysconf: fnptr = null
+g_fn_pipe: fnptr = null
+g_fn_fork: fnptr = null
+g_fn_dup2: fnptr = null
+g_fn_execv: fnptr = null
+g_fn_exit_now: fnptr = null
+g_fn_lc_read: fnptr = null
+g_fn_lc_close: fnptr = null
+g_fn_waitpid: fnptr = null
+g_fn_kill: fnptr = null
 
 func mp_cstr(s: string) -> int {
     n := string.length(s)

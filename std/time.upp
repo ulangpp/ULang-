@@ -8,10 +8,10 @@
 g_tm_inited := 0
 g_tm_is_linux := 0
 g_tm_lib := 0
-g_fn_QPC := 0
-g_fn_QPF := 0
+g_fn_QPC: fnptr = null
+g_fn_QPF: fnptr = null
 g_tm_freq := 0
-g_fn_clock_gettime := 0
+g_fn_clock_gettime: fnptr = null
 
 func tm_ensure_qpc() -> bool {
     if g_tm_inited == 1 {
