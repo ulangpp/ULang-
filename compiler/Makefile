@@ -1,5 +1,5 @@
 CXX      ?= g++
-CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Werror -fPIC -flto=auto
+CXXFLAGS ?= -std=c++17 -O3 -Wall -Wextra -Werror -fPIC -flto=auto
 INCLUDES  = -Isrc -Ithird_party
 PREFIX   ?= /usr/local
 # Only link -ldl on Linux (not Windows/MSYS2)
