@@ -2797,7 +2797,9 @@ void LoweringContext::emitDeferredExits(ir::Function* fn) {
             currentFn = fn;
             currentBlock = &temp;
             loweringDeferred = true;
-            for (const auto& expr : deferredExprs) lowerExpression(*expr);
+            for (auto it = deferredExprs.rbegin(); it != deferredExprs.rend(); ++it) {
+                lowerExpression(**it);
+            }
             loweringDeferred = false;
             // Objects alive at this return (innermost scope first), reversed.
             auto rd = retDestructors.find(b->instructions[i].get());
