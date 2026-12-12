@@ -653,6 +653,16 @@ public:
 };
 
 void LoweringContext::lowerStatement(const ast::Statement& stmt) {
+    if (auto* blk = dynamic_cast<const ast::BlockStatement*>(&stmt)) {
+        auto savedLocals = locals;
+        auto savedRefLocals = refLocals;
+        for (const auto& sub : blk->statements) {
+            if (sub) lowerStatement(*sub);
+        }
+        locals = std::move(savedLocals);
+        refLocals = std::move(savedRefLocals);
+        return;
+    }
     if (auto* th = dynamic_cast<const ast::ThrowStatement*>(&stmt)) {
         VReg val = th->value ? lowerExpression(*th->value) : VReg{-1, Type::Void};
         if (val.id >= 0) {
@@ -843,6 +853,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 VReg localReg = currentFn->newVReg(valReg.type);
                 emit(Instruction{Op::Copy, localReg, valReg});
                 locals[s->name->value] = localReg;
+                refLocals.erase(s->name->value);
                 return;
             }
         }
@@ -871,6 +882,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         VReg localReg = currentFn->newVReg(valReg.type);
         emit(Instruction{Op::Copy, localReg, valReg});
         locals[s->name->value] = localReg;
+        refLocals.erase(s->name->value);
 
         // Track locals whose type has a destructor, so they can be cleaned up
         // on every exit path of the function.

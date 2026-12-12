@@ -971,6 +971,11 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
                  "use literals and arithmetic only");
     }
     std::string name = vd->name->value;
+    if (fn_ && sc->syms.count(name)) {
+        addError(vd->token,
+                "cannot redeclare '" + name + "' in the same scope",
+                "use '=' to reassign an existing variable");
+    }
 
     TypePtr declT;
     if (vd->typeAnnotation) {
