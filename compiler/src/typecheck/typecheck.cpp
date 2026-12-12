@@ -166,6 +166,35 @@ bool inferTypeParams(const TypePtr& paramT, const TypePtr& argT,
     return true;
 }
 
+
+bool blockReturnsGuaranteed(const std::shared_ptr<ast::BlockStatement>& blk);
+
+bool stmtReturnsGuaranteed(const ast::StatementPtr& s) {
+    if (!s) return false;
+    if (std::dynamic_pointer_cast<ast::ReturnStatement>(s)) return true;
+    if (std::dynamic_pointer_cast<ast::ThrowStatement>(s)) return true;
+    if (auto blk = std::dynamic_pointer_cast<ast::BlockStatement>(s)) {
+        return blockReturnsGuaranteed(blk);
+    }
+    if (auto ifs = std::dynamic_pointer_cast<ast::IfStatement>(s)) {
+        if (!ifs->elseBlock) return false;
+        if (!blockReturnsGuaranteed(ifs->consequence)) return false;
+        for (const auto& alt : ifs->alternatives) {
+            if (!blockReturnsGuaranteed(alt->body)) return false;
+        }
+        return blockReturnsGuaranteed(ifs->elseBlock);
+    }
+    return false;
+}
+
+bool blockReturnsGuaranteed(const std::shared_ptr<ast::BlockStatement>& blk) {
+    if (!blk) return false;
+    for (const auto& st : blk->statements) {
+        if (stmtReturnsGuaranteed(st)) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 std::pair<std::shared_ptr<Symbol>, TypePtr> Scope::lookup(const std::string& name) {
@@ -1060,6 +1089,21 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
     private_++;
     block(fn->body, inner);
     private_--;
+
+    // Missing-return checking: a non-void function whose body can fall off the
+    // end without always returning is an error. Extern functions, async
+    // functions, void/never/invalid return types, and `main` are skipped.
+    TypePtr retT = fn_->ret;
+    if (fn->returnType && !fn->isExternDll && !fn->isAsync &&
+        retT && retT != getVoid() && retT != getNever() && retT != getInvalid() &&
+        !fn_->name.empty() && fn_->name != "main") {
+        if (!blockReturnsGuaranteed(fn->body)) {
+            addError(fn->token,
+                     "missing return in function returning " + retT->toString(),
+                     "add a return statement or a throw");
+        }
+    }
+
     class_ = oldClass;
     fn_ = oldFn;
     inAsyncFunc_ = oldAsync;
