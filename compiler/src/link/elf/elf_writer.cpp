@@ -8,11 +8,10 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
-#include <map>
+#include <filesystem>
 #include <unordered_map>
 #include <vector>
 #include <cstring>
-#include <stdexcept>
 
 namespace ulang::link::elf {
 
@@ -2424,10 +2423,21 @@ bool linkELF(const codegen::x64::CompiledArtifact& art, const std::string& outpu
             }
         }
     }
-    if (needsDyn) {
-        return linkELFDynamicImpl(art, outputPath, false, {}, "");
+    const bool ok = needsDyn
+        ? linkELFDynamicImpl(art, outputPath, false, {}, "")
+        : linkELFStatic(art, outputPath);
+    if (ok) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::permissions(
+            outputPath,
+            fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                fs::perms::others_read | fs::perms::others_exec,
+            fs::perm_options::add,
+            ec
+        );
     }
-    return linkELFStatic(art, outputPath);
+    return ok;
 }
 
 bool linkELFSO(const codegen::x64::CompiledArtifact& art,
