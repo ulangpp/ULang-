@@ -3032,13 +3032,6 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg right = lowerExpression(*se->target);
                 VReg dst = currentFn->newVReg(left.type);
                 emit(Instruction{se->op == "<<" ? Op::Shl : Op::Shr, dst, left, right});
-                if (left.type == Type::U32) {
-                    VReg maskReg = currentFn->newVReg(Type::U32);
-                    emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
-                    VReg masked = currentFn->newVReg(Type::U32);
-                    emit(Instruction{Op::BitAnd, masked, dst, maskReg});
-                    return masked;
-                }
                 return dst;
             }
         }
@@ -4038,13 +4031,6 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
         VReg dst = currentFn->newVReg(resType);
         emit(Instruction{op, dst, leftReg, rightReg});
-        if (resType == Type::U32) {
-            VReg maskReg = currentFn->newVReg(Type::U32);
-            emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
-            VReg masked = currentFn->newVReg(Type::U32);
-            emit(Instruction{Op::BitAnd, masked, dst, maskReg});
-            return masked;
-        }
         return dst;
     }
     if (auto* expr = dynamic_cast<const ast::CallExpression*>(&e)) {
