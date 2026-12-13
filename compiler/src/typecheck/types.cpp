@@ -12,6 +12,8 @@
 namespace ulang::typecheck {
 
 TypePtr getInt() { static auto t = std::make_shared<Basic>("int"); return t; }
+TypePtr getU32() { static auto t = std::make_shared<Basic>("u32"); return t; }
+TypePtr getU64() { static auto t = std::make_shared<Basic>("u64"); return t; }
 TypePtr getFloat() { static auto t = std::make_shared<Basic>("float"); return t; }
 TypePtr getString() { static auto t = std::make_shared<Basic>("string"); return t; }
 TypePtr getBool() { static auto t = std::make_shared<Basic>("bool"); return t; }
@@ -281,11 +283,16 @@ bool equal(const TypePtr& a, const TypePtr& b) {
 }
 
 bool isNumeric(const TypePtr& t) {
-    return t == getInt() || t == getFloat();
+    return (t == getInt()
+    || t == getFloat()
+    || t == getU32()
+    || t == getU64()); 
 }
 
 bool isInteger(const TypePtr& t) {
-    return t == getInt();
+    return (t == getInt() 
+    || t == getU32()
+    || t == getU64());
 }
 
 bool nullable(const TypePtr& t) {
@@ -394,7 +401,7 @@ bool comparable(const TypePtr& a, const TypePtr& b) {
         return true;
     }
     if (assignable(a, b) || assignable(b, a)) return true;
-    if (isNumeric(a) && isNumeric(b)) return true;
+    if ((a == getInt() || a == getFloat()) && (b == getInt() || b == getFloat())) return true;
     if (auto al = std::dynamic_pointer_cast<ListType>(a)) {
         if (auto bl = std::dynamic_pointer_cast<ListType>(b)) {
             return comparable(al->elem(), bl->elem());
@@ -470,6 +477,9 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
     }
 
     if (s == "int") return getInt();
+    if (s == "u32") return getU32();
+    if (s == "u64") return getU64();
+    if (s == "uint") return getU64();
     if (s == "float") return getFloat();
     if (s == "string") return getString();
     if (s == "bool") return getBool();

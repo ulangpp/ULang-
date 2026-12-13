@@ -790,7 +790,7 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         }
         if (tr->finallyBody) block(tr->finallyBody, sc);
     } else if (auto ret = std::dynamic_pointer_cast<ast::ReturnStatement>(s)) {
-        TypePtr valT = ret->value ? expr(ret->value, sc) : getVoid();
+        TypePtr valT = ret->value ? fit(ret->value, fn_->ret, sc) : getVoid();
         if (!fn_) {
             addError(ret->token, "'return' outside of a function", "move 'return' inside a function body");
         } else {
@@ -1119,6 +1119,21 @@ TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr& expected, const
     if (!expected || expected == getInvalid() || actual == getInvalid() || isEscapeHatch(actual) || isEscapeHatch(expected)) {
         return actual;
     }
+
+    // Разрешаем целочисленным литералам принимать тип u32 или u64, если они влезают в диапазон
+    if (actual == getInt() && (expected == getU32() || expected == getU64())) {
+        if (auto lit = std::dynamic_pointer_cast<ast::IntegerLiteral>(e)) {
+            if (expected == getU32() && lit->value >= 0 && lit->value <= 0xFFFFFFFFLL) {
+                types_[e.get()] = expected; // обновляем тип самого узла AST для IR lower!
+                return expected;
+            }
+            if (expected == getU64() && lit->value >= 0) {
+                types_[e.get()] = expected;
+                return expected;
+            }
+        }
+    }
+
     if (!assignable(expected, actual)) {
         addError(tokenOf(e.get()),
                  "cannot convert '" + actual->toString() + "' to '" + expected->toString() + "'",
@@ -1127,7 +1142,6 @@ TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr& expected, const
     }
     return actual;
 }
-
 
 TypePtr Checker::expr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc) {
     if (!e) return getInvalid();
@@ -1158,19 +1172,23 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         if (pre->op == "-" || pre->op == "+") {
             if (!isNumeric(rightT) && !isEscapeHatch(rightT)) {
                 addError(pre->token, "unary '" + pre->op + "' requires numeric type, got " + rightT->toString(),
-                         "use int or float");
+                         "use numeric type");
                 return getInvalid();
             }
-            if (rightT == getInt() || rightT == getFloat()) return rightT;
-            return getInt();
+            if (pre->op == "-" && (rightT == getU32() || rightT == getU64())) {
+                addError(pre->token, "unary '-' cannot be applied to unsigned type " + rightT->toString(),
+                         "cast to signed int first");
+                return getInvalid();
+            }
+            return rightT;
         }
         if (pre->op == "~") {
             if (!isInteger(rightT) && !isEscapeHatch(rightT)) {
-                addError(pre->token, "bitwise '~' requires int, got " + rightT->toString(),
+                addError(pre->token, "bitwise '~' requires integer type, got " + rightT->toString(),
                          "use an integer expression");
                 return getInvalid();
             }
-            return getInt();
+            return rightT;
         }
         return rightT;
     }
@@ -1286,7 +1304,8 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         if (stream->target) expr(stream->target, sc);
         return srcT;
     }
-    return getJSON();
+    addError(tokenOf(e.get()), "unsupported expression in typechecker", "report compiler bug");
+    return getInvalid();
 }
 
 TypePtr Checker::evalIdentifier(const std::shared_ptr<ast::Identifier>& id, const std::shared_ptr<Scope>& sc) {
@@ -1362,16 +1381,33 @@ TypePtr Checker::resolveOperator(const std::string& op, const TypePtr& lt, const
 TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, const std::shared_ptr<Scope>& sc) {
     auto lt = expr(in->left, sc);
     auto rt = expr(in->right, sc);
-
     const std::string& op = in->op;
 
-    // Check overloaded user-defined operators first when structs/classes are involved
+    // 1. Перегрузка пользовательских операторов (проверяем только если хотя бы один операнд StructType)
     if (std::dynamic_pointer_cast<StructType>(lt) || std::dynamic_pointer_cast<StructType>(rt)) {
         bool opMatched = false;
         TypePtr opRet = resolveOperator(op, lt, rt, sc, opMatched);
         if (opMatched) return opRet;
     }
 
+    // 2. Автоматическое приведение числовых литералов (например, `x + 1`, `x == 0`, `x & 0xff`) под u32/u64
+    auto isUnsigned = [](const TypePtr& t) { return t == getU32() || t == getU64(); };
+    auto tryPromoteLiteral = [&](const ast::ExpressionPtr& side, TypePtr& sideT, const TypePtr& targetT) {
+        if (sideT == getInt() && isUnsigned(targetT)) {
+            if (auto lit = std::dynamic_pointer_cast<ast::IntegerLiteral>(side)) {
+                bool fits = (targetT == getU64() && lit->value >= 0) ||
+                            (targetT == getU32() && lit->value >= 0 && lit->value <= 0xFFFFFFFFLL);
+                if (fits) {
+                    sideT = targetT;
+                    types_[side.get()] = targetT; // обновляем AST для IR lower
+                }
+            }
+        }
+    };
+    if (isUnsigned(lt)) tryPromoteLiteral(in->right, rt, lt);
+    else if (isUnsigned(rt)) tryPromoteLiteral(in->left, lt, rt);
+
+    // 3. Равенство
     if (op == "==" || op == "!=" || op == "===" || op == "!==") {
         if (!comparable(lt, rt)) {
             addError(in->token, "cannot compare " + lt->toString() + " and " + rt->toString() + " with '" + op + "'",
@@ -1379,9 +1415,12 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         }
         return getBool();
     }
+
+    // 4. Упорядочивание (<, <=, >, >=) — без смешивания signed/unsigned!
     if (op == "<" || op == "<=" || op == ">" || op == ">=") {
-        bool ok = isEscapeHatch(lt) || isEscapeHatch(rt) ||
-                  (isNumeric(lt) && isNumeric(rt)) ||
+        bool sameNum = (isNumeric(lt) && isNumeric(rt)) &&
+                       ((!isUnsigned(lt) && !isUnsigned(rt)) || equal(lt, rt));
+        bool ok = isEscapeHatch(lt) || isEscapeHatch(rt) || sameNum ||
                   (lt == getString() && rt == getString()) ||
                   std::dynamic_pointer_cast<TypeParam>(lt) ||
                   std::dynamic_pointer_cast<TypeParam>(rt);
@@ -1391,31 +1430,25 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         }
         return getBool();
     }
+
+    // 5. Логические и `in`
     if (op == "and" || op == "or") {
-        if (lt != getBool() && !isEscapeHatch(lt)) {
-            addError(in->token, "left operand of '" + op + "' must be bool, got " + lt->toString(),
-                     "use a boolean expression");
-        }
-        if (rt != getBool() && !isEscapeHatch(rt)) {
-            addError(in->token, "right operand of '" + op + "' must be bool, got " + rt->toString(),
-                     "use a boolean expression");
-        }
+        if (lt != getBool() && !isEscapeHatch(lt))
+            addError(in->token, "left operand of '" + op + "' must be bool, got " + lt->toString(), "use a boolean expression");
+        if (rt != getBool() && !isEscapeHatch(rt))
+            addError(in->token, "right operand of '" + op + "' must be bool, got " + rt->toString(), "use a boolean expression");
         return getBool();
     }
     if (op == "in") {
-        bool ok = isEscapeHatch(rt) ||
-                  std::dynamic_pointer_cast<ListType>(rt) ||
-                  std::dynamic_pointer_cast<MapType>(rt) ||
-                  rt == getString();
-        if (!ok) {
-            addError(in->token, "right operand of 'in' must be a list, map, or string, got " + rt->toString(),
-                     "use an iterable container");
-        }
+        bool ok = isEscapeHatch(rt) || std::dynamic_pointer_cast<ListType>(rt) ||
+                  std::dynamic_pointer_cast<MapType>(rt) || rt == getString();
+        if (!ok)
+            addError(in->token, "right operand of 'in' must be a list, map, or string, got " + rt->toString(), "use an iterable container");
         return getBool();
     }
 
+    // 6. Спецслучаи для '+' (указатель на функцию, строки, конкатенация списков)
     if (op == "+") {
-        // Function-address arithmetic produces a raw integer pointer.
         if (std::dynamic_pointer_cast<FuncType>(lt)) return getInt();
         if (lt == getString() && rt == getString()) return getString();
         if (auto ll = std::dynamic_pointer_cast<ListType>(lt)) {
@@ -1423,37 +1456,50 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
                 return std::make_shared<ListType>(newUnion({ll->elem(), rl->elem()}));
             }
         }
-        if (lt == getFloat() && rt == getFloat()) return getFloat();
-        if (lt == getInt() && rt == getInt()) return getInt();
-        if ((lt == getFloat() && rt == getInt()) || (lt == getInt() && rt == getFloat())) return getFloat();
+    }
+
+    // 7. Общая арифметика (+, -, *, **, /)
+    if (op == "+" || op == "-" || op == "*" || op == "**" || op == "/") {
         if (isEscapeHatch(lt)) return isEscapeHatch(rt) ? lt : rt;
         if (isEscapeHatch(rt)) return lt;
         if (std::dynamic_pointer_cast<TypeParam>(lt) && equal(lt, rt)) return lt;
-        addError(in->token, "invalid operands for '+': " + lt->toString() + " and " + rt->toString(),
-                 "use matching types (or convert with string(), int(), float())");
-        return getInvalid();
-    }
-    if (op == "-" || op == "*" || op == "**" || op == "/") {
-        if ((isNumeric(lt) || isEscapeHatch(lt) || std::dynamic_pointer_cast<TypeParam>(lt)) &&
-            (isNumeric(rt) || isEscapeHatch(rt) || std::dynamic_pointer_cast<TypeParam>(rt))) {
+
+        if (isNumeric(lt) && isNumeric(rt)) {
+            if (isUnsigned(lt) || isUnsigned(rt)) {
+                if (equal(lt, rt)) return lt; // u32 + u32 -> u32, u64 + u64 -> u64
+                addError(in->token, "cannot mix " + lt->toString() + " and " + rt->toString() + " in '" + op + "'",
+                         "cast explicitly with int(), u32(), or u64()");
+                return getInvalid();
+            }
             if (lt == getFloat() || rt == getFloat()) return getFloat();
-            if (std::dynamic_pointer_cast<TypeParam>(lt)) return lt;
             return getInt();
         }
         addError(in->token, "invalid operands for '" + op + "': " + lt->toString() + " and " + rt->toString(),
-                 "arithmetic requires numeric types");
+                 "use matching numeric types");
         return getInvalid();
     }
+
+    // 8. Остаток и битовые операции (%, &, |, ^, <<, >>)
     if (op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
-        if ((isInteger(lt) || isEscapeHatch(lt) || std::dynamic_pointer_cast<TypeParam>(lt)) &&
-            (isInteger(rt) || isEscapeHatch(rt) || std::dynamic_pointer_cast<TypeParam>(rt))) {
-            return getInt();
+        if (isEscapeHatch(lt)) return isEscapeHatch(rt) ? lt : rt;
+        if (isEscapeHatch(rt)) return lt;
+        if (std::dynamic_pointer_cast<TypeParam>(lt) && equal(lt, rt)) return lt;
+
+        if (isInteger(lt) && isInteger(rt)) {
+            // Для сдвигов разрешаем счётчик типа int (например, x << 4), возвращаем тип левого операнда
+            if ((op == "<<" || op == ">>") && (equal(lt, rt) || rt == getInt())) return lt;
+            if (equal(lt, rt)) return lt;
+            addError(in->token, "cannot mix " + lt->toString() + " and " + rt->toString() + " in '" + op + "'",
+                     "use matching integer types");
+            return getInvalid();
         }
-        addError(in->token, "operator '" + op + "' requires int operands, got " + lt->toString() + " and " + rt->toString(),
+        addError(in->token, "operator '" + op + "' requires integer operands, got " + lt->toString() + " and " + rt->toString(),
                  "use integer values");
         return getInvalid();
     }
-    return getJSON();
+
+    addError(in->token, "unknown binary operator '" + op + "'", "use a valid operator");
+    return getInvalid();
 }
 
 TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, const std::shared_ptr<Scope>& sc) {

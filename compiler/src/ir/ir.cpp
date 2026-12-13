@@ -16,7 +16,9 @@ std::string_view typeToString(Type t) {
     switch (t) {
     case Type::Void: return "void";
     case Type::I8:   return "i8";
+    case Type::U32:  return "u32";
     case Type::I64:  return "i64";
+    case Type::U64:  return "u64";
     case Type::F64:  return "f64";
     case Type::Ptr:  return "ptr";
     }
@@ -597,9 +599,20 @@ void optimizeFunction(Function& fn) {
                 } else if (!dstIsFloat) {
                     ConstVal c1 = getConst(inst->src1);
                     ConstVal c2 = getConst(inst->src2);
+                    Type opType = (inst->op == Op::Eq || inst->op == Op::Ne ||
+                                   inst->op == Op::Lt || inst->op == Op::Le ||
+                                   inst->op == Op::Gt || inst->op == Op::Ge)
+                                      ? inst->src1.type
+                                      : inst->dst.type;
+                    auto maskVal = [&](int64_t v) -> int64_t {
+                        return (opType == Type::U32)
+                                   ? static_cast<int64_t>(static_cast<uint32_t>(v))
+                                   : v;
+                    };
+
                     if (inst->op == Op::Copy && c1.valid) {
                         inst->op = c1.isBool ? Op::ConstBool : Op::ConstInt;
-                        inst->intVal = c1.val;
+                        inst->intVal = c1.isBool ? c1.val : maskVal(c1.val);
                         inst->src1 = VReg{};
                         changed = true;
                     } else if (inst->op == Op::Neg && c1.valid) {
@@ -607,7 +620,7 @@ void optimizeFunction(Function& fn) {
                                         ? c1.val
                                         : -c1.val;
                         inst->op = Op::ConstInt;
-                        inst->intVal = r;
+                        inst->intVal = maskVal(r);
                         inst->src1 = VReg{};
                         changed = true;
                     } else if (inst->op == Op::Not && c1.valid) {
@@ -617,57 +630,99 @@ void optimizeFunction(Function& fn) {
                         changed = true;
                     } else if (inst->op == Op::BitNot && c1.valid) {
                         inst->op = Op::ConstInt;
-                        inst->intVal = ~c1.val;
+                        inst->intVal = maskVal(~c1.val);
                         inst->src1 = VReg{};
                         changed = true;
                     } else if (c1.valid && c2.valid) {
                         bool folded = false;
                         bool outBool = false;
                         int64_t r = 0;
-                        uint64_t u1 = static_cast<uint64_t>(c1.val);
-                        uint64_t u2 = static_cast<uint64_t>(c2.val);
-                        switch (inst->op) {
-                        case Op::Add: r = static_cast<int64_t>(u1 + u2); folded = true; break;
-                        case Op::Sub: r = static_cast<int64_t>(u1 - u2); folded = true; break;
-                        case Op::Mul: r = static_cast<int64_t>(u1 * u2); folded = true; break;
-                        case Op::Div:
-                            if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
-                                r = c1.val / c2.val;
-                                folded = true;
+
+                        if (opType == Type::U32) {
+                            uint32_t a32 = static_cast<uint32_t>(c1.val);
+                            uint32_t b32 = static_cast<uint32_t>(c2.val);
+                            switch (inst->op) {
+                            case Op::Add:    r = a32 + b32; folded = true; break;
+                            case Op::Sub:    r = a32 - b32; folded = true; break;
+                            case Op::Mul:    r = a32 * b32; folded = true; break;
+                            case Op::Div:    if (b32 != 0) { r = a32 / b32; folded = true; } break;
+                            case Op::Mod:    if (b32 != 0) { r = a32 % b32; folded = true; } break;
+                            case Op::Shl:    if (c2.val >= 0 && c2.val < 32) { r = a32 << c2.val; folded = true; } break;
+                            case Op::Shr:    if (c2.val >= 0 && c2.val < 32) { r = a32 >> c2.val; folded = true; } break;
+                            case Op::BitAnd: r = a32 & b32; folded = true; break;
+                            case Op::BitOr:  r = a32 | b32; folded = true; break;
+                            case Op::BitXor: r = a32 ^ b32; folded = true; break;
+                            case Op::Eq:     r = (a32 == b32) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ne:     r = (a32 != b32) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Lt:     r = (a32 < b32) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Le:     r = (a32 <= b32) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Gt:     r = (a32 > b32) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ge:     r = (a32 >= b32) ? 1 : 0; folded = true; outBool = true; break;
+                            default: break;
                             }
-                            break;
-                        case Op::Mod:
-                            if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
-                                r = c1.val % c2.val;
-                                folded = true;
+                        } else if (opType == Type::U64) {
+                            uint64_t u1 = static_cast<uint64_t>(c1.val);
+                            uint64_t u2 = static_cast<uint64_t>(c2.val);
+                            switch (inst->op) {
+                            case Op::Add:    r = static_cast<int64_t>(u1 + u2); folded = true; break;
+                            case Op::Sub:    r = static_cast<int64_t>(u1 - u2); folded = true; break;
+                            case Op::Mul:    r = static_cast<int64_t>(u1 * u2); folded = true; break;
+                            case Op::Div:    if (u2 != 0) { r = static_cast<int64_t>(u1 / u2); folded = true; } break;
+                            case Op::Mod:    if (u2 != 0) { r = static_cast<int64_t>(u1 % u2); folded = true; } break;
+                            case Op::Shl:    if (c2.val >= 0 && c2.val < 64) { r = static_cast<int64_t>(u1 << c2.val); folded = true; } break;
+                            case Op::Shr:    if (c2.val >= 0 && c2.val < 64) { r = static_cast<int64_t>(u1 >> c2.val); folded = true; } break;
+                            case Op::BitAnd: r = static_cast<int64_t>(u1 & u2); folded = true; break;
+                            case Op::BitOr:  r = static_cast<int64_t>(u1 | u2); folded = true; break;
+                            case Op::BitXor: r = static_cast<int64_t>(u1 ^ u2); folded = true; break;
+                            case Op::Eq:     r = (u1 == u2) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ne:     r = (u1 != u2) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Lt:     r = (u1 < u2) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Le:     r = (u1 <= u2) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Gt:     r = (u1 > u2) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ge:     r = (u1 >= u2) ? 1 : 0; folded = true; outBool = true; break;
+                            default: break;
                             }
-                            break;
-                        case Op::Shl:
-                            if (c2.val >= 0 && c2.val < 64) {
-                                r = static_cast<int64_t>(u1 << c2.val);
-                                folded = true;
+                        } else {
+                            uint64_t u1 = static_cast<uint64_t>(c1.val);
+                            uint64_t u2 = static_cast<uint64_t>(c2.val);
+                            switch (inst->op) {
+                            case Op::Add: r = static_cast<int64_t>(u1 + u2); folded = true; break;
+                            case Op::Sub: r = static_cast<int64_t>(u1 - u2); folded = true; break;
+                            case Op::Mul: r = static_cast<int64_t>(u1 * u2); folded = true; break;
+                            case Op::Div:
+                                if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
+                                    r = c1.val / c2.val;
+                                    folded = true;
+                                }
+                                break;
+                            case Op::Mod:
+                                if (c2.val != 0 && !(c1.val == std::numeric_limits<int64_t>::min() && c2.val == -1)) {
+                                    r = c1.val % c2.val;
+                                    folded = true;
+                                }
+                                break;
+                            case Op::Shl:
+                                if (c2.val >= 0 && c2.val < 64) { r = static_cast<int64_t>(u1 << c2.val); folded = true; }
+                                break;
+                            case Op::Shr:
+                                if (c2.val >= 0 && c2.val < 64) { r = c1.val >> c2.val; folded = true; }
+                                break;
+                            case Op::BitAnd: r = c1.val & c2.val; folded = true; break;
+                            case Op::BitOr:  r = c1.val | c2.val; folded = true; break;
+                            case Op::BitXor: r = c1.val ^ c2.val; folded = true; break;
+                            case Op::Eq: r = (c1.val == c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ne: r = (c1.val != c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Lt: r = (c1.val < c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Le: r = (c1.val <= c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Gt: r = (c1.val > c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            case Op::Ge: r = (c1.val >= c2.val) ? 1 : 0; folded = true; outBool = true; break;
+                            default: break;
                             }
-                            break;
-                        case Op::Shr:
-                            if (c2.val >= 0 && c2.val < 64) {
-                                r = static_cast<int64_t>(u1 >> c2.val);
-                                folded = true;
-                            }
-                            break;
-                        case Op::BitAnd: r = c1.val & c2.val; folded = true; break;
-                        case Op::BitOr:  r = c1.val | c2.val; folded = true; break;
-                        case Op::BitXor: r = c1.val ^ c2.val; folded = true; break;
-                        case Op::Eq: r = (c1.val == c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        case Op::Ne: r = (c1.val != c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        case Op::Lt: r = (c1.val < c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        case Op::Le: r = (c1.val <= c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        case Op::Gt: r = (c1.val > c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        case Op::Ge: r = (c1.val >= c2.val) ? 1 : 0; folded = true; outBool = true; break;
-                        default: break;
                         }
+
                         if (folded) {
                             inst->op = outBool ? Op::ConstBool : Op::ConstInt;
-                            inst->intVal = r;
+                            inst->intVal = outBool ? r : maskVal(r);
                             inst->src1 = VReg{};
                             inst->src2 = VReg{};
                             changed = true;
@@ -687,6 +742,7 @@ void optimizeFunction(Function& fn) {
                             inst->src2 = VReg{};
                             changed = true;
                         };
+                        int64_t allOnes = (opType == Type::U32) ? 0xFFFFFFFFLL : -1LL;
                         switch (inst->op) {
                         case Op::Add:
                             if (c2.valid && c2.val == 0) makeCopy(inst->src1);
@@ -706,7 +762,7 @@ void optimizeFunction(Function& fn) {
                                 uint64_t val = static_cast<uint64_t>(c2.val);
                                 while ((val & 1) == 0) { val >>= 1; shift++; }
                                 if (val == 1) {
-                                    VReg shiftReg = fn.newVReg(Type::I64);
+                                    VReg shiftReg = fn.newVReg(inst->dst.type);
                                     auto shiftConst = std::make_unique<Instruction>();
                                     shiftConst->op = Op::ConstInt;
                                     shiftConst->dst = shiftReg;
@@ -735,14 +791,14 @@ void optimizeFunction(Function& fn) {
                             break;
                         case Op::BitAnd:
                             if ((c2.valid && c2.val == 0) || (c1.valid && c1.val == 0)) makeConst(0);
-                            else if (c2.valid && c2.val == -1) makeCopy(inst->src1);
-                            else if (c1.valid && c1.val == -1) makeCopy(inst->src2);
+                            else if (c2.valid && c2.val == allOnes) makeCopy(inst->src1);
+                            else if (c1.valid && c1.val == allOnes) makeCopy(inst->src2);
                             else if (inst->src1.id == inst->src2.id) makeCopy(inst->src1);
                             break;
                         case Op::BitOr:
                             if (c2.valid && c2.val == 0) makeCopy(inst->src1);
                             else if (c1.valid && c1.val == 0) makeCopy(inst->src2);
-                            else if ((c2.valid && c2.val == -1) || (c1.valid && c1.val == -1)) makeConst(-1);
+                            else if ((c2.valid && c2.val == allOnes) || (c1.valid && c1.val == allOnes)) makeConst(allOnes);
                             else if (inst->src1.id == inst->src2.id) makeCopy(inst->src1);
                             break;
                         case Op::BitXor:

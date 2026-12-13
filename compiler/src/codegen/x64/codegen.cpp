@@ -636,12 +636,14 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                         return false;
                     };
 
+                    bool isUnsigned = (cmpI->src1.type == ir::Type::U32 || cmpI->src1.type == ir::Type::U64 ||
+                                       cmpI->src2.type == ir::Type::U32 || cmpI->src2.type == ir::Type::U64);
                     if (cmpI->op == ir::Op::Eq) fastJccCode = 0x84;
                     else if (cmpI->op == ir::Op::Ne) fastJccCode = 0x85;
-                    else if (cmpI->op == ir::Op::Lt) fastJccCode = 0x8C;
-                    else if (cmpI->op == ir::Op::Le) fastJccCode = 0x8E;
-                    else if (cmpI->op == ir::Op::Gt) fastJccCode = 0x8F;
-                    else if (cmpI->op == ir::Op::Ge) fastJccCode = 0x8D;
+                    else if (cmpI->op == ir::Op::Lt) fastJccCode = isUnsigned ? 0x82 : 0x8C; // jb vs jl
+                    else if (cmpI->op == ir::Op::Le) fastJccCode = isUnsigned ? 0x86 : 0x8E; // jbe vs jle
+                    else if (cmpI->op == ir::Op::Gt) fastJccCode = isUnsigned ? 0x87 : 0x8F; // ja vs jg
+                    else if (cmpI->op == ir::Op::Ge) fastJccCode = isUnsigned ? 0x83 : 0x8D; // jae vs jge
 
                     if (checkTrivialRetBlock(brI->target, fastRetParamIdx, fastRetIsConst, fastRetConstVal)) {
                         hasFastGuard = true;
@@ -1017,22 +1019,37 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
+                bool isUnsigned = (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64);
                 int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
                 if (sh > 0) {
-                    // Signed div by 2^k: rdx = x sar 63; rdx = (uint64)rdx >> (64 - k); rax = (x + rdx) sar k
-                    emitLoadVReg(RAX, s1id);
-                    emitMovRR(RDX, RAX);
-                    emitShiftRI(7, RDX, 63);
-                    emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
-                    emitAluRR(0x01, RAX, RDX); // add rax, rdx
-                    emitShiftRI(7, RAX, static_cast<uint8_t>(sh)); // sar rax, sh
-                    emitStoreVReg(did, RAX);
+                    Reg dstR = dstTargetReg(did);
+                    Reg s1R = regOrLoad(s1id, dstR);
+                    emitMovRR(dstR, s1R);
+                    if (isUnsigned) {
+                        emitShiftRI(5, dstR, static_cast<uint8_t>(sh)); // shr dstR, sh
+                    } else {
+                        emitMovRR(RDX, dstR);
+                        emitShiftRI(7, RDX, 63);
+                        emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
+                        emitAluRR(0x01, dstR, RDX); // add dstR, rdx
+                        emitShiftRI(7, dstR, static_cast<uint8_t>(sh)); // sar dstR, sh
+                    }
+                    emitStoreVReg(did, dstR);
                     break;
                 }
                 emitLoadVReg(RAX, s1id);
-                emitLoadVReg(RCX, s2id);
-                emitBytes({0x48, 0x99});       // cqo
-                emitBytes({0x48, 0xF7, 0xF9}); // idiv rcx
+                Reg s2R = regOrLoad(s2id, RCX);
+                if (isUnsigned) {
+                    emitBytes({0x31, 0xD2}); // xor edx, edx (zero-extends to rdx)
+                    uint8_t rex = 0x48 | ((s2R >= 8) ? 0x01 : 0);
+                    uint8_t modrm = 0xF0 | (s2R & 7); // div s2R
+                    emitBytes({rex, 0xF7, modrm});
+                } else {
+                    emitBytes({0x48, 0x99}); // cqo
+                    uint8_t rex = 0x48 | ((s2R >= 8) ? 0x01 : 0);
+                    uint8_t modrm = 0xF8 | (s2R & 7); // idiv s2R
+                    emitBytes({rex, 0xF7, modrm});
+                }
                 emitStoreVReg(did, RAX);
                 break;
             }
@@ -1040,30 +1057,49 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
+                bool isUnsigned = (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64);
                 int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
                 if (sh > 0) {
-                    // Signed mod 2^k without idiv:
-                    // rdx = x sar 63; rdx >>= (64 - k); rax = x + rdx; rcx = (rax & mask) - rdx
-                    emitLoadVReg(RAX, s1id);
-                    emitMovRR(RDX, RAX);
-                    emitShiftRI(7, RDX, 63);
-                    emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
-                    emitAluRR(0x01, RAX, RDX); // rax = x + adj
+                    Reg dstR = dstTargetReg(did);
+                    Reg s1R = regOrLoad(s1id, dstR);
+                    emitMovRR(dstR, s1R);
                     int64_t mask = (1LL << sh) - 1;
-                    if (sh <= 31) {
-                        emitAluRI(4, RAX, mask); // and rax, mask
+                    if (isUnsigned) {
+                        if (sh <= 31) {
+                            emitAluRI(4, dstR, mask); // and dstR, mask
+                        } else {
+                            emitMovImm64(RCX, mask);
+                            emitAluRR(0x21, dstR, RCX);
+                        }
                     } else {
-                        emitMovImm64(RCX, mask);
-                        emitAluRR(0x21, RAX, RCX); // and rax, rcx
+                        emitMovRR(RDX, dstR);
+                        emitShiftRI(7, RDX, 63);
+                        emitShiftRI(5, RDX, static_cast<uint8_t>(64 - sh));
+                        emitAluRR(0x01, dstR, RDX);
+                        if (sh <= 31) {
+                            emitAluRI(4, dstR, mask);
+                        } else {
+                            emitMovImm64(RCX, mask);
+                            emitAluRR(0x21, dstR, RCX);
+                        }
+                        emitAluRR(0x29, dstR, RDX);
                     }
-                    emitAluRR(0x29, RAX, RDX); // sub rax, adj
-                    emitStoreVReg(did, RAX);
+                    emitStoreVReg(did, dstR);
                     break;
                 }
                 emitLoadVReg(RAX, s1id);
-                emitLoadVReg(RCX, s2id);
-                emitBytes({0x48, 0x99});       // cqo
-                emitBytes({0x48, 0xF7, 0xF9}); // idiv rcx
+                Reg s2R = regOrLoad(s2id, RCX);
+                if (isUnsigned) {
+                    emitBytes({0x31, 0xD2}); // xor edx, edx
+                    uint8_t rex = 0x48 | ((s2R >= 8) ? 0x01 : 0);
+                    uint8_t modrm = 0xF0 | (s2R & 7); // div s2R
+                    emitBytes({rex, 0xF7, modrm});
+                } else {
+                    emitBytes({0x48, 0x99}); // cqo
+                    uint8_t rex = 0x48 | ((s2R >= 8) ? 0x01 : 0);
+                    uint8_t modrm = 0xF8 | (s2R & 7); // idiv s2R
+                    emitBytes({rex, 0xF7, modrm});
+                }
                 emitStoreVReg(did, RDX);
                 break;
             }
@@ -1199,13 +1235,15 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitAluRR(0x39, s1R, s2R); // cmp s1R, s2R
                 }
 
+                bool isUnsigned = (inst->src1.type == ir::Type::U32 || inst->src1.type == ir::Type::U64 ||
+                                inst->src2.type == ir::Type::U32 || inst->src2.type == ir::Type::U64);
                 uint8_t setccCode = 0x94;
                 uint8_t jccCode = 0x84;
                 if (inst->op == ir::Op::Ne) { setccCode = 0x95; jccCode = 0x85; }
-                else if (inst->op == ir::Op::Lt) { setccCode = 0x9C; jccCode = 0x8C; }
-                else if (inst->op == ir::Op::Le) { setccCode = 0x9E; jccCode = 0x8E; }
-                else if (inst->op == ir::Op::Gt) { setccCode = 0x9F; jccCode = 0x8F; }
-                else if (inst->op == ir::Op::Ge) { setccCode = 0x9D; jccCode = 0x8D; }
+                else if (inst->op == ir::Op::Lt) { setccCode = isUnsigned ? 0x92 : 0x9C; jccCode = isUnsigned ? 0x82 : 0x8C; }
+                else if (inst->op == ir::Op::Le) { setccCode = isUnsigned ? 0x96 : 0x9E; jccCode = isUnsigned ? 0x86 : 0x8E; }
+                else if (inst->op == ir::Op::Gt) { setccCode = isUnsigned ? 0x97 : 0x9F; jccCode = isUnsigned ? 0x87 : 0x8F; }
+                else if (inst->op == ir::Op::Ge) { setccCode = isUnsigned ? 0x93 : 0x9D; jccCode = isUnsigned ? 0x83 : 0x8D; }
 
                 // Fused Compare + Branch when intermediate boolean is read nowhere else
                 if (ii + 1 < b->instructions.size() &&

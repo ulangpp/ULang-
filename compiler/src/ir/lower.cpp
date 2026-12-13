@@ -150,6 +150,8 @@ public:
         const std::string n = applyTypeSubst(typeName);
         if (!n.empty() && n.back() == '&') return Type::Ptr;
         if (n == "int") return Type::I64;
+        if (n == "u32") return Type::U32;
+        if (n == "u64" || n == "uint") return Type::U64;
         if (n == "float") return Type::F64;
         if (n == "bool") return Type::I8;
         if (n == "void") return Type::Void;
@@ -169,6 +171,8 @@ public:
 
     static std::string irTypeToName(Type t) {
         if (t == Type::I64) return "int";
+        if (t == Type::U32) return "u32";
+        if (t == Type::U64) return "u64";
         if (t == Type::F64) return "float";
         if (t == Type::I8) return "bool";
         if (t == Type::Void) return "void";
@@ -301,6 +305,8 @@ public:
         if (!t) return Type::I64;
         std::string s = t->toString();
         if (s == "int") return Type::I64;
+        if (s == "u32") return Type::U32;
+        if (s == "u64" || s == "uint") return Type::U64;
         if (s == "float") return Type::F64;
         if (s == "bool") return Type::I8;
         if (s == "void") return Type::Void;
@@ -1622,7 +1628,17 @@ bool LoweringContext::isJsonType(const std::shared_ptr<typecheck::Type>& type) {
 // `json` has no runtime tag: it is lowered as a pointer. To keep scalar
 // values usable (println/string/int), they are stored as JSON text.
 VReg LoweringContext::coerceJsonValue(VReg value) {
+    if (value.type == Type::U32) {
+        VReg str = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::IntToStr, str, value});
+        return str;
+    }
     if (value.type == Type::I64) {
+        VReg str = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::IntToStr, str, value});
+        return str;
+    }
+    if (value.type == Type::U64) {
         VReg str = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::IntToStr, str, value});
         return str;
@@ -3005,24 +3021,39 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
     // register code); keep stream semantics for every other operand type.
     if (auto* se = dynamic_cast<const ast::StreamExpression*>(&e)) {
         if ((se->op == "<<" || se->op == ">>") && se->source && se->target) {
-            auto isInt = [&](const ast::Expression* x) {
+            auto isIntOrUInt = [&](const ast::Expression* x) {
                 auto it = checker.types().find(x);
                 if (it == checker.types().end()) return false;
                 auto* basic = dynamic_cast<typecheck::Basic*>(it->second.get());
-                return basic && basic->name() == "int";
+                return basic && (basic->name() == "int" || basic->name() == "u32" || basic->name() == "u64");
             };
-            if (isInt(se->source.get()) && isInt(se->target.get())) {
+            if (isIntOrUInt(se->source.get()) && isIntOrUInt(se->target.get())) {
                 VReg left = lowerExpression(*se->source);
                 VReg right = lowerExpression(*se->target);
-                VReg dst = currentFn->newVReg(Type::I64);
+                VReg dst = currentFn->newVReg(left.type);
                 emit(Instruction{se->op == "<<" ? Op::Shl : Op::Shr, dst, left, right});
+                if (left.type == Type::U32) {
+                    VReg maskReg = currentFn->newVReg(Type::U32);
+                    emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
+                    VReg masked = currentFn->newVReg(Type::U32);
+                    emit(Instruction{Op::BitAnd, masked, dst, maskReg});
+                    return masked;
+                }
                 return dst;
             }
         }
     }
     if (auto* expr = dynamic_cast<const ast::IntegerLiteral*>(&e)) {
-        VReg dst = currentFn->newVReg(Type::I64);
-        emit(Instruction{Op::ConstInt, dst, {}, {}, expr->value});
+        Type irT = Type::I64;
+        auto itT = checker.types().find(&e);
+        if (itT != checker.types().end() && itT->second) {
+            irT = typeToIR(itT->second);
+        }
+        int64_t val = (irT == Type::U32)
+                          ? static_cast<int64_t>(static_cast<uint32_t>(expr->value))
+                          : expr->value;
+        VReg dst = currentFn->newVReg(irT);
+        emit(Instruction{Op::ConstInt, dst, {}, {}, val});
         return dst;
     }
     if (dynamic_cast<const ast::NullLiteral*>(&e)) {
@@ -4007,6 +4038,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
         VReg dst = currentFn->newVReg(resType);
         emit(Instruction{op, dst, leftReg, rightReg});
+        if (resType == Type::U32) {
+            VReg maskReg = currentFn->newVReg(Type::U32);
+            emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
+            VReg masked = currentFn->newVReg(Type::U32);
+            emit(Instruction{Op::BitAnd, masked, dst, maskReg});
+            return masked;
+        }
         return dst;
     }
     if (auto* expr = dynamic_cast<const ast::CallExpression*>(&e)) {
@@ -5458,7 +5496,15 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg argToPrint = a;
                 if (a.type == Type::I8) {
                     argToPrint = lowerBoolToStr(a);
+                } else if (a.type == Type::U32) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::IntToStr, strReg, a});
+                    argToPrint = strReg;
                 } else if (a.type == Type::I64) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::IntToStr, strReg, a});
+                    argToPrint = strReg;
+                } else if (a.type == Type::U64) {
                     VReg strReg = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::IntToStr, strReg, a});
                     argToPrint = strReg;
@@ -5477,6 +5523,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 VReg argToPrint = a;
                 if (a.type == Type::I8) {
                     argToPrint = lowerBoolToStr(a);
+                } else if (a.type == Type::U32) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::IntToStr, strReg, a});
+                    argToPrint = strReg;
                 } else if (a.type == Type::I64) {
                     VReg strReg = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::IntToStr, strReg, a});
@@ -5484,6 +5534,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 } else if (a.type == Type::F64) {
                     VReg strReg = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::FloatToStr, strReg, a});
+                    argToPrint = strReg;
+                } else if (a.type == Type::U64) {
+                    VReg strReg = currentFn->newVReg(Type::Ptr);
+                    emit(Instruction{Op::IntToStr, strReg, a});
                     argToPrint = strReg;
                 }
                 emit(Instruction{Op::Println, {}, argToPrint});
@@ -5521,6 +5575,25 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             return lenDst;
         }
 
+        if ((fnName == "u32" || fnName == "u64" || fnName == "uint") && args.size() == 1) {
+            Type targetT = (fnName == "u32") ? Type::U32 : Type::U64;
+            VReg val = args[0];
+            if (val.type == Type::F64) {
+                VReg tmp = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::FloatToInt, tmp, val});
+                val = tmp;
+            }
+            VReg dst = currentFn->newVReg(targetT);
+            if (targetT == Type::U32) {
+                VReg maskReg = currentFn->newVReg(Type::U32);
+                emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
+                emit(Instruction{Op::BitAnd, dst, val, maskReg});
+            } else {
+                emit(Instruction{Op::Copy, dst, val});
+            }
+            return dst;
+        }
+
         if (fnName == "int" && args.size() == 1) {
             if (auto* lit = dynamic_cast<const ast::StringLiteral*>(expr->arguments[0].get())) {
                 try {
@@ -5554,7 +5627,9 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 emit(Instruction{Op::FloatToInt, dst, args[0]});
                 return dst;
             }
-            return args[0];
+            VReg dst = currentFn->newVReg(Type::I64);
+            emit(Instruction{Op::Copy, dst, args[0]});
+            return dst;
         }
         if (fnName == "float" && args.size() == 1) {
             if (auto* lit = dynamic_cast<const ast::StringLiteral*>(expr->arguments[0].get())) {
@@ -5742,24 +5817,29 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             emit(std::move(call));
             return dst;
         }
-        if (fnName == "__bit_and" && args.size() == 2) {
-            VReg dst = currentFn->newVReg(Type::I64);
-            emit(Instruction{Op::BitAnd, dst, args[0], args[1]});
-            return dst;
-        }
-        if (fnName == "__bit_or" && args.size() == 2) {
-            VReg dst = currentFn->newVReg(Type::I64);
-            emit(Instruction{Op::BitOr, dst, args[0], args[1]});
-            return dst;
-        }
-        if (fnName == "__bit_xor" && args.size() == 2) {
-            VReg dst = currentFn->newVReg(Type::I64);
-            emit(Instruction{Op::BitXor, dst, args[0], args[1]});
+        if ((fnName == "__bit_and" || fnName == "__bit_or" || fnName == "__bit_xor") && args.size() == 2) {
+            Op bitOp = (fnName == "__bit_and") ? Op::BitAnd : ((fnName == "__bit_or") ? Op::BitOr : Op::BitXor);
+            VReg dst = currentFn->newVReg(args[0].type);
+            emit(Instruction{bitOp, dst, args[0], args[1]});
+            if (args[0].type == Type::U32) {
+                VReg mask = currentFn->newVReg(Type::U32);
+                emit(Instruction{Op::ConstInt, mask, {}, {}, 0xFFFFFFFFLL});
+                VReg masked = currentFn->newVReg(Type::U32);
+                emit(Instruction{Op::BitAnd, masked, dst, mask});
+                return masked;
+            }
             return dst;
         }
         if (fnName == "__bit_not" && args.size() == 1) {
-            VReg dst = currentFn->newVReg(Type::I64);
+            VReg dst = currentFn->newVReg(args[0].type);
             emit(Instruction{Op::BitNot, dst, args[0]});
+            if (args[0].type == Type::U32) {
+                VReg mask = currentFn->newVReg(Type::U32);
+                emit(Instruction{Op::ConstInt, mask, {}, {}, 0xFFFFFFFFLL});
+                VReg masked = currentFn->newVReg(Type::U32);
+                emit(Instruction{Op::BitAnd, masked, dst, mask});
+                return masked;
+            }
             return dst;
         }
         if (fnName == "__async_yield" && args.empty()) {

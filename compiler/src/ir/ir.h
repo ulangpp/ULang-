@@ -14,7 +14,9 @@ namespace ulang::ir {
 enum class Type {
     Void,
     I8,
+    U32,
     I64,
+    U64,
     F64,
     Ptr
 };

@@ -41,6 +41,8 @@ private:
 
 // Singleton primitive types
 TypePtr getInt();
+TypePtr getU32();
+TypePtr getU64();
 TypePtr getFloat();
 TypePtr getString();
 TypePtr getBool();
