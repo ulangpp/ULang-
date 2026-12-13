@@ -659,6 +659,22 @@ std::pair<std::string_view, Kind> Lexer::readNumber() {
     const std::size_t startPos = pos_;
     bool isFloat = false;
 
+    if (ch_ == '0' && (peekChar() == 'x' || peekChar() == 'X')) {
+        readChar(); // '0'
+        readChar(); // 'x'
+        auto isHex = [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '_';
+        };
+        while (isHex(ch_)) readChar();
+        return {view_.substr(startPos, pos_ - startPos), Kind::Int};
+    }
+    if (ch_ == '0' && (peekChar() == 'b' || peekChar() == 'B')) {
+        readChar(); // '0'
+        readChar(); // 'b'
+        while (ch_ == '0' || ch_ == '1' || ch_ == '_') readChar();
+        return {view_.substr(startPos, pos_ - startPos), Kind::Int};
+    }
+
     while (isDigit(ch_)) {
         readChar();
     }

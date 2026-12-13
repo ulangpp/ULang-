@@ -593,6 +593,7 @@ class IntegerLiteral : public Expression {
 public:
     token::Token token;
     int64_t value = 0;
+    bool unsignedOverflow = false;
 
     void expressionNode() override {}
     std::string tokenLiteral() const override { return std::string(token.literal); }

@@ -1154,7 +1154,9 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
     if (auto id = std::dynamic_pointer_cast<ast::Identifier>(e)) {
         return evalIdentifier(id, sc);
     }
-    if (std::dynamic_pointer_cast<ast::IntegerLiteral>(e)) return getInt();
+    if (auto il = std::dynamic_pointer_cast<ast::IntegerLiteral>(e)) {
+        return il->unsignedOverflow ? getU64() : getInt();
+    }
     if (std::dynamic_pointer_cast<ast::FloatLiteral>(e)) return getFloat();
     if (std::dynamic_pointer_cast<ast::StringLiteral>(e)) return getString();
     if (std::dynamic_pointer_cast<ast::BooleanLiteral>(e)) return getBool();

@@ -3,9 +3,8 @@
 
 #include "parser/parser.h"
 
-#include <algorithm>
 #include <charconv>
-#include <sstream>
+#include <limits>
 
 namespace ulang::parser {
 
@@ -2351,40 +2350,51 @@ ast::ExpressionPtr Parser::parseIntegerLiteral() {
     auto lit = std::make_shared<ast::IntegerLiteral>();
     lit->token = curToken_;
 
-    std::string raw = std::string(curToken_.literal);
-    std::string cleaned = raw;
-    const char* suffixes[] = {"ms", "s", "m", "h", "KB", "MB", "GB"};
-    for (const char* suffix : suffixes) {
-        size_t slen = std::string_view(suffix).length();
-        if (raw.length() >= slen && raw.compare(raw.length() - slen, slen, suffix) == 0) {
-            cleaned = raw.substr(0, raw.length() - slen);
-            break;
-        }
+    std::string_view sv = curToken_.literal;
+    uint64_t mult = 1;
+    if (sv.size() >= 2) {
+        std::string_view tail2 = sv.substr(sv.size() - 2);
+        if (tail2 == "KB" || tail2 == "kB" || tail2 == "kb") { mult = 1024ULL; sv.remove_suffix(2); }
+        else if (tail2 == "MB" || tail2 == "mB" || tail2 == "mb") { mult = 1024ULL * 1024ULL; sv.remove_suffix(2); }
+        else if (tail2 == "GB" || tail2 == "gB" || tail2 == "gb") { mult = 1024ULL * 1024ULL * 1024ULL; sv.remove_suffix(2); }
+        else if (tail2 == "ms") { sv.remove_suffix(2); }
+    }
+    if (mult == 1 && !sv.empty() && (sv.back() == 's' || sv.back() == 'm' || sv.back() == 'h')) {
+        sv.remove_suffix(1);
     }
 
-    try {
-        size_t idx = 0;
-        int base = 10;
-        if (cleaned.rfind("0x", 0) == 0 || cleaned.rfind("0X", 0) == 0) base = 16;
-        else if (cleaned.rfind("0b", 0) == 0 || cleaned.rfind("0B", 0) == 0) {
-            cleaned = cleaned.substr(2);
-            base = 2;
-        } else if (cleaned.rfind("0o", 0) == 0 || cleaned.rfind("0O", 0) == 0) {
-            cleaned = cleaned.substr(2);
-            base = 8;
-        }
-        lit->value = std::stoll(cleaned, &idx, base);
-    } catch (...) {
-        try {
-            double fVal = std::stod(cleaned);
-            lit->value = static_cast<int64_t>(fVal);
-        } catch (...) {
-            errors_.push_back("line " + std::to_string(curToken_.line) + ", col " + std::to_string(curToken_.column) +
-                              ": could not parse \"" + std::string(curToken_.literal) + "\" as integer");
-            return nullptr;
-        }
+    int base = 10;
+    if (sv.size() >= 2 && sv[0] == '0') {
+        if (sv[1] == 'x' || sv[1] == 'X') { base = 16; sv.remove_prefix(2); }
+        else if (sv[1] == 'b' || sv[1] == 'B') { base = 2; sv.remove_prefix(2); }
+        else if (sv[1] == 'o' || sv[1] == 'O') { base = 8; sv.remove_prefix(2); }
     }
 
+    char stackBuf[128];
+    const char* first = sv.data();
+    const char* last = sv.data() + sv.size();
+    if (sv.find('_') != std::string_view::npos && sv.size() < sizeof(stackBuf)) {
+        size_t n = 0;
+        for (char c : sv) if (c != '_') stackBuf[n++] = c;
+        first = stackBuf;
+        last = stackBuf + n;
+    }
+
+    uint64_t uval = 0;
+    auto [ptr, ec] = std::from_chars(first, last, uval, base);
+    if (ec == std::errc::result_out_of_range) {
+        uval = std::numeric_limits<uint64_t>::max();
+    } else if (ec != std::errc{} || ptr != last) {
+        errors_.push_back("line " + std::to_string(curToken_.line) + ", col " + std::to_string(curToken_.column) +
+                          ": could not parse \"" + std::string(curToken_.literal) + "\" as integer");
+        return nullptr;
+    }
+
+    uval = (uval > std::numeric_limits<uint64_t>::max() / mult)
+               ? std::numeric_limits<uint64_t>::max()
+               : (uval * mult);
+    lit->value = static_cast<int64_t>(uval);
+    lit->unsignedOverflow = (uval > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
     return lit;
 }
 
