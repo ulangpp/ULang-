@@ -5807,25 +5807,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             Op bitOp = (fnName == "__bit_and") ? Op::BitAnd : ((fnName == "__bit_or") ? Op::BitOr : Op::BitXor);
             VReg dst = currentFn->newVReg(args[0].type);
             emit(Instruction{bitOp, dst, args[0], args[1]});
-            if (args[0].type == Type::U32) {
-                VReg mask = currentFn->newVReg(Type::U32);
-                emit(Instruction{Op::ConstInt, mask, {}, {}, 0xFFFFFFFFLL});
-                VReg masked = currentFn->newVReg(Type::U32);
-                emit(Instruction{Op::BitAnd, masked, dst, mask});
-                return masked;
-            }
             return dst;
         }
         if (fnName == "__bit_not" && args.size() == 1) {
             VReg dst = currentFn->newVReg(args[0].type);
             emit(Instruction{Op::BitNot, dst, args[0]});
-            if (args[0].type == Type::U32) {
-                VReg mask = currentFn->newVReg(Type::U32);
-                emit(Instruction{Op::ConstInt, mask, {}, {}, 0xFFFFFFFFLL});
-                VReg masked = currentFn->newVReg(Type::U32);
-                emit(Instruction{Op::BitAnd, masked, dst, mask});
-                return masked;
-            }
             return dst;
         }
         if (fnName == "__async_yield" && args.empty()) {

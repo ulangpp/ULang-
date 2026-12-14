@@ -790,19 +790,23 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         }
         if (tr->finallyBody) block(tr->finallyBody, sc);
     } else if (auto ret = std::dynamic_pointer_cast<ast::ReturnStatement>(s)) {
-        TypePtr valT = ret->value ? fit(ret->value, fn_->ret, sc) : getVoid();
         if (!fn_) {
+            if (ret->value) expr(ret->value, sc);
             addError(ret->token, "'return' outside of a function", "move 'return' inside a function body");
-        } else {
-            if (fn_->ret == getVoid()) {
-                if (ret->value && valT != getVoid() && valT != getInvalid()) {
-                    addError(ret->token, "void function cannot return a value of type " + valT->toString(),
-                             "remove the return value or add '-> " + valT->toString() + "' to the signature");
-                }
-            } else if (!ret->value) {
+        } else if (fn_->ret == getVoid()) {
+            TypePtr valT = ret->value ? expr(ret->value, sc) : getVoid();
+            if (ret->value && valT != getVoid() && valT != getInvalid()) {
+                addError(ret->token, "void function cannot return a value of type " + valT->toString(),
+                         "remove the return value or add '-> " + valT->toString() + "' to the signature");
+            }
+        } else if (!ret->value) {
+            if (!isEscapeHatch(fn_->ret)) {
                 addError(ret->token, "missing return value in function returning " + fn_->ret->toString(),
                          "return a value of type " + fn_->ret->toString());
-            } else if (!assignable(fn_->ret, valT) && fn_->ret->toString() != valT->toString()) {
+            }
+        } else {
+            TypePtr valT = fit(ret->value, fn_->ret, sc);
+            if (!isEscapeHatch(fn_->ret) && !assignable(fn_->ret, valT) && fn_->ret->toString() != valT->toString()) {
                 addError(ret->token, "cannot return " + valT->toString() + " from function returning " + fn_->ret->toString(),
                          "change the return value or the function return type");
             }
@@ -1867,7 +1871,6 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
         std::vector<TypePtr> argTypes;
         argTypes.reserve(call->arguments.size());
         for (const auto& arg : call->arguments) argTypes.push_back(expr(arg, sc));
-        for (const auto& pair : call->kwargs) expr(pair.second, sc);
 
         if (id->value == "len") {
             expr(call->function, sc);
@@ -1957,6 +1960,32 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
                 }
             }
             return std::make_shared<ListType>(getInt());
+        }
+        if ((id->value == "__bit_and" || id->value == "__bit_or" || id->value == "__bit_xor") && argTypes.size() == 2) {
+            expr(call->function, sc);
+            TypePtr t0 = argTypes[0];
+            TypePtr t1 = fit(call->arguments[1], t0, sc);
+            if (!isInteger(t0) && !isEscapeHatch(t0)) {
+                addError(call->token, "argument 1 to '" + id->value + "' expects integer, got " + t0->toString(),
+                         "pass int, u32, or u64");
+                return getInvalid();
+            }
+            if (!equal(t0, t1) && !isEscapeHatch(t0) && !isEscapeHatch(t1)) {
+                addError(call->token, "cannot mix " + t0->toString() + " and " + t1->toString() + " in '" + id->value + "'",
+                         "use matching integer types");
+                return getInvalid();
+            }
+            return t0;
+        }
+        if (id->value == "__bit_not" && argTypes.size() == 1) {
+            expr(call->function, sc);
+            TypePtr t0 = argTypes[0];
+            if (!isInteger(t0) && !isEscapeHatch(t0)) {
+                addError(call->token, "argument 1 to '__bit_not' expects integer, got " + t0->toString(),
+                         "pass int, u32, or u64");
+                return getInvalid();
+            }
+            return t0;
         }
 
         auto fnT = expr(call->function, sc);
