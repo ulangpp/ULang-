@@ -37,9 +37,16 @@ add_library(ulang_core STATIC
   src/link/elf/elf64_arm64_writer.cpp
 )
 target_include_directories(ulang_core PUBLIC src)
+target_compile_options(ulang_core PRIVATE -fPIC)
 
 add_executable(ulang++ src/cli/main.cpp)
 target_link_libraries(ulang++ PRIVATE ulang_core)
+
+# Shared library (DLL) target
+add_library(ulang SHARED src/cli/main.cpp)
+target_link_libraries(ulang PRIVATE ulang_core)
+target_compile_definitions(ulang PRIVATE BUILDING_ULANG_DLL)
+set_target_properties(ulang PROPERTIES OUTPUT_NAME "ulang" SOVERSION 2.4.4)
 
 add_executable(ulang_tests
   tests/test_main.cpp

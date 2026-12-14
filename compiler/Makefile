@@ -68,9 +68,9 @@ build/u++: build/ulang++
 build/upp: build/ulang++
 	cp -f build/ulang++ build/upp
 
-build/libulang.so: $(CORE_OBJS) src/libulang.cpp
+build/libulang.so: $(CORE_OBJS) src/cli/main.cpp
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -shared -DULANG_BUILD_DLL $(INCLUDES) $(CORE_OBJS) src/libulang.cpp -o $@ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -shared -DULANG_BUILD_DLL $(INCLUDES) $(CORE_OBJS) src/cli/main.cpp -o $@ $(LDFLAGS)
 
 build/ulang_tests: $(CORE_OBJS) $(TEST_SRCS)
 	@mkdir -p build
