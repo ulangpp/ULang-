@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // CLI scaffolding: lex, parse, version, build, run.
+// Also serves as the libulang.dll entry point with C API exports.
+
+#include "libulang.h"
 
 #include <cstdio>
 #include <fstream>
@@ -37,6 +40,24 @@
 #include <cstdlib>
 
 namespace {
+
+constexpr std::string_view kVersion = "ULang++ 2.4.4";
+static std::string gExeName = "ulang++";
+
+std::string extractProgramName(const char* argv0) {
+    if (!argv0 || !*argv0) return "ulang++";
+    std::string s(argv0);
+    size_t lastSlash = s.find_last_of("/\\");
+    if (lastSlash != std::string::npos) {
+        s = s.substr(lastSlash + 1);
+    }
+#ifdef _WIN32
+    if (s.size() >= 4 && (s.substr(s.size() - 4) == ".exe" || s.substr(s.size() - 4) == ".EXE")) {
+        s = s.substr(0, s.size() - 4);
+    }
+#endif
+    return s.empty() ? "ulang++" : s;
+}
 
 bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
                          const std::string& currentFilePath,
@@ -139,7 +160,8 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
     for (const auto& [modFile, modBind] : toLoad) {
         std::ifstream f(modFile);
         if (!f.is_open()) continue;
-        std::string modSrc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        auto modSrc = std::make_shared<std::string>(
+            (std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         auto modLex = std::make_unique<ulang::lexer::Lexer>(modSrc);
         ulang::parser::Parser modP(std::move(modLex));
         auto modProg = modP.parseProgram();
@@ -168,11 +190,9 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
     return true;
 }
 
-constexpr std::string_view kVersion = "ULang++ 2.4.4";
-
 int usage() {
     std::cerr
-        << "usage: ulang++ <command> [options]\n"
+        << "usage: " << gExeName << " <command> [options]\n"
         << "\n"
         << "commands:\n"
         << "  build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] <file>  compile a .upp file\n"
@@ -508,9 +528,12 @@ int handleCheck(const std::vector<std::string>& args) {
 }
 
 int handleIR(const std::vector<std::string>& args) {
+    bool noOpt = false;
     std::string path;
     for (std::size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "-h" || args[i] == "--help") {
+        if (args[i] == "--no-opt") {
+            noOpt = true;
+        } else if (args[i] == "-h" || args[i] == "--help") {
             usage();
             return 0;
         } else if (!args[i].empty() && args[i][0] == '-' && args[i] != "-") {
@@ -536,7 +559,6 @@ int handleIR(const std::vector<std::string>& args) {
     auto lex = std::make_unique<ulang::lexer::Lexer>(source);
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
-
     if (!p.syntaxErrors().empty()) {
         std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
@@ -545,7 +567,12 @@ int handleIR(const std::vector<std::string>& args) {
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
     std::string modErr;
-    if (!loadImportedModules(prog, path, loadedFiles, false, true, modErr)) {
+#ifdef _WIN32
+    bool irIsWin = true;
+#else
+    bool irIsWin = false;
+#endif
+    if (!loadImportedModules(prog, path, loadedFiles, false, irIsWin, modErr)) {
         std::cerr << "ulang++ ir error: " << modErr << '\n';
         return 1;
     }
@@ -562,10 +589,14 @@ int handleIR(const std::vector<std::string>& args) {
         std::cerr << "ulang++ ir error: " << irRes.error << '\n';
         return 1;
     }
+    if (!noOpt) {
+        ulang::ir::optimize(*irRes.program);
+    }
 
     std::cout << irRes.program->toString();
     return 0;
 }
+
 
 int handleBuild(const std::vector<std::string>& args) {
     std::string path;
@@ -953,6 +984,80 @@ int main(int argc, char** argv) {
         return handleLib(args, argv[0]);
     }
 
-    std::cerr << "ulang++: unknown command '" << command << "'\n";
+    std::cerr << gExeName << ": unknown command '" << command << "'\n";
     return usage();
+}
+
+// DLL Export API
+extern "C" {
+
+ULANG_API const char* ulang_version() {
+    return kVersion.data();
+}
+
+ULANG_API int ulang_main(int argc, char** argv) {
+    ulang::cli::installColors();
+    if (argc > 0 && argv && argv[0]) {
+        gExeName = extractProgramName(argv[0]);
+    }
+    std::vector<std::string> args(argv + 1, argv + argc);
+    if (args.empty()) {
+        std::cout << "ULang++ Compiler v2.4.4\n\n";
+        std::cerr << "FATAL: no input file\n";
+        std::cerr << "use --help to see more\n";
+        return 1;
+    }
+    const std::string& command = args[0];
+    if (command == "-h" || command == "--help" || command == "help") {
+        usage();
+        return 0;
+    }
+    if (command == "version" || command == "--version" || command == "-v") {
+        std::cout << kVersion << '\n';
+        return 0;
+    }
+    if (command == "lex") {
+        return handleLex(args);
+    }
+    if (command == "parse") {
+        return handleParse(args);
+    }
+    if (command == "check") {
+        return handleCheck(args);
+    }
+    if (command == "ir") {
+        return handleIR(args);
+    }
+    if (command == "build") {
+        return handleBuild(args);
+    }
+    if (command == "run") {
+        return handleRun(args);
+    }
+    if (command == "lib") {
+        return handleLib(args, argv[0]);
+    }
+    std::cerr << gExeName << ": unknown command '" << command << "'\n";
+    return usage();
+}
+
+ULANG_API int ulang_compile_file(const char* src_path, const char* out_path, const char* target) {
+    std::vector<std::string> args = {"build"};
+    if (out_path && *out_path) {
+        args.push_back("-o");
+        args.push_back(out_path);
+    }
+    if (target && *target) {
+        args.push_back("--target");
+        args.push_back(target);
+    }
+    args.push_back(src_path);
+    return handleBuild(args);
+}
+
+ULANG_API int ulang_check_file(const char* src_path) {
+    std::vector<std::string> args = {"check", src_path};
+    return handleCheck(args);
+}
+
 }
