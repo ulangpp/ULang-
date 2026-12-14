@@ -16,6 +16,21 @@ enum Reg {
     R8 = 8, R9 = 9, R10 = 10, R11 = 11, R12 = 12, R13 = 13, R14 = 14, R15 = 15
 };
 
+struct MagicU32 {
+    uint64_t mult;
+    uint8_t shift;
+};
+
+static inline bool computeMagicU32(uint32_t d, MagicU32& out) {
+    if (d <= 1 || (d & (d - 1)) == 0) return false;
+    uint8_t s = 0;
+    while ((1ULL << s) < static_cast<uint64_t>(d)) ++s;
+    __uint128_t num = static_cast<__uint128_t>(1) << (32 + s);
+    out.mult = static_cast<uint64_t>((num + d - 1) / d);
+    out.shift = s;
+    return true;
+}
+
 static constexpr Reg kCalleeSavedPool[] = {RBX, R12, R13, R14, R15};
 static constexpr Reg kVolatilePool[] = {R10, R11};
 
@@ -457,8 +472,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     break;
                 case ir::Op::Div:
                 case ir::Op::Mod:
-                    if (inst->dst.type != ir::Type::F64 && inst->src1.type != ir::Type::F64 && pow2Shift(cv) > 0) {
-                        s2Inlined = true;
+                    if (inst->dst.type != ir::Type::F64 && inst->src1.type != ir::Type::F64) {
+                        if (pow2Shift(cv) > 0) s2Inlined = true;
+                        else if (inst->dst.type == ir::Type::U32) {
+                            MagicU32 dummy{};
+                            if (computeMagicU32(static_cast<uint32_t>(cv), dummy)) s2Inlined = true;
+                        }
                     }
                     break;
                 case ir::Op::Shl:
@@ -1104,6 +1123,25 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitStoreVReg(did, dstR);
                     break;
                 }
+                if (is32 && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
+                    uint32_t d = static_cast<uint32_t>(constValOf[s2id]);
+                    MagicU32 mag{};
+                    if (computeMagicU32(d, mag)) {
+                        Reg dstR = dstTargetReg(did);
+                        Reg s1R = regOrLoad(s1id, R10);
+                        if (s1R == RAX || s1R == RCX || s1R == RDX) {
+                            emitMovRR32(R10, s1R);
+                            s1R = R10;
+                        }
+                        emitMovRR32(RAX, s1R);
+                        emitMovImm64(RCX, static_cast<int64_t>(mag.mult));
+                        emitBytes({0x48, 0xF7, 0xE1}); // mul rcx -> RDX:RAX = x * M
+                        emitBytes({0x48, 0x0F, 0xAC, 0xD0, static_cast<uint8_t>(32 + mag.shift)}); // shrd rax, rdx, (32 + s)
+                        if (dstR != RAX) emitMovRR32(dstR, RAX);
+                        emitStoreVReg(did, dstR);
+                        break;
+                    }
+                }
                 emitLoadVReg(RAX, s1id);
                 Reg s2R = regOrLoad(s2id, RCX);
                 if (isUnsigned) {
@@ -1166,6 +1204,28 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     }
                     emitStoreVReg(did, dstR);
                     break;
+                }
+                if (is32 && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
+                    uint32_t d = static_cast<uint32_t>(constValOf[s2id]);
+                    MagicU32 mag{};
+                    if (computeMagicU32(d, mag)) {
+                        Reg dstR = dstTargetReg(did);
+                        Reg s1R = regOrLoad(s1id, R10);
+                        if (s1R == RAX || s1R == RCX || s1R == RDX) {
+                            emitMovRR32(R10, s1R);
+                            s1R = R10;
+                        }
+                        emitMovRR32(RAX, s1R);
+                        emitMovImm64(RCX, static_cast<int64_t>(mag.mult));
+                        emitBytes({0x48, 0xF7, 0xE1}); // mul rcx -> RDX:RAX = x * M
+                        emitBytes({0x48, 0x0F, 0xAC, 0xD0, static_cast<uint8_t>(32 + mag.shift)}); // shrd rax, rdx, (32 + s) -> EAX = q
+                        emitImulRRI32(RCX, RAX, static_cast<int32_t>(d)); // ECX = q * d
+                        emitMovRR32(RAX, s1R);
+                        emitAluRR32(0x29, RAX, RCX); // EAX = x - q * d
+                        if (dstR != RAX) emitMovRR32(dstR, RAX);
+                        emitStoreVReg(did, dstR);
+                        break;
+                    }
                 }
                 emitLoadVReg(RAX, s1id);
                 Reg s2R = regOrLoad(s2id, RCX);
