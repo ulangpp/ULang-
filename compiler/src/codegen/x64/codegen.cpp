@@ -950,6 +950,45 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     break;
                 }
                 bool is32 = (inst->dst.type == ir::Type::U32);
+                if ((inst->op == ir::Op::BitOr || inst->op == ir::Op::Add) &&
+                    (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64 || inst->dst.type == ir::Type::I64)) {
+                    int s1id = inst->src1.id;
+                    int s2id = inst->src2.id;
+                    if (s1id >= 0 && s1id < totalVRegs && defCount[s1id] == 1 && singleDefInst[s1id] &&
+                        s2id >= 0 && s2id < totalVRegs && defCount[s2id] == 1 && singleDefInst[s2id]) {
+                        const ir::Instruction* i1 = singleDefInst[s1id];
+                        const ir::Instruction* i2 = singleDefInst[s2id];
+                        const ir::Instruction* shlInst = nullptr;
+                        const ir::Instruction* shrInst = nullptr;
+                        if (i1->op == ir::Op::Shl && i2->op == ir::Op::Shr) { shlInst = i1; shrInst = i2; }
+                        else if (i2->op == ir::Op::Shl && i1->op == ir::Op::Shr) { shlInst = i2; shrInst = i1; }
+                        if (shlInst && shrInst && shlInst->src1.id >= 0 && shlInst->src1.id == shrInst->src1.id) {
+                            auto getShiftConst = [&](const ir::Instruction* shInst, int64_t& outK) -> bool {
+                                if (shInst->src2.id < 0 && shInst->intVal > 0) { outK = shInst->intVal; return true; }
+                                if (shInst->src2.id >= 0 && shInst->src2.id < totalVRegs && isConstVReg[shInst->src2.id]) {
+                                    outK = constValOf[shInst->src2.id];
+                                    return outK > 0;
+                                }
+                                return false;
+                            };
+                            int64_t kL = 0, kR = 0;
+                            int64_t width = is32 ? 32 : 64;
+                            if (getShiftConst(shlInst, kL) && getShiftConst(shrInst, kR) && (kL + kR == width)) {
+                                Reg dstR = dstTargetReg(inst->dst.id);
+                                Reg baseR = regOrLoad(shlInst->src1.id, dstR);
+                                if (is32) {
+                                    emitMovRR32(dstR, baseR);
+                                    emitShiftRI32(0, dstR, static_cast<uint8_t>(kL)); // rol r32, kL (ext=0!)
+                                } else {
+                                    emitMovRR(dstR, baseR);
+                                    emitShiftRI(0, dstR, static_cast<uint8_t>(kL));   // rol r64, kL (ext=0!)
+                                }
+                                emitStoreVReg(inst->dst.id, dstR);
+                                break;
+                            }
+                        }
+                    }
+                }
                 uint8_t ext = (inst->op == ir::Op::Add) ? 0 :
                               (inst->op == ir::Op::Sub) ? 5 :
                               (inst->op == ir::Op::BitAnd) ? 4 :
