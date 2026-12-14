@@ -32,7 +32,8 @@ static inline bool computeMagicU32(uint32_t d, MagicU32& out) {
 }
 
 static constexpr Reg kCalleeSavedPool[] = {RBX, R12, R13, R14, R15};
-static constexpr Reg kVolatilePool[] = {R10, R11};
+static constexpr Reg kVolatilePool[] = {R8, R9, R10, R11};
+static constexpr int kNumVolatileRegs = sizeof(kVolatilePool) / sizeof(kVolatilePool[0]);
 
 struct FuncContext {
     const ir::Function& irFn;
@@ -378,22 +379,24 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
 
         // 1. Allocate volatile registers (R10, R11) greedily per basic block for non-call-crossing temps
         if (!hasSyscallOp) {
+            std::vector<int> localCands;
             for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
-                std::vector<int> localCands;
+                localCands.clear();
                 for (int id = 0; id < totalVRegs; ++id) {
-                    if (!ineligible[id] && !crossesCall[id] && defBlk[id] == static_cast<int>(bi) && lastUseIdx[id] >= 0) {
+                    if (!ineligible[id] && !crossesCall[id] && defIdx[id] >= 0 &&
+                        defBlk[id] == static_cast<int>(bi) && lastUseIdx[id] >= 0) {
                         localCands.push_back(id);
                     }
                 }
                 std::sort(localCands.begin(), localCands.end(), [&](int a, int b) {
-                    if (defIdx[a] != defIdx[b]) return defIdx[a] < defIdx[b];
+                    if (defIdx[a] != defIdx[b]) { localCands.clear(); return defIdx[a] < defIdx[b]; }
                     return a < b;
                 });
-                int regFreeAfter[2] = {-1, -1};
+                int regFreeAfter[kNumVolatileRegs] = {-1, -1, -1, -1};
                 for (int id : localCands) {
-                    int start = std::max(0, defIdx[id]);
+                    int start = defIdx[id];
                     int end = lastUseIdx[id];
-                    for (int ri = 0; ri < 2; ++ri) {
+                    for (int ri = 0; ri < kNumVolatileRegs; ++ri) {
                         if (regFreeAfter[ri] < start) {
                             ctx.vregReg[id] = kVolatilePool[ri];
                             regFreeAfter[ri] = end;
