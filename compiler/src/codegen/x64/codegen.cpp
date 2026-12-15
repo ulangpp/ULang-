@@ -377,7 +377,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
-        // 1. Allocate volatile registers (R10, R11) greedily per basic block for non-call-crossing temps
+        // 1. Allocate volatile registers (R8..R11) greedily per basic block for non-call-crossing temps
         if (!hasSyscallOp) {
             std::vector<int> localCands;
             for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
@@ -389,7 +389,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     }
                 }
                 std::sort(localCands.begin(), localCands.end(), [&](int a, int b) {
-                    if (defIdx[a] != defIdx[b]) { localCands.clear(); return defIdx[a] < defIdx[b]; }
+                    if (defIdx[a] != defIdx[b]) return defIdx[a] < defIdx[b];
                     return a < b;
                 });
                 int regFreeAfter[kNumVolatileRegs] = {-1, -1, -1, -1};
@@ -407,7 +407,36 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
-        // 2. Allocate callee-saved registers for remaining hot/call-crossing VRegs
+        // 2. Allocate global registers for remaining hot/call-crossing VRegs.
+        // When the function makes no calls, caller-saved scratch registers not used
+        // to pass incoming parameters are also preserved across the entire function.
+        std::vector<Reg> globalPool(std::begin(kCalleeSavedPool), std::end(kCalleeSavedPool));
+        if (!hasAnyCall && !hasSyscallOp && !hasBareMetalStub) {
+            static const Reg kSysVArgs[] = {RDI, RSI, RDX, RCX, R8, R9};
+            static const Reg kWin64Args[] = {RCX, RDX, R8, R9};
+            const Reg* inParamRegs = (abi_ == ABI::Win64) ? kWin64Args : kSysVArgs;
+            size_t inParamCount = std::min(fn.params.size(), numParamRegsCount);
+
+            auto canUseGlobalScratch = [&](Reg r) -> bool {
+                if (std::find(globalPool.begin(), globalPool.end(), r) != globalPool.end()) return false;
+                for (size_t pi = 0; pi < inParamCount; ++pi) {
+                    if (inParamRegs[pi] == r) return false;
+                }
+                for (int vr : ctx.vregReg) {
+                    if (vr == r) return false;
+                }
+                return true;
+            };
+
+            for (Reg r : kVolatilePool) {
+                if (canUseGlobalScratch(r)) globalPool.push_back(r);
+            }
+            if (abi_ == ABI::SysV) {
+                for (Reg r : {RDI, RSI}) {
+                    if (canUseGlobalScratch(r)) globalPool.push_back(r);
+                }
+            }
+        }
         std::vector<int64_t> score(static_cast<size_t>(totalVRegs) + 1, 0);
         for (const auto& p : fn.params) {
             if (p.id >= 0 && p.id < totalVRegs) score[p.id] += 1;
@@ -431,10 +460,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             if (score[a] != score[b]) return score[a] > score[b];
             return a < b;
         });
-        size_t nAlloc = std::min<size_t>(cands.size(), sizeof(kCalleeSavedPool) / sizeof(kCalleeSavedPool[0]));
+        size_t nAlloc = std::min<size_t>(cands.size(), globalPool.size());
         for (size_t i = 0; i < nAlloc; ++i) {
-            ctx.vregReg[cands[i]] = kCalleeSavedPool[i];
-            ctx.usedSaved.push_back(kCalleeSavedPool[i]);
+            Reg r = globalPool[i];
+            ctx.vregReg[cands[i]] = r;
+            if (r == RBX || r == R12 || r == R13 || r == R14 || r == R15) {
+                ctx.usedSaved.push_back(r);
+            }
         }
     }
 
@@ -545,7 +577,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         emitBytes({rex, 0x89, modrm});
     };
     auto emitMovRR32 = [&](Reg dst, Reg src) {
-        // Always emit mov r32, r32 to zero-extend upper 32 bits (even if dst == src).
+        if (dst == src) return;
         uint8_t rex = ((src >= 8) ? 0x04 : 0) | ((dst >= 8) ? 0x01 : 0);
         uint8_t modrm = 0xC0 | ((src & 7) << 3) | (dst & 7);
         if (rex) emitBytes({static_cast<uint8_t>(0x40 | rex), 0x89, modrm});

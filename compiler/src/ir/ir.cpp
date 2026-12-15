@@ -1020,6 +1020,43 @@ void optimizeFunction(Function& fn) {
         }
     }
 
+    // Merge linear basic blocks (b1 ends with unconditional Jmp to b2, and b2 has single predecessor)
+    bool mergedAny = true;
+    while (mergedAny) {
+        mergedAny = false;
+        std::unordered_map<const Block*, int> predCount;
+        if (!fn.blocks.empty()) predCount[fn.blocks[0].get()] = 1; // entry block
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->target) predCount[inst->target]++;
+                if (inst->elseTgt) predCount[inst->elseTgt]++;
+            }
+        }
+        for (size_t i = 0; i < fn.blocks.size(); ++i) {
+            Block* b1 = fn.blocks[i].get();
+            if (b1->instructions.empty()) continue;
+            Instruction* last = b1->instructions.back().get();
+            if (last->op != Op::Jmp || !last->target || last->target == b1) continue;
+            Block* b2 = last->target;
+            if (predCount[b2] != 1) continue;
+
+            // Find b2 index and splice its instructions into b1
+            size_t b2Idx = fn.blocks.size();
+            for (size_t j = 0; j < fn.blocks.size(); ++j) {
+                if (fn.blocks[j].get() == b2) { b2Idx = j; break; }
+            }
+            if (b2Idx == fn.blocks.size() || b2Idx == 0) continue;
+
+            b1->instructions.pop_back(); // remove Jmp to b2
+            for (auto& inst : b2->instructions) {
+                b1->instructions.push_back(std::move(inst));
+            }
+            fn.blocks.erase(fn.blocks.begin() + static_cast<ptrdiff_t>(b2Idx));
+            mergedAny = true;
+            break;
+        }
+    }
+
     // Compact VReg IDs to shrink stack frame size.
     std::vector<int> remap(static_cast<size_t>(fn.nextVRegId) + 1, -1);
     int nextId = 0;
@@ -1164,6 +1201,7 @@ void inlineSmallFunctions(Program& prog) {
             }
         }
         if (changed) {
+            optimizeFunction(*caller);
             optimizeFunction(*caller);
         }
     }
