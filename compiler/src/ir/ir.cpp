@@ -1042,10 +1042,138 @@ void optimizeFunction(Function& fn) {
 
 } // namespace
 
+void inlineSmallFunctions(Program& prog) {
+    std::unordered_map<std::string, const Function*> candidates;
+    for (const auto& fn : prog.functions) {
+        if (!fn || fn.get() == prog.entryFn || fn->isExtern || fn->isAsync || fn->blocks.empty()) continue;
+        if (fn->blocks.size() > 4) continue;
+        size_t instCount = 0;
+        bool ok = true;
+        for (const auto& b : fn->blocks) {
+            instCount += b->instructions.size();
+            for (const auto& inst : b->instructions) {
+                if ((inst->op == Op::Call && inst->callName == fn->name) ||
+                    inst->op == Op::SlotAddr || inst->op == Op::CpuIsrStub ||
+                    inst->op == Op::CpuSyscallStub || inst->op == Op::AsyncSpawn) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) break;
+        }
+        if (ok && instCount > 0 && instCount <= 35) {
+            candidates[fn->name] = fn.get();
+        }
+    }
+    if (candidates.empty()) return;
+
+    for (auto& caller : prog.functions) {
+        if (!caller || caller->isExtern || caller->blocks.empty()) continue;
+        size_t callerInsts = 0;
+        for (const auto& b : caller->blocks) callerInsts += b->instructions.size();
+        if (callerInsts > 320) continue;
+
+        bool changed = false;
+        for (size_t bi = 0; bi < caller->blocks.size(); ++bi) {
+            Block* blk = caller->blocks[bi].get();
+            for (size_t ii = 0; ii < blk->instructions.size(); ++ii) {
+                Instruction* inst = blk->instructions[ii].get();
+                if (inst->op != Op::Call || inst->callName == caller->name) continue;
+                auto candIt = candidates.find(inst->callName);
+                if (candIt == candidates.end()) continue;
+                const Function* callee = candIt->second;
+                if (callee->params.size() != inst->args.size()) continue;
+
+                size_t calleeInsts = 0;
+                for (const auto& cb : callee->blocks) calleeInsts += cb->instructions.size();
+                if (callerInsts + calleeInsts > 360) continue;
+
+                VReg callDst = inst->dst;
+                std::vector<VReg> callArgs = inst->args;
+                int vregBase = caller->nextVRegId;
+                caller->nextVRegId += callee->nextVRegId;
+
+                auto shiftVReg = [&](VReg r) -> VReg {
+                    if (r.id >= 0) r.id += vregBase;
+                    return r;
+                };
+
+                // Split current block at call site into `blk` (prefix) and `afterBlk` (suffix).
+                Block* afterBlk = caller->newBlock(blk->name + "_inl_cont");
+                for (size_t k = ii + 1; k < blk->instructions.size(); ++k) {
+                    afterBlk->instructions.push_back(std::move(blk->instructions[k]));
+                }
+                blk->instructions.resize(ii); // removes the Call instruction
+
+                // Bind callee parameters in caller block.
+                for (size_t pi = 0; pi < callee->params.size(); ++pi) {
+                    auto cp = std::make_unique<Instruction>();
+                    cp->op = Op::Copy;
+                    cp->dst = shiftVReg(callee->params[pi]);
+                    cp->src1 = callArgs[pi];
+                    blk->instructions.push_back(std::move(cp));
+                }
+
+                // Clone callee blocks.
+                std::unordered_map<const Block*, Block*> blockMap;
+                std::vector<Block*> clonedBlocks;
+                clonedBlocks.reserve(callee->blocks.size());
+                for (const auto& cb : callee->blocks) {
+                    Block* nb = caller->newBlock(callee->name + "_" + cb->name);
+                    blockMap[cb.get()] = nb;
+                    clonedBlocks.push_back(nb);
+                }
+
+                auto entryJmp = std::make_unique<Instruction>();
+                entryJmp->op = Op::Jmp;
+                entryJmp->target = clonedBlocks[0];
+                blk->instructions.push_back(std::move(entryJmp));
+
+                for (size_t cbi = 0; cbi < callee->blocks.size(); ++cbi) {
+                    const Block* srcB = callee->blocks[cbi].get();
+                    Block* dstB = clonedBlocks[cbi];
+                    for (const auto& srcInst : srcB->instructions) {
+                        if (srcInst->op == Op::Ret) {
+                            if (callDst.type != Type::Void && callDst.id >= 0 && srcInst->src1.id >= 0) {
+                                auto retCp = std::make_unique<Instruction>();
+                                retCp->op = Op::Copy;
+                                retCp->dst = callDst;
+                                retCp->src1 = shiftVReg(srcInst->src1);
+                                dstB->instructions.push_back(std::move(retCp));
+                            }
+                            auto retJmp = std::make_unique<Instruction>();
+                            retJmp->op = Op::Jmp;
+                            retJmp->target = afterBlk;
+                            dstB->instructions.push_back(std::move(retJmp));
+                            continue;
+                        }
+                        auto ni = std::make_unique<Instruction>(*srcInst);
+                        ni->dst = shiftVReg(ni->dst);
+                        ni->src1 = shiftVReg(ni->src1);
+                        ni->src2 = shiftVReg(ni->src2);
+                        for (auto& a : ni->args) a = shiftVReg(a);
+                        if (ni->target && blockMap.count(ni->target)) ni->target = blockMap[ni->target];
+                        if (ni->elseTgt && blockMap.count(ni->elseTgt)) ni->elseTgt = blockMap[ni->elseTgt];
+                        dstB->instructions.push_back(std::move(ni));
+                    }
+                }
+
+                callerInsts += calleeInsts;
+                changed = true;
+                break; // `blk` was truncated at `ii`; `afterBlk` will be visited later in `caller->blocks`
+            }
+        }
+        if (changed) {
+            optimizeFunction(*caller);
+        }
+    }
+}
+
 void optimize(Program& prog) {
     for (auto& fn : prog.functions) {
         if (fn) optimizeFunction(*fn);
     }
+    inlineSmallFunctions(prog);
 }
 
 } // namespace ulang::ir
