@@ -953,48 +953,127 @@ void optimizeFunction(Function& fn) {
         }
     }
 
-    // Tail Call Optimization (TCO) - convert self-recursive tail calls to jumps
-    // with parallel parameter assignment before jumping to fn.blocks[0].
-    if (!fn.blocks.empty()) {
-        for (auto& b : fn.blocks) {
-            size_t instCount = b->instructions.size();
-            if (instCount < 2) continue;
-
-            auto& secondLast = b->instructions[instCount - 2];
-            auto& last = b->instructions[instCount - 1];
-
-            if (secondLast->op == Op::Call &&
-                secondLast->callName == fn.name &&
-                last->op == Op::Ret &&
-                secondLast->args.size() == fn.params.size() &&
-                (last->src1.id < 0 || last->src1.id == secondLast->dst.id)) {
-
-                std::vector<VReg> callArgs = std::move(secondLast->args);
-                b->instructions.resize(instCount - 2);
-
-                // Stage into fresh temporaries first so parallel swaps (e.g. f(b, a)) work.
-                std::vector<VReg> temps;
-                temps.reserve(callArgs.size());
-                for (size_t i = 0; i < callArgs.size(); ++i) {
-                    VReg tmp = fn.newVReg(fn.params[i].type);
-                    auto cp = std::make_unique<Instruction>();
-                    cp->op = Op::Copy;
-                    cp->dst = tmp;
-                    cp->src1 = callArgs[i];
-                    b->instructions.push_back(std::move(cp));
-                    temps.push_back(tmp);
+    // Tail Recursion Modulo Addition: convert `return other + fn(args)` / `return fn(args) + other`
+    // into an accumulator loop so tree/linear recursions (e.g. fib, sum) halve their call depth.
+    if (!fn.blocks.empty() && !fn.isAsync && !fn.isExtern &&
+        (fn.returnType == Type::I64 || fn.returnType == Type::U32 || fn.returnType == Type::U64)) {
+        bool hasSlotOrErr = false;
+        std::vector<int> vregUses(static_cast<size_t>(fn.nextVRegId) + 1, 0);
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->op == Op::SlotAddr || inst->op == Op::SetErr || inst->op == Op::GetErr) {
+                    hasSlotOrErr = true;
                 }
-                for (size_t i = 0; i < temps.size(); ++i) {
-                    auto cp = std::make_unique<Instruction>();
-                    cp->op = Op::Copy;
-                    cp->dst = fn.params[i];
-                    cp->src1 = temps[i];
-                    b->instructions.push_back(std::move(cp));
+                if (inst->src1.id >= 0 && inst->src1.id < fn.nextVRegId) vregUses[inst->src1.id]++;
+                if (inst->src2.id >= 0 && inst->src2.id < fn.nextVRegId) vregUses[inst->src2.id]++;
+                for (const auto& a : inst->args) {
+                    if (a.id >= 0 && a.id < fn.nextVRegId) vregUses[a.id]++;
                 }
-                auto jmp = std::make_unique<Instruction>();
-                jmp->op = Op::Jmp;
-                jmp->target = fn.blocks[0].get();
-                b->instructions.push_back(std::move(jmp));
+            }
+        }
+        if (!hasSlotOrErr) {
+            bool hasModuloAddTail = false;
+            for (const auto& b : fn.blocks) {
+                size_t n = b->instructions.size();
+                if (n < 3) continue;
+                const auto& iCall = b->instructions[n - 3];
+                const auto& iAdd  = b->instructions[n - 2];
+                const auto& iRet  = b->instructions[n - 1];
+                if (iCall->op == Op::Call && iCall->callName == fn.name &&
+                    iCall->args.size() == fn.params.size() &&
+                    iAdd->op == Op::Add && iRet->op == Op::Ret &&
+                    iCall->dst.id >= 0 && vregUses[iCall->dst.id] == 1 &&
+                    iAdd->dst.id >= 0 && vregUses[iAdd->dst.id] == 1 &&
+                    iRet->src1.id == iAdd->dst.id &&
+                    ((iAdd->src1.id == iCall->dst.id && iAdd->src2.id != iCall->dst.id) ||
+                     (iAdd->src2.id == iCall->dst.id && iAdd->src1.id != iCall->dst.id))) {
+                    hasModuloAddTail = true;
+                    break;
+                }
+            }
+
+            if (hasModuloAddTail) {
+                Block* loopTarget = fn.blocks[0].get();
+                VReg accReg = fn.newVReg(fn.returnType);
+                auto initBlk = std::make_unique<Block>();
+                initBlk->name = "tco_acc_init";
+                auto zeroInst = std::make_unique<Instruction>();
+                zeroInst->op = Op::ConstInt;
+                zeroInst->dst = accReg;
+                zeroInst->intVal = 0;
+                initBlk->instructions.push_back(std::move(zeroInst));
+                auto jmpEntry = std::make_unique<Instruction>();
+                jmpEntry->op = Op::Jmp;
+                jmpEntry->target = loopTarget;
+                initBlk->instructions.push_back(std::move(jmpEntry));
+                fn.blocks.insert(fn.blocks.begin(), std::move(initBlk));
+
+                for (size_t bi = 1; bi < fn.blocks.size(); ++bi) {
+                    auto& b = fn.blocks[bi];
+                    size_t n = b->instructions.size();
+                    if (n >= 3) {
+                        auto& iCall = b->instructions[n - 3];
+                        auto& iAdd  = b->instructions[n - 2];
+                        auto& iRet  = b->instructions[n - 1];
+                        if (iCall->op == Op::Call && iCall->callName == fn.name &&
+                            iCall->args.size() == fn.params.size() &&
+                            iAdd->op == Op::Add && iRet->op == Op::Ret &&
+                            iCall->dst.id >= 0 && vregUses[iCall->dst.id] == 1 &&
+                            iAdd->dst.id >= 0 && vregUses[iAdd->dst.id] == 1 &&
+                            iRet->src1.id == iAdd->dst.id &&
+                            ((iAdd->src1.id == iCall->dst.id && iAdd->src2.id != iCall->dst.id) ||
+                             (iAdd->src2.id == iCall->dst.id && iAdd->src1.id != iCall->dst.id))) {
+
+                            VReg otherReg = (iAdd->src1.id == iCall->dst.id) ? iAdd->src2 : iAdd->src1;
+                            std::vector<VReg> callArgs = std::move(iCall->args);
+                            b->instructions.resize(n - 3);
+
+                            auto accAdd = std::make_unique<Instruction>();
+                            accAdd->op = Op::Add;
+                            accAdd->dst = accReg;
+                            accAdd->src1 = accReg;
+                            accAdd->src2 = otherReg;
+                            b->instructions.push_back(std::move(accAdd));
+
+                            std::vector<VReg> temps;
+                            temps.reserve(callArgs.size());
+                            for (size_t i = 0; i < callArgs.size(); ++i) {
+                                VReg tmp = fn.newVReg(fn.params[i].type);
+                                auto cp = std::make_unique<Instruction>();
+                                cp->op = Op::Copy;
+                                cp->dst = tmp;
+                                cp->src1 = callArgs[i];
+                                b->instructions.push_back(std::move(cp));
+                                temps.push_back(tmp);
+                            }
+                            for (size_t i = 0; i < temps.size(); ++i) {
+                                auto cp = std::make_unique<Instruction>();
+                                cp->op = Op::Copy;
+                                cp->dst = fn.params[i];
+                                cp->src1 = temps[i];
+                                b->instructions.push_back(std::move(cp));
+                            }
+                            auto jmp = std::make_unique<Instruction>();
+                            jmp->op = Op::Jmp;
+                            jmp->target = loopTarget;
+                            b->instructions.push_back(std::move(jmp));
+                            continue;
+                        }
+                    }
+
+                    // Rewrite remaining normal `ret val` to `ret (acc + val)`
+                    if (n >= 1 && b->instructions[n - 1]->op == Op::Ret && b->instructions[n - 1]->src1.id >= 0) {
+                        VReg retVal = b->instructions[n - 1]->src1;
+                        VReg sumRet = fn.newVReg(fn.returnType);
+                        auto addFinal = std::make_unique<Instruction>();
+                        addFinal->op = Op::Add;
+                        addFinal->dst = sumRet;
+                        addFinal->src1 = accReg;
+                        addFinal->src2 = retVal;
+                        b->instructions.insert(b->instructions.begin() + static_cast<ptrdiff_t>(n - 1), std::move(addFinal));
+                        b->instructions.back()->src1 = sumRet;
+                    }
+                }
             }
         }
     }
@@ -1054,6 +1133,123 @@ void optimizeFunction(Function& fn) {
             fn.blocks.erase(fn.blocks.begin() + static_cast<ptrdiff_t>(b2Idx));
             mergedAny = true;
             break;
+        }
+    }
+
+    // Loop-Invariant Load Hoisting (LICM):
+    if (fn.blocks.size() >= 2) {
+        std::unordered_map<const Block*, size_t> blkPos;
+        for (size_t i = 0; i < fn.blocks.size(); ++i) blkPos[fn.blocks[i].get()] = i;
+
+        for (size_t bi = 1; bi < fn.blocks.size(); ++bi) {
+            Block* header = fn.blocks[bi].get();
+            int inEdges = 0;
+            for (size_t bj = 0; bj < fn.blocks.size(); ++bj) {
+                for (const auto& inst : fn.blocks[bj]->instructions) {
+                    if (inst->target == header) inEdges++;
+                    if (inst->elseTgt == header) inEdges++;
+                }
+            }
+            if (inEdges < 2) continue;
+
+            std::unordered_set<Block*> loopBlocks;
+            loopBlocks.insert(header);
+            std::vector<Block*> work;
+            std::unordered_map<Block*, std::vector<Block*>> preds;
+            for (const auto& b : fn.blocks) {
+                for (const auto& inst : b->instructions) {
+                    if (inst->target) preds[inst->target].push_back(b.get());
+                    if (inst->elseTgt) preds[inst->elseTgt].push_back(b.get());
+                }
+            }
+            for (size_t bj = bi; bj < fn.blocks.size(); ++bj) {
+                Block* cand = fn.blocks[bj].get();
+                bool jumpsToHdr = false;
+                for (const auto& inst : cand->instructions) {
+                    if (inst->target == header || inst->elseTgt == header) jumpsToHdr = true;
+                }
+                if (jumpsToHdr && loopBlocks.insert(cand).second) {
+                    work.push_back(cand);
+                }
+            }
+            if (loopBlocks.size() < 2) continue;
+            while (!work.empty()) {
+                Block* cur = work.back();
+                work.pop_back();
+                for (Block* p : preds[cur]) {
+                    if (loopBlocks.insert(p).second) {
+                        work.push_back(p);
+                    }
+                }
+            }
+
+            Block* preheader = nullptr;
+            bool multiPreheader = false;
+            for (Block* p : preds[header]) {
+                if (loopBlocks.count(p) == 0) {
+                    if (!preheader) preheader = p;
+                    else if (preheader != p) multiPreheader = true;
+                }
+            }
+            if (!preheader || multiPreheader || preheader->instructions.empty()) continue;
+            if (preheader->instructions.back()->op != Op::Jmp ||
+                preheader->instructions.back()->target != header) {
+                continue;
+            }
+
+            bool loopMutatesMemory = false;
+            std::unordered_set<int> modifiedInLoop;
+            for (Block* lb : loopBlocks) {
+                for (const auto& inst : lb->instructions) {
+                    if (inst->dst.id >= 0) modifiedInLoop.insert(inst->dst.id);
+                    switch (inst->op) {
+                    case Op::Store:
+                    case Op::RawStore:
+                    case Op::StoreGlobal:
+                    case Op::Call:
+                    case Op::CallPtr:
+                    case Op::Alloc:
+                    case Op::ConcatStr:
+                    case Op::IntToStr:
+                    case Op::FloatToStr:
+                    case Op::AsyncSpawn:
+                    case Op::AsyncYield:
+                    case Op::AsyncAwait:
+                    case Op::AsyncSleep:
+                    case Op::AsyncWaitAll:
+                        loopMutatesMemory = true;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+            }
+            if (loopMutatesMemory) continue;
+
+            for (Block* lb : loopBlocks) {
+                for (size_t ii = 0; ii < lb->instructions.size(); ++ii) {
+                    Instruction* inst = lb->instructions[ii].get();
+                    if (inst->op != Op::Load) continue;
+                    int ptrId = inst->src1.id;
+                    int dstId = inst->dst.id;
+                    if (ptrId < 0 || dstId < 0) continue;
+                    if (modifiedInLoop.count(ptrId)) continue;
+
+                    int dstDefs = 0;
+                    for (const auto& bAny : fn.blocks) {
+                        for (const auto& iAny : bAny->instructions) {
+                            if (iAny->dst.id == dstId) dstDefs++;
+                        }
+                    }
+                    if (dstDefs != 1) continue;
+
+                    auto hoisted = std::make_unique<Instruction>(*inst);
+                    preheader->instructions.insert(
+                        preheader->instructions.end() - 1,
+                        std::move(hoisted));
+                    inst->op = Op::Nop;
+                }
+            }
         }
     }
 
