@@ -358,38 +358,63 @@ struct Buffer {
 
 ### Платформы (--target)
 
+**Хостинг (со стандартной библиотекой):**
 - `windows/amd64` — PE32+ exe (по умолчанию на Windows)
+- `windows/arm64` — PE32+ exe для Windows ARM64
 - `linux/amd64` — ELF64 (по умолчанию на Linux)
-- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
-- `efi` — UEFI приложение
-- `raw` / `bin` — сырой бинарник
+- `linux/arm64` — ELF64 для Linux ARM64
+
+**Bare-metal / Разработка ОС:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` — ядро Multiboot 1+2 (x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` — ядро Multiboot (ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` — freestanding бинарник (без stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` — freestanding бинарник (ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` — UEFI приложение (x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` — UEFI приложение (ARM64)
+
+**Сырой бинарник:**
+- `raw` / `bin` — сырой бинарник (архитектура из `--arch`)
 
 ### Архитектуры (--arch)
 
 - `x86_64` (по умолчанию)
-- `x86_32` / `i386`
+- `x86_32` / `i386` (32-битный x86, только Linux)
 - `arm64` / `aarch64`
 
 ### Примеры компиляции
 
 ```bash
-# Windows exe
+# Windows exe (родная платформа)
 ulang++ build main.upp
 
-# Linux ELF
+# Linux ELF (родная платформа)
+ulang++ build main.upp
+
+# Кросс-компиляция Windows -> Linux
 ulang++ build --target linux/amd64 main.upp
 
-# Bare-metal kernel
-ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+# Кросс-компиляция в ARM64
+ulang++ build --arch arm64 --target linux/amd64 main.upp
+
+# Bare-metal kernel (Multiboot)
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
 
 # UEFI приложение
-ulang++ build --target efi -o BOOTX64.EFI boot.upp
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# DLL
+# DLL (Windows)
 ulang++ build --dll -o mylib.dll mylib.upp
 
-# GUI приложение
+# Shared library (Linux)
+ulang++ build --dll -o mylib.so mylib.upp
+
+# GUI приложение (Windows, без консоли)
 ulang++ build --gui -o app.exe main.upp
+
+# Freestanding (без stdlib)
+ulang++ build --target linux/amd64/freestanding -o app main.upp
 ```
 
 ---
@@ -412,10 +437,10 @@ ulang++ build --gui -o app.exe main.upp
 - Отдельный линковщик (нет объектных файлов, таблиц символов, relocs)
 - Mark-sweep GC (существует в runtime/, но не линкуется)
 - Green-thread scheduler (существует, но не линкуется)
-- Value semantics (`T&` ссылки)
 - Корутины/атомики (кроме базового async/await)
 - Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем и syscalls; переход в Ring 3 доступен через `cpu.enter_userspace`, но полноценного ядерного runtime для user mode нет (в hosted-программах доступен `std.ring3`)
-- Вывод `float` в `println()`
+- `list[T]` передаётся по ссылке (изменение элементов внутри функции меняет список вызывающего)
+- `T&` работает для локальных переменных, параметров и элементов списка, но возврат `T&` не поддерживается; ссылка на элемент списка (`r: T& = xs[i]`) держит сырой адрес и протухает при реаллокации
 
 ---
 

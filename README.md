@@ -33,7 +33,7 @@ ULang++ sits right in the sweet spot between **C** (raw hardware control, zero G
 | Feature | **C** | **Go** | **ULang++** |
 |---|---|---|---|
 | **External Linker / Toolchain** | Required (`ld`, `link.exe`, CRT, libc) | Built-in | **Zero external tools** (built-in PE/DLL/ELF/EFI/Multiboot linkers) |
-| **Garbage Collector** | None (manual `malloc`/`free`) | Tracing GC bundled in every binary | **None** — deterministic RAII (`~Type` + `defer`) & arena allocator |
+| **Garbage Collector** | None (manual `malloc`/`free`) | Tracing GC bundled in every binary | **None** — deterministic RAII (`~Type` + `defer`) & free-list allocator |
 | **Bare-metal / Ring-0 OS Dev / UEFI** | Yes | Not designed for Ring-0 / Multiboot / EFI | **First-class** (`--multiboot`, `--efi`, `--freestanding`, `std.cpu`, `std.idt`) |
 | **Shared Libraries (`.dll` / `.so`)** | Native | Requires `cgo` (`-buildmode=c-shared`) | **Native `--dll`** (PE32+ EAT/relocs, ELF64 `.so`, `pub func`) |
 | **Memory & String Safety** | Raw pointers, null-terminated traps | Bounds checks + slices/strings | Bounds-checked `list[T]`, UTF-8 length-prefixed `string`, `T \| null` narrowing |
@@ -49,7 +49,7 @@ ULang++ sits right in the sweet spot between **C** (raw hardware control, zero G
 ### ULang++ vs Go — Zero GC, True Bare-Metal & Native DLLs
 - **No garbage collector & predictable latency:** Go embeds a runtime GC and scheduler in every binary. ULang++ has **no GC**, uses deterministic `defer` + `~Type` cleanup, and compiles straight to native instructions with zero runtime pauses.
 - **Real OS Dev, UEFI & Ring-0:** Go cannot boot Multiboot kernels or emit pure `EFI_APPLICATION` firmware binaries cleanly without heavy runtime stubs. ULang++ targets `--multiboot`, `--efi`, and `--freestanding` natively.
-- **Zero-cgo DLL / `.so` creation:** Building a native Windows DLL or Linux `.so` from ULang++ takes a single flag (`--dll`), exporting every `pub func` directly into PE32+ / ELF64 symbol tables.
+- **Zero-cgo DLL / `.so` creation:** Building a native Windows DLL or Linux `.so` from ULang++ takes a single flag (`--dll`), exporting every `pub func` directly into PE32+ / ELF64 symbol tables, and third-party system DLLs can be loaded via `std.udll`.
 - **Language features Go leaves out:** Function & operator overloading, compile-time `constexpr`, `enum` + `match`, f-strings, RAII destructors, exceptions (`try/catch/finally`) alongside error values (`err()` + `?>>>`), and compile-time dunder constants (`__os__`, `__arch__`, `__line__`).
 
 ### Speed, Compile Time & Binary Size (`benchmarks/` on Windows x86_64)
@@ -358,38 +358,63 @@ struct Buffer {
 
 ### Platforms (--target)
 
+**Hosted (with standard library):**
 - `windows/amd64` — PE32+ exe (default on Windows)
+- `windows/arm64` — PE32+ exe for Windows ARM64
 - `linux/amd64` — ELF64 (default on Linux)
-- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
-- `efi` — UEFI application
-- `raw` / `bin` — raw binary
+- `linux/arm64` — ELF64 for Linux ARM64
+
+**Bare-metal / OS Development:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` — Multiboot 1+2 kernel (x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` — Multiboot kernel (ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` — Freestanding binary (no stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` — Freestanding binary (ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` — UEFI application (x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` — UEFI application (ARM64)
+
+**Raw Binary:**
+- `raw` / `bin` — raw binary (architecture from `--arch`)
 
 ### Architectures (--arch)
 
 - `x86_64` (default)
-- `x86_32` / `i386`
+- `x86_32` / `i386` (32-bit x86, Linux only)
 - `arm64` / `aarch64`
 
 ### Compilation Examples
 
 ```bash
-# Windows exe
+# Windows exe (native)
 ulang++ build main.upp
 
-# Linux ELF
+# Linux ELF (native)
+ulang++ build main.upp
+
+# Cross-compile Windows -> Linux
 ulang++ build --target linux/amd64 main.upp
 
-# Bare-metal kernel
-ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+# Cross-compile to ARM64
+ulang++ build --arch arm64 --target linux/amd64 main.upp
+
+# Bare-metal kernel (Multiboot)
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
 
 # UEFI application
-ulang++ build --target efi -o BOOTX64.EFI boot.upp
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# DLL
+# DLL (Windows)
 ulang++ build --dll -o mylib.dll mylib.upp
 
-# GUI application
+# Shared library (Linux)
+ulang++ build --dll -o mylib.so mylib.upp
+
+# GUI application (Windows, no console)
 ulang++ build --gui -o app.exe main.upp
+
+# Freestanding (no stdlib)
+ulang++ build --target linux/amd64/freestanding -o app main.upp
 ```
 
 ---
@@ -412,10 +437,11 @@ Currently NOT implemented:
 - Separate linker (no object files, symbol tables, relocations)
 - Mark-sweep GC (exists in runtime/ but not linked)
 - Green-thread scheduler (exists but not linked)
-- Value semantics (`T&` references)
 - Coroutines/atomics (beyond basic async/await)
 - Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems or syscalls; Ring 3 entry exists via `cpu.enter_userspace`, but there is no user-mode kernel runtime (hosted user-space code can use `std.ring3`)
-- `float` values in `println()`
+- `list[T]` is passed by reference (mutating elements inside a function mutates the caller's list)
+- `T&` works for locals, parameters, and list elements, but returning `T&` is not supported; a reference to a list element (`r: T& = xs[i]`) holds a raw address and dangles if the list reallocates
+
 
 ---
 

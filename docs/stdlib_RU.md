@@ -2,22 +2,45 @@
 
 [English](stdlib_EN.md) | [Русский](stdlib_RU.md)
 
-Стандартная библиотека ULang++ содержит 85+ модулей для системного программирования, криптографии, работы с файлами, сетью и bare-metal разработки.
+Стандартная библиотека ULang++ содержит **87+ модулей** (87 `.upp` файлов в `std/` + 7 встроенных модулей) для системного программирования, криптографии, работы с файлами, сетью и bare-metal разработки.
 
 ---
 
-## Импорт модулей
+## Типы модулей
 
-```ulang
-#include <std.io>
-#include <std.crypto>
-#include <std.json>
-#include <std.time>
-```
+### Встроенные модули (реализованы на C++, нет `.upp` файлов)
+Эти модули скомпилированы в бинарник компилятора и предоставляют базовую функциональность:
+
+#### `std.cpu` — Процессорные интринсики
+Ring-0 операции (x86/ARM64): `cli`, `sti`, `hlt`, `pause`, `in8/16/32`, `out8/16/32`, `read_cr0/2/3/4`, `write_cr0/3/4`, `invlpg`, `rdmsr`, `wrmsr`, `cpuid`, `lidt`, `lgdt`, `ltr`, `iret`, `eret`, `wfi`, `swapgs`, `sysretq`, `rdtsc`, `atomic_load/store/add/cas`, ARM64: `dsb`, `dmb`, `isb`, `mfence`, `wfe`, `sev`, системные регистры (`vbar_el1`, `ttbr0_el1`, `ttbr1_el1`, `sctlr_el1`, `tcr_el1`, `mair_el1`, `elr_el1`, `spsr_el1`, `esr_el1`, `far_el1`, `sp`), `enter_userspace`.
+
+#### `std.mem` — Управление памятью
+`alloc`, `free`, `realloc`, `read_u8/u16/u32/u64`, `write_u8/u16/u32/u64`, `read_i8/i16/i32/i64`, `write_i8/i16/i32/i64`, `read_f64`, `write_f64`, `zero`, `fill`, `copy`, `size`, `size_of`, `str_data`, `add`, `is_null`.
+
+#### `std.math` — Математические константы и функции
+Константы: `PI`, `E`, `LN2`, `LN10`, `SQRT2`.
+Функции: `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `pow`, `log`, `log2`, `log10`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, `hypot`, `deg2rad`, `rad2deg`.
+
+#### `std.list` — Операции со списками
+`push`, `pop`, `length`, `map`, `filter`, `reduce`, `find`, `find_index`, `contains`, `index_of`, `slice`, `concat`, `reverse`, `sort`, `unique`, `all`, `any`, `keys`, `values`, `join`, `flatten`, `zip`, `cycle`, `repeat`, `take`, `accumulate`, `product`.
+
+#### `std.env` — Окружение и информация ОС
+`get_env`, `set_env`, `unset_env`, `all_env`, `expand_env`, `home_dir`, `username`, `hostname`, `os_name`, `is_linux`, `is_windows`, `working_dir`, `path_separator`, `get_path`, `set_path`, `add_path`, `prepend_path`, `remove_path`, `has_path`, `get_system_path`, `get_user_path`, `persist_user_path`, `add_system_path`, `add_user_path`, `broadcast_env_change`, `which`.
+
+#### `std.process` — Управление процессами
+`get_pid`, `get_ppid`, `cpu_count`, `exec_cmd`, `exec_bg`, `kill_process`, `signal_process`, `process_exists`, `memory_usage`, `uptime`.
+
+#### `std.cli` — Помощники CLI
+`args`, `prompt`, `prompt_password`, `confirm`, `color`, `progress_bar`, `parse`.
 
 ---
 
-## Категории модулей
+### Файловые модули (87+ модулей в папке `std/`)
+Эти модули загружаются как исходные файлы `.upp` из директории `std/`.
+
+---
+
+## Категории модулей (файловые)
 
 ### 1. Bare-metal / Низкоуровневые
 
@@ -35,37 +58,6 @@
 **Константы:**
 - `COM1 := 1016` (0x3F8)
 - `VGA_BUFFER := 753664` (0xB8000)
-
-#### `std.cpu` — Процессорные интринсики
-Встроенные функции для Ring-0 операций (x86/ARM).
-
-**Функции:**
-- `cpu.cli()` — отключить прерывания
-- `cpu.sti()` — включить прерывания
-- `cpu.hlt()` — остановить процессор
-- `cpu.pause()` — подсказка CPU
-- `cpu.in8(port: int) -> int` — чтение из порта
-- `cpu.out8(port: int, val: int)` — запись в порт
-- `cpu.read_cr0() -> int` — чтение CR0
-- `cpu.write_cr0(val: int)` — запись CR0
-- `cpu.lidt(addr: int)` — загрузить IDT
-- `cpu.iret()` — возврат из прерывания
-
-#### `std.mem` — Управление памятью
-Аллокатор памяти и доступ к памяти.
-
-**Функции:**
-- `mem.alloc(size: int) -> int` — выделить память
-- `mem.free(ptr: int)` — освободить память
-- `mem.read_u8(addr: int, offset: int) -> int` — чтение байта
-- `mem.read_u16(addr: int, offset: int) -> int` — чтение 2 байт
-- `mem.read_u32(addr: int, offset: int) -> int` — чтение 4 байт
-- `mem.read_u64(addr: int, offset: int) -> int` — чтение 8 байт
-- `mem.write_u8(addr: int, offset: int, val: int)` — запись байта
-- `mem.write_u16(addr: int, offset: int, val: int)` — запись 2 байт
-- `mem.write_u32(addr: int, offset: int, val: int)` — запись 4 байт
-- `mem.write_u64(addr: int, offset: int, val: int)` — запись 8 байт
-- `mem.zero(addr: int, size: int)` — заполнить нулями
 
 #### `std.idt` — Interrupt Descriptor Table
 Управление IDT для bare-metal.

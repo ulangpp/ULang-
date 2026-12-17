@@ -453,22 +453,39 @@ w.write("hello")
 
 ### Target Platforms
 
+**Hosted (with standard library):**
 - `windows/amd64` — PE32+ exe (default on Windows)
+- `windows/arm64` — PE32+ exe for Windows ARM64
 - `linux/amd64` — ELF64 (default on Linux)
-- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
-- `efi` — UEFI application
-- `raw` / `bin` — raw binary
+- `linux/arm64` — ELF64 for Linux ARM64
+
+**Bare-metal / OS Development:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` — Multiboot 1+2 kernel (x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` — Multiboot kernel (ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` — Freestanding binary (no stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` — Freestanding binary (ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` — UEFI application (x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` — UEFI application (ARM64)
+
+**Raw Binary:**
+- `raw` / `bin` — raw binary (architecture from `--arch`)
 
 ### Architectures
 
 - `x86_64` (default)
-- `x86_32` / `i386`
+- `x86_32` / `i386` (32-bit x86, Linux only)
 - `arm64` / `aarch64`
 
 ### DLL Compilation
 
 ```bash
+# Windows DLL
 ulang++ build --dll -o mylib.dll mylib.upp
+
+# Linux shared library
+ulang++ build --dll -o mylib.so mylib.upp
 ```
 
 ---
@@ -489,12 +506,29 @@ func kernel_main() {
 }
 ```
 
-Supported intrinsics:
+Compile for bare-metal:
+```bash
+# Multiboot kernel (x86_64)
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+
+# Multiboot kernel (ARM64)
+ulang++ build --target linux/arm64/multiboot -o kernel.elf kernel.upp
+
+# UEFI application
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+```
+
+Supported intrinsics (`std.cpu`):
 - `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`, `cpu.pause()`
-- `cpu.in8(port)`, `cpu.out8(port, val)`
-- `cpu.read_cr0()`, `cpu.write_cr0(val)`
-- `cpu.lidt(addr)`, `cpu.iret()`
-- and more
+- `cpu.in8(port)`, `cpu.in16(port)`, `cpu.in32(port)`
+- `cpu.out8(port, val)`, `cpu.out16(port, val)`, `cpu.out32(port, val)`
+- `cpu.read_cr0()`, `cpu.write_cr0(val)`, `cpu.read_cr2()`, `cpu.read_cr3()`, `cpu.write_cr3(val)`, `cpu.read_cr4()`, `cpu.write_cr4(val)`
+- `cpu.invlpg(addr)`, `cpu.wrmsr(msr, val)`, `cpu.rdmsr(msr)`, `cpu.cpuid(eax, ecx)`, `cpu.lidt(addr)`, `cpu.lgdt(addr)`, `cpu.ltr(sel)`, `cpu.iret()`, `cpu.eret()`
+- `cpu.wfi()`, `cpu.swapgs()`, `cpu.sysretq()`, `cpu.rdtsc()`
+- `cpu.atomic_load(addr)`, `cpu.atomic_store(addr, val)`, `cpu.atomic_add(addr, val)`, `cpu.atomic_cas(addr, old, new)`
+- ARM64: `cpu.dsb()`, `cpu.dmb()`, `cpu.isb()`, `cpu.mfence()`, `cpu.wfe()`, `cpu.sev()`
+- ARM64 system registers: `cpu.read_vbar_el1()`, `cpu.write_vbar_el1(val)`, `cpu.read_ttbr0_el1()`, etc.
+- Userspace transition: `cpu.enter_userspace(rip, rsp, rflags, cs, ss)`
 
 ---
 
@@ -505,7 +539,9 @@ Currently NOT implemented:
 - Mark-sweep GC (exists in runtime/ but not linked)
 - Green-thread scheduler (exists but not linked)
 - Value semantics (`T&` references)
-- Coroutines/atomics (beyond basic async/await)
+- Coroutines/atomics (beyond basic atomics in `std.cpu`)
+- **async/await**: syntax exists and IR ops are defined, but codegen is stubbed (returns task ID only); full async runtime not yet implemented
+- **Interfaces**: declared in parser/AST but not fully implemented in typechecker
 - Bare-metal: no IDT handler dispatch, preemptive scheduling, virtual memory, real filesystems, or syscalls; Ring 3 entry is available via `cpu.enter_userspace`, but there is no full user-mode kernel runtime
 - `float` values in `println()`
 

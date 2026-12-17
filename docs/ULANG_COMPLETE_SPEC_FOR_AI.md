@@ -52,23 +52,38 @@
 ## 2. CLI Toolchain Reference (`u++` / `ulang++`)
 
 ```bash
-ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] <file.upp>
+ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] [--static-std] <file.upp>
 ulang++ run <file.upp>
 ulang++ check <file.upp>
 ulang++ parse <file.upp>
 ulang++ lex [--dump] <file.upp>
 ulang++ ir <file.upp>
-ulang++ lib <cmd> [options]    # install, list, uninstall, init, build
+ulang++ lib <cmd> [options]    # delegated to external 'ulang-lib' tool
 ulang++ version
+ulang++ --help-all             # show detailed help for all commands and options
 ```
 
 ### Build Targets
+**Hosted (with standard library):**
 - `windows/amd64` (default on Windows)
+- `windows/arm64` (Windows ARM64)
 - `linux/amd64` (default on Linux)
-- `freestanding-elf` (bare-metal kernel, Multiboot 1+2)
-- `efi` (UEFI application)
-- `raw` / `bin` (raw binary)
-- DLL with `--dll` or `-o *.dll` / `-o *.so`
+- `linux/arm64` (Linux ARM64)
+
+**Bare-metal / OS Development:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` (Multiboot 1+2 kernel, x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` (Multiboot kernel, ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` (Freestanding, no stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` (Freestanding, ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` (UEFI application, x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` (UEFI application, ARM64)
+
+**Raw Binary:**
+- `raw` / `bin` (raw binary, architecture from `--arch`)
+
+- DLL/Shared library with `--dll` or `-o *.dll` / `-o *.so`
 
 ### Architectures
 - `x86_64` (default)
@@ -114,8 +129,10 @@ ulang++ version
 - ⚠️ Ring 3: `std.ring3` covers hosted user-mode programs (process, threads, env, files); bare-metal user-mode entry exists via `cpu.enter_userspace`, but there is no syscall/ISR runtime
 - ❌ Separate object files/relocations
 - ❌ Value semantics (`T&` references)
-- ❌ Coroutines/atomics (beyond basic async/await)
+- ❌ Coroutines/atomics (beyond basic atomics in `std.cpu`)
 - ❌ `float` values in `println()`
+- ⚠️ **async/await**: syntax exists and IR ops defined, but codegen is stubbed (returns task ID only); full async runtime not implemented
+- ⚠️ **Interfaces**: declared in parser/AST but not fully implemented in typechecker
 
 ---
 

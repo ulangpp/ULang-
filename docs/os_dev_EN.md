@@ -10,8 +10,8 @@ implemented yet.
 ULang++ source -> native compiler -> Multiboot ELF32 -> QEMU -kernel -> ring 0
 ```
 
-`ulang++ build --target freestanding-elf -o kernel.elf kernel.upp` produces an
-ELF32 (`EM_386`) image containing:
+`ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp` produces an
+ELF64 (`EM_X86_64`) Multiboot 1+2 image containing:
 
 - Multiboot 1 header (`0x1BADB002`) and Multiboot 2 header with checksum;
 - a flat 64-bit GDT and a 32→64-bit trampoline (PAE, EFER.LME, CR0.PG|PE,

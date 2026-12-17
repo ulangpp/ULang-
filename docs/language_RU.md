@@ -453,22 +453,39 @@ w.write("hello")
 
 ### Целевые платформы
 
+**Хостинг (со стандартной библиотекой):**
 - `windows/amd64` — PE32+ exe (по умолчанию на Windows)
+- `windows/arm64` — PE32+ exe для Windows ARM64
 - `linux/amd64` — ELF64 (по умолчанию на Linux)
-- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
-- `efi` — UEFI приложение
-- `raw` / `bin` — сырой бинарник
+- `linux/arm64` — ELF64 для Linux ARM64
+
+**Bare-metal / Разработка ОС:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` — ядро Multiboot 1+2 (x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` — ядро Multiboot (ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` — freestanding бинарник (без stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` — freestanding бинарник (ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` — UEFI приложение (x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` — UEFI приложение (ARM64)
+
+**Сырой бинарник:**
+- `raw` / `bin` — сырой бинарник (архитектура из `--arch`)
 
 ### Архитектуры
 
 - `x86_64` (по умолчанию)
-- `x86_32` / `i386`
+- `x86_32` / `i386` (32-битный x86, только Linux)
 - `arm64` / `aarch64`
 
 ### DLL компиляция
 
 ```bash
+# Windows DLL
 ulang++ build --dll -o mylib.dll mylib.upp
+
+# Linux shared library
+ulang++ build --dll -o mylib.so mylib.upp
 ```
 
 ---
@@ -489,12 +506,29 @@ func kernel_main() {
 }
 ```
 
-Поддерживаемые интринсики:
+Сборка для bare-metal:
+```bash
+# Multiboot ядро (x86_64)
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+
+# Multiboot ядро (ARM64)
+ulang++ build --target linux/arm64/multiboot -o kernel.elf kernel.upp
+
+# UEFI приложение
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+```
+
+Поддерживаемые интринсики (`std.cpu`):
 - `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`, `cpu.pause()`
-- `cpu.in8(port)`, `cpu.out8(port, val)`
-- `cpu.read_cr0()`, `cpu.write_cr0(val)`
-- `cpu.lidt(addr)`, `cpu.iret()`
-- и другие
+- `cpu.in8(port)`, `cpu.in16(port)`, `cpu.in32(port)`
+- `cpu.out8(port, val)`, `cpu.out16(port, val)`, `cpu.out32(port, val)`
+- `cpu.read_cr0()`, `cpu.write_cr0(val)`, `cpu.read_cr2()`, `cpu.read_cr3()`, `cpu.write_cr3(val)`, `cpu.read_cr4()`, `cpu.write_cr4(val)`
+- `cpu.invlpg(addr)`, `cpu.wrmsr(msr, val)`, `cpu.rdmsr(msr)`, `cpu.cpuid(eax, ecx)`, `cpu.lidt(addr)`, `cpu.lgdt(addr)`, `cpu.ltr(sel)`, `cpu.iret()`, `cpu.eret()`
+- `cpu.wfi()`, `cpu.swapgs()`, `cpu.sysretq()`, `cpu.rdtsc()`
+- `cpu.atomic_load(addr)`, `cpu.atomic_store(addr, val)`, `cpu.atomic_add(addr, val)`, `cpu.atomic_cas(addr, old, new)`
+- ARM64: `cpu.dsb()`, `cpu.dmb()`, `cpu.isb()`, `cpu.mfence()`, `cpu.wfe()`, `cpu.sev()`
+- ARM64 системные регистры: `cpu.read_vbar_el1()`, `cpu.write_vbar_el1(val)`, `cpu.read_ttbr0_el1()`, и др.
+- Переход в userspace: `cpu.enter_userspace(rip, rsp, rflags, cs, ss)`
 
 ---
 
@@ -505,7 +539,9 @@ func kernel_main() {
 - Mark-sweep GC (существует в runtime/, но не линкуется)
 - Green-thread scheduler (существует, но не линкуется)
 - Value semantics (`T&` ссылки)
-- Корутины/атомики (кроме базового async/await)
+- Корутины/атомики (кроме базовых атомиков в `std.cpu`)
+- **async/await**: синтаксис есть и IR-операции определены, но codegen — заглушка (возвращает только task ID); полный async runtime ещё не реализован
+- **Интерфейсы**: объявлены в парсере/AST, но не полностью реализованы в typechecker
 - Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем и syscalls; переход в Ring 3 доступен через `cpu.enter_userspace`, но полноценного ядерного runtime для user mode нет
 - Вывод `float` в `println()`
 

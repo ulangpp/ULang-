@@ -2,69 +2,91 @@
 
 [English](cross-compilation_EN.md) | [Русский](cross-compilation_RU.md)
 
-ULang++ собирает автономные исполняемые файлы без необходимости устанавливать инструментарий целевой ОС (cross-toolchain) на сборочной машине. Для сборки требуются только скомпилированные рантайм-стабы ULang++.
+ULang++ — это самодостаточный нативный AOT-компилятор на C++. Он умеет кросс-компилировать под множество платформ **без внешних тулчейнов** (нет gcc, clang, ld, Windows SDK на машине сборки).
 
-## Структура исполняемого файла
+## Поддерживаемые цели кросс-компиляции
 
-```text
-[рантайм-стаб целевой ОС] + [ULang++ payload] + [длина payload uint64] + [ULANG++_EXEC_V2 сигнатура]
-```
+| Хост сборки | Целевая платформа | Архитектура | Формат выходного файла |
+|---|---|---|---|
+| Linux x86_64 | Linux | x86_64, arm64 | ELF64 |
+| Linux x86_64 | Windows | x86_64, arm64 | PE32+ |
+| Linux x86_64 | UEFI | x86_64, arm64 | EFI Application |
+| Linux x86_64 | Bare-metal | x86_64, arm64 | Multiboot ELF / Raw |
+| Windows x86_64 | Windows | x86_64, arm64 | PE32+ |
+| Windows x86_64 | Linux | x86_64, arm64 | ELF64 |
+| Windows x86_64 | UEFI | x86_64, arm64 | EFI Application |
+| Windows x86_64 | Bare-metal | x86_64, arm64 | Multiboot ELF / Raw |
 
-Рантайм-стаб представляет собой бинарник `compiler/src/cli`, скомпилированный под целевую ОС и архитектуру процессора. Он содержит виртуальную машину, интерпретатор и стандартную библиотеку. Полезная нагрузка (payload):
-- Байткод VM по умолчанию (исходный текст не распространяется);
-- Исходный код с импортированными модулями `.al` при явном указании флага `--source`, если программа подключает локальные файлы или использует динамические возможности интерпретатора.
-
-Кроме того, внешние ресурсы проекта (файлы или каталоги) могут быть встроены в бинарник с помощью флага `--embed <path>`. Во время выполнения они доступны через модуль `#include <std.embed>; embed.read("path")` или `embed.list()`.
-
-Конверт полезной нагрузки версионирован и снабжен контрольной суммой SHA-256. Рантайм проверяет целостность перед декодированием. Поврежденный или обрезанный файл немедленно отклоняется с диагностической ошибкой.
-
-## Сборка рантайм-стабов
-
-Из корня репозитория (при установленном Go):
+## Использование
 
 ```bash
-go run ./compiler/src/cli build-runtimes --out runtimes
+# Кросс-компиляция Linux -> Windows
+ulang++ build --target windows/amd64 -o app.exe main.upp
+
+# Кросс-компиляция Windows -> Linux ARM64
+ulang++ build --target linux/arm64 -o app main.upp
+
+# Кросс-компиляция в UEFI (с любого хоста)
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+
+# Кросс-компиляция bare-metal ядра
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+
+# Явное указание архитектуры
+ulang++ build --arch arm64 --target linux/amd64 -o app main.upp
 ```
 
-Команда генерирует:
+## Как это работает
 
-| Платформа | Файл рантайма |
-| --- | --- |
-| `linux/amd64` | `runtimes/ulang++-linux-amd64` |
-| `linux/arm64` | `runtimes/ulang++-linux-arm64` |
-| `darwin/amd64` | `runtimes/ulang++-darwin-amd64` |
-| `darwin/arm64` | `runtimes/ulang++-darwin-arm64` |
-| `windows/amd64` | `runtimes/ulang++-windows-amd64.exe` |
-| `windows/arm64` | `runtimes/ulang++-windows-arm64.exe` |
+Компилятор содержит встроенные:
+- **PE32+ writer** (Windows exe/DLL, UEFI)
+- **ELF64 writer** (Linux exe/SO, Multiboot ядра)
+- **ELF32 writer** (32-битный Linux, legacy)
+- **ARM64 codegen** (AArch64)
+- **x86-64 codegen** (AMD64)
+- **x86-32 codegen** (i386, только Linux)
 
-Полезные опции:
+Никаких рантайм-стабов, VM-байткода или внешних линкеров не требуется. Компилятор напрямую генерирует нативный машинный код и форматы контейнеров.
+
+## Стандартная библиотека
+
+При кросс-компиляции под хостовые таргеты (`windows/amd64`, `linux/amd64` и др.) стандартная библиотека подключается автоматически. Для bare-metal таргетов (`multiboot`, `freestanding`, `efi`) доступны только freestanding-совместимые модули (нет файловой системы, сети и т.д.).
+
+## Примеры
+
 ```bash
---out <dir>          каталог вывода (по умолчанию: runtimes)
---targets a,b        список платформ, например linux/amd64,windows/arm64
---tags nodb          сборка рантайма без драйверов БД (легковесный бинарник)
+# На Linux, собираем Windows 64-bit exe
+ulang++ build --target windows/amd64 main.upp
+
+# На Windows, собираем Linux 64-bit ELF
+ulang++ build --target linux/amd64 main.upp
+
+# На Linux, собираем ARM64 Linux бинарник
+ulang++ build --arch arm64 --target linux/amd64 main.upp
+
+# Собираем UEFI загрузчик
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+
+# Собираем Multiboot ядро для QEMU/GRUB
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
 ```
 
-## Сборка приложения под другую платформу
+## Проверка
+
+Тестирование кросс-скомпилированных бинарников через QEMU:
 
 ```bash
-ulang++ build app.al --target linux/amd64 -o app
-ulang++ build app.al --target windows/arm64 -o app.exe
-```
+# Тест Windows exe на Linux
+wine app.exe
 
-Порядок поиска рантайм-стабов для целевой платформы:
-1. `--runtime <файл>`
-2. Переменная среды `$ULANG++_RUNTIMES`
-3. `<каталог бинарника ulang++>/runtimes`
-4. `<каталог бинарника ulang++>`
-5. `~/.ulang++/runtimes`
-6. `./runtimes`
+# Тест Linux ARM64 на x86_64
+qemu-aarch64 ./app
 
-Команда `ulang++ targets` выводит список доступных целевых платформ.
+# Тест Multiboot ядра
+qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
 
-## Безопасность собранных приложений
-
-Автономные приложения запускаются с теми же ограничениями песочницы, что и `ulang++ run`. Файловая система, сеть и вызовы внешних процессов запрещены, если при запуске бинарника не переданы соответствующие флаги:
-
-```bash
-./app --allow-read=./data --allow-net=api.site.com input.txt
+# Тест UEFI приложения
+qemu-system-x86_64 -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd \
+  -drive if=pflash,format=raw,file=OVMF_VARS.fd \
+  -drive format=raw,file=fat:uefi:ESP -nographic
 ```

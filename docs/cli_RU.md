@@ -9,14 +9,15 @@ ULang++ предоставляет AOT-компилятор для компил�
 ## Команды
 
 ```bash
-ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] <file>
+ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] [--static-std] <file>
 ulang++ run <file>
 ulang++ lex [--dump] <file>
 ulang++ parse <file>
 ulang++ check <file>
 ulang++ ir <file>
-ulang++ lib <cmd> [options]    # install, list, uninstall, init, build
+ulang++ lib <cmd> [options]    # делегируется внешнему инструменту 'ulang-lib'
 ulang++ version
+ulang++ --help-all              # показать подробную справку по всем командам и опциям
 ```
 
 ---
@@ -28,54 +29,80 @@ ulang++ version
 ### Синтаксис
 
 ```bash
-ulang++ build [-o <output>] [--target <target>] [--arch <arch>] [--gui] [--dll] <file.upp>
+ulang++ build [-o <output>] [--target <target>] [--arch <arch>] [--gui] [--dll] [--static-std] <file.upp>
 ```
 
 ### Опции
 
 - `-o <output>` — имя выходного файла
-- `--target <target>` — целевая платформа
+- `--target <target>` — целевая платформа (см. ниже)
 - `--arch <arch>` — архитектура процессора
 - `--gui` / `--no-console` — GUI-приложение без консольного окна (Windows)
 - `--dll` / `--shared` — компиляция в DLL/SO
+- `--static-std` — принудительная статическая линковка стандартной библиотеки (отключить DLL-based stdlib)
+- `--efi` — псевдоним для `--target <platform>/efi`
+- `--multiboot` — псевдоним для `--target <platform>/multiboot`
+- `--freestanding` — псевдоним для `--target <platform>/freestanding`
 
 ### Целевые платформы (--target)
 
+**Хостинг (со стандартной библиотекой):**
 - `windows/amd64` — PE32+ exe (по умолчанию на Windows)
+- `windows/arm64` — PE32+ exe для Windows ARM64
 - `linux/amd64` — ELF64 (по умолчанию на Linux)
-- `freestanding-elf` — bare-metal kernel (Multiboot 1+2)
-- `efi` — UEFI приложение
-- `raw` / `bin` — сырой бинарник
+- `linux/arm64` — ELF64 для Linux ARM64
+
+**Bare-metal / Разработка ОС:**
+- `windows/amd64/multiboot` / `linux/amd64/multiboot` — ядро Multiboot 1+2 (x86_64)
+- `windows/arm64/multiboot` / `linux/arm64/multiboot` — ядро Multiboot (ARM64)
+- `windows/amd64/freestanding` / `linux/amd64/freestanding` — freestanding бинарник (без stdlib/CRT, x86_64)
+- `windows/arm64/freestanding` / `linux/arm64/freestanding` — freestanding бинарник (ARM64)
+
+**UEFI Firmware:**
+- `windows/amd64/efi` / `linux/amd64/efi` — UEFI приложение (x86_64)
+- `windows/arm64/efi` / `linux/arm64/efi` — UEFI приложение (ARM64)
+
+**Сырой бинарник:**
+- `raw` / `bin` — сырой бинарник (архитектура из `--arch`)
 
 ### Архитектуры (--arch)
 
 - `x86_64` (по умолчанию)
-- `x86_32` / `i386`
+- `x86_32` / `i386` (32-битный x86, только Linux)
 - `arm64` / `aarch64`
 
 ### Примеры
 
 ```bash
-# Компиляция в exe
+# Компиляция в exe (родная платформа)
 ulang++ build main.upp
 
 # С указанием выходного файла
 ulang++ build -o app.exe main.upp
 
-# Компиляция для Linux
+# Кросс-компиляция Windows -> Linux
 ulang++ build --target linux/amd64 main.upp
 
-# Bare-metal kernel
-ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+# Кросс-компиляция в ARM64
+ulang++ build --arch arm64 --target linux/amd64 main.upp
+
+# Bare-metal kernel (Multiboot)
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
 
 # UEFI приложение
-ulang++ build --target efi -o bootx64.efi boot.upp
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# DLL
+# DLL (Windows)
 ulang++ build --dll -o mylib.dll mylib.upp
 
-# GUI приложение
+# Shared library (Linux)
+ulang++ build --dll -o mylib.so mylib.upp
+
+# GUI приложение (Windows, без консоли)
 ulang++ build --gui -o app.exe main.upp
+
+# Freestanding (без stdlib)
+ulang++ build --target linux/amd64/freestanding -o app main.upp
 ```
 
 ---
@@ -224,30 +251,64 @@ ulang++ version
 
 ## Bare-metal разработка
 
-### Компиляция ядра ОС
+### Компиляция ядра ОС (Multiboot)
 
 ```bash
-ulang++ build --target freestanding-elf -o kernel.elf kernel.upp
+# x86_64 Multiboot kernel
+ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+
+# ARM64 Multiboot kernel
+ulang++ build --target linux/arm64/multiboot -o kernel.elf kernel.upp
 ```
 
-Запуск в QEMU:
+Запуск в QEMU (x86_64):
 
 ```bash
 qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
 ```
 
+Запуск в QEMU (ARM64):
+
+```bash
+qemu-system-aarch64 -machine virt -cpu cortex-a57 -kernel kernel.elf -display none -serial stdio
+```
+
 ### UEFI разработка
 
 ```bash
-ulang++ build --target efi -o BOOTX64.EFI boot.upp
+# x86_64 UEFI
+ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+
+# ARM64 UEFI
+ulang++ build --target linux/arm64/efi -o BOOTAA64.EFI boot.upp
 ```
 
-Запуск в QEMU с OVMF:
+Запуск в QEMU с OVMF (x86_64):
 
 ```bash
 qemu-system-x86_64 -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS.fd \
   -drive format=raw,file=fat:uefi:ESP -nographic
+```
+
+Запуск в QEMU с OVMF (ARM64):
+
+```bash
+qemu-system-aarch64 -drive if=pflash,format=raw,readonly=on,file=QEMU_EFI.fd \
+  -drive format=raw,file=fat:uefi:ESP -nographic
+```
+
+### Freestanding бинарники (без stdlib/CRT)
+
+```bash
+# x86_64 Linux freestanding
+ulang++ build --target linux/amd64/freestanding -o app main.upp
+
+# ARM64 Linux freestanding
+ulang++ build --target linux/arm64/freestanding -o app main.upp
+
+# x86_64 Windows freestanding
+ulang++ build --target windows/amd64/freestanding -o app.exe main.upp
 ```
 
 ---
@@ -302,16 +363,27 @@ ulang++ build --dll -o mylib.so mylib.upp
 
 ## Встроенные модули
 
-Некоторые модули встроены в компилятор (без .upp файлов):
-- `std.cpu` — процессорные интринсики
-- `std.mem` — управление памятью
+Некоторые модули встроены в компилятор (нет .upp файлов, реализованы на C++):
+- `std.cpu` — процессорные интринсики (Ring-0: cli/sti/hlt, in/out порты, MSR, CR0-CR4, IDT/GDT, атомики и др.)
+- `std.mem` — управление памятью (alloc/free, чтение/запись u8/u16/u32/u64, zero, copy, fill)
+- `std.math` — математические константы (PI, E и др.) и функции (sin, cos, sqrt, pow и др.)
+- `std.list` — операции со списками (push, pop, map, filter, reduce, sort и др.)
+- `std.env` — переменные окружения и информация ОС (get_env, set_env, username, hostname и др.)
+- `std.process` — управление процессами (get_pid, exec_cmd, kill_process, cpu_count и др.)
+- `std.cli` — помощники командной строки (args, prompt, confirm, color, progress_bar)
 
-Другие модули загружаются из папки `std/`:
-- `std.io` — VGA/serial I/O
-- `std.time` — время и сон
-- `std.crypto` — криптография
-- `std.json` — JSON
-- и другие 85+ модулей
+Остальные модули (87+) загружаются из папки `std/` как исходные файлы `.upp`:
+- `std.io` — VGA/serial I/O (bare-metal)
+- `std.time` — время и задержки (кроссплатформенно)
+- `std.crypto` — криптография (SHA-256, ChaCha20, AES, HMAC, PBKDF2 и др.)
+- `std.json` — парсинг/сериализация JSON
+- `std.fs`, `std.files` — файловые операции
+- `std.net`, `std.socket`, `std.http`, `std.ssl` — сеть
+- `std.zipfile`, `std.tarfile`, `std.gzip`, `std.zlib`, `std.zstd` — сжатие
+- `std.threading`, `std.multiprocessing`, `std.asyncio` — конкурентность
+- `std.sqlite3` — база данных SQLite3
+- `std.regex`, `std.argparse`, `std.logging`, `std.testing` — утилиты
+- и многие другие...
 
 ---
 
