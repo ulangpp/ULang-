@@ -12,7 +12,6 @@
 #include <unordered_set>
 #include <vector>
 #include <stdexcept>
-#include <sstream>
 
 namespace ulang::ir {
 
@@ -111,6 +110,11 @@ public:
 
     std::vector<Block*> loopContinue;
     std::vector<Block*> loopBreak;
+
+    int currentReturnsJson = 0;
+    bool currentReturnsRef = false;
+    bool suppressRefDeref = false;
+
 
     void emit(std::unique_ptr<Instruction> inst) {
         if (!currentBlock) return;
@@ -271,9 +275,12 @@ public:
             auto savedContinue = loopContinue;
             auto savedBreak = loopBreak;
             int savedRetJson = currentReturnsJson;
+            bool savedRetRef = currentReturnsRef;
             currentReturnsJson = 0;
+            currentReturnsRef = false;
             if (decl->returnType) {
                 for (const auto& rt : decl->returnType->types) {
+                    if (!rt.empty() && rt.back() == '&') currentReturnsRef = true;
                     if (rt.find("json") != std::string::npos) {
                         currentReturnsJson = 1;
                         if (rt.find("list") != std::string::npos) currentReturnsJson = 3;
@@ -295,6 +302,7 @@ public:
             loopContinue = std::move(savedContinue);
             loopBreak = std::move(savedBreak);
             currentReturnsJson = savedRetJson;
+            currentReturnsRef = savedRetRef;
             typeSubst = saved;
             return fn;
         }
@@ -640,7 +648,6 @@ public:
     // Contextual hint for json containers: 0 none, 1 list[json], 2 map[.., json].
     int jsonContainerHint = 0;
     // Return context: 0 none, 1 json, 2 map[.., json], 3 list[json].
-    int currentReturnsJson = 0;
     VReg emitStringConst(const std::string& value);
     VReg lowerDunder(const ast::Identifier& expr);
     VReg emitIntConst(int64_t value);
@@ -919,7 +926,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             jsonContainerHint = 0;
             if (currentReturnsJson == 2) jsonContainerHint = 2;
             if (currentReturnsJson == 3) jsonContainerHint = 1;
-            VReg valReg = lowerExpression(*s->value);
+            VReg valReg = currentReturnsRef ? lowerLvalueAddress(*s->value) : lowerExpression(*s->value);
             jsonContainerHint = 0;
             if (currentReturnsJson == 1) valReg = coerceJsonValue(valReg);
             auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, valReg});
@@ -2902,6 +2909,44 @@ int64_t LoweringContext::evalLiteralInit(const ast::Expression& e) {
 void LoweringContext::collectModuleConstants(const ast::Program& prog) {
     // Pass 1: find names that are written anywhere.  Those are mutable state,
     // not constants -- e.g. io.vga_row in std/io.upp.
+
+    auto markRefTarget = [&](const ast::Expression* e) {
+        while (e) {
+            if (auto* id = dynamic_cast<const ast::Identifier*>(e)) {
+                assignedNames.insert(id->value);
+                break;
+            }
+            if (auto* dot = dynamic_cast<const ast::DotExpression*>(e)) e = dot->left.get();
+            else if (auto* idx = dynamic_cast<const ast::IndexExpression*>(e)) e = idx->left.get();
+            else break;
+        }
+    };
+    auto scanStmtRefs = [&](auto& self, const ast::Statement* s) -> void {
+        if (!s) return;
+        if (auto* vd = dynamic_cast<const ast::VarDeclaration*>(s)) {
+            if (vd->typeAnnotation && vd->value) {
+                for (const auto& t : vd->typeAnnotation->types) {
+                    if (!t.empty() && t.back() == '&') markRefTarget(vd->value.get());
+                }
+            }
+        } else if (auto* ret = dynamic_cast<const ast::ReturnStatement*>(s)) {
+            if (ret->value) markRefTarget(ret->value.get());
+        } else if (auto* blk = dynamic_cast<const ast::BlockStatement*>(s)) {
+            for (const auto& sub : blk->statements) self(self, sub.get());
+        } else if (auto* ifs = dynamic_cast<const ast::IfStatement*>(s)) {
+            if (ifs->consequence) self(self, ifs->consequence.get());
+            for (const auto& alt : ifs->alternatives) if (alt && alt->body) self(self, alt->body.get());
+            if (ifs->elseBlock) self(self, ifs->elseBlock.get());
+        } else if (auto* wh = dynamic_cast<const ast::WhileStatement*>(s)) {
+            if (wh->body) self(self, wh->body.get());
+        } else if (auto* lp = dynamic_cast<const ast::LoopStatement*>(s)) {
+            if (lp->body) self(self, lp->body.get());
+        } else if (auto* fn = dynamic_cast<const ast::FuncDeclaration*>(s)) {
+            if (fn->body) self(self, fn->body.get());
+        }
+    };
+    for (const auto& st : prog.statements) scanStmtRefs(scanStmtRefs, st.get());
+
     std::unordered_map<std::string, std::vector<const ast::FuncDeclaration*>> refParamDecls;
     for (const auto& stmt : prog.statements) {
         if (auto* fn = stmt ? dynamic_cast<const ast::FuncDeclaration*>(stmt.get()) : nullptr) {
@@ -3010,6 +3055,21 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
     // `<<` / `>>` are lexed as stream operators.  When both operands are
     // integers they are unambiguously bitwise shifts (used heavily by hardware
     // register code); keep stream semantics for every other operand type.
+    if (!suppressRefDeref && dynamic_cast<const ast::CallExpression*>(&e)) {
+        const auto& chkTypes = checker.types();
+        auto itT = chkTypes.find(&e);
+        if (itT != chkTypes.end()) {
+            if (auto* rt = dynamic_cast<typecheck::RefType*>(itT->second.get())) {
+                bool prev = suppressRefDeref;
+                suppressRefDeref = true;
+                VReg addr = lowerExpression(e);
+                suppressRefDeref = prev;
+                VReg val = currentFn->newVReg(typeToIR(rt->inner()));
+                emit(Instruction{Op::Load, val, addr, {}, 0});
+                return val;
+            }
+        }
+    }
     if (auto* se = dynamic_cast<const ast::StreamExpression*>(&e)) {
         if ((se->op == "<<" || se->op == ">>") && se->source && se->target) {
             auto isIntOrUInt = [&](const ast::Expression* x) {
@@ -3672,6 +3732,15 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             emit(Instruction{Op::Add, addrReg, dataPtr, byteOff});
             emit(Instruction{Op::Store, {}, addrReg, valReg, 0});
             return valReg;
+        }
+        if (auto* tgt = dynamic_cast<ast::CallExpression*>(expr->target.get())) {
+            const auto& chkTypes = checker.types();
+            auto itT = chkTypes.find(tgt);
+            if (itT != chkTypes.end() && dynamic_cast<typecheck::RefType*>(itT->second.get())) {
+                VReg addrReg = lowerLvalueAddress(*tgt);
+                emit(Instruction{Op::Store, {}, addrReg, valReg, 0});
+                return valReg;
+            }
         }
 
         throw std::runtime_error("assignment to target not supported");
@@ -6062,6 +6131,17 @@ VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
         }
         throw std::runtime_error("cannot take reference address of '" + id->value + "'");
     }
+    if (auto* call = dynamic_cast<const ast::CallExpression*>(&target)) {
+        const auto& chkTypes = checker.types();
+        auto itT = chkTypes.find(call);
+        if (itT != chkTypes.end() && dynamic_cast<typecheck::RefType*>(itT->second.get())) {
+            bool prev = suppressRefDeref;
+            suppressRefDeref = true;
+            VReg addr = lowerExpression(*call);
+            suppressRefDeref = prev;
+            return addr;
+        }
+    }
     if (auto* dot = dynamic_cast<const ast::DotExpression*>(&target)) {
         VReg objReg = lowerExpression(*dot->left);
         std::string typeName;
@@ -6231,9 +6311,12 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                 if (s->isExternDll || !s->body) continue;
                 ctx.currentModule = s->moduleName;
                 int savedRetJson = ctx.currentReturnsJson;
+                bool savedRetRef = ctx.currentReturnsRef;
                 ctx.currentReturnsJson = 0;
+                ctx.currentReturnsRef = false;
                 if (s->returnType) {
                     for (const auto& rt : s->returnType->types) {
+                        if (!rt.empty() && rt.back() == '&') ctx.currentReturnsRef = true;
                         if (rt.find("json") != std::string::npos) {
                             ctx.currentReturnsJson = 1;
                             if (rt.find("list") != std::string::npos) ctx.currentReturnsJson = 3;
@@ -6248,6 +6331,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                 }
                 s->body.reset();
                 ctx.currentReturnsJson = savedRetJson;
+                ctx.currentReturnsRef = savedRetRef;
                 ctx.currentModule.clear();
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
                 for (const auto& m : s->methods) {
