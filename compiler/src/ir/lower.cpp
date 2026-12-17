@@ -1736,33 +1736,23 @@ void LoweringContext::emitByteStore(VReg str, VReg index, VReg value) {
 
 void LoweringContext::emitListBoundsCheck(VReg listReg, VReg idxReg) {
     if (!currentFn || !currentBlock) return;
-    VReg zero = emitIntConst(0);
     VReg listLen = currentFn->newVReg(Type::I64);
     emit(Instruction{Op::Load, listLen, listReg, {}, 8});
 
-    VReg isNeg = currentFn->newVReg(Type::I8);
-    emit(Instruction{Op::Lt, isNeg, idxReg, zero});
+    VReg uIdx{idxReg.id, Type::U64};
+    VReg uLen{listLen.id, Type::U64};
+    VReg outOfBounds = currentFn->newVReg(Type::I8);
+    emit(Instruction{Op::Ge, outOfBounds, uIdx, uLen});
 
-    Block* checkUpper = currentFn->newBlock("list_chk_upper");
     Block* oobBlock = currentFn->newBlock("list_oob");
     Block* okBlock = currentFn->newBlock("list_ok");
 
-    Instruction brNeg;
-    brNeg.op = Op::Branch;
-    brNeg.src1 = isNeg;
-    brNeg.target = oobBlock;
-    brNeg.elseTgt = checkUpper;
-    emit(std::move(brNeg));
-
-    currentBlock = checkUpper;
-    VReg inRange = currentFn->newVReg(Type::I8);
-    emit(Instruction{Op::Lt, inRange, idxReg, listLen});
-    Instruction brUpper;
-    brUpper.op = Op::Branch;
-    brUpper.src1 = inRange;
-    brUpper.target = okBlock;
-    brUpper.elseTgt = oobBlock;
-    emit(std::move(brUpper));
+    Instruction brCheck;
+    brCheck.op = Op::Branch;
+    brCheck.src1 = outOfBounds;
+    brCheck.target = oobBlock;
+    brCheck.elseTgt = okBlock;
+    emit(std::move(brCheck));
 
     currentBlock = oobBlock;
     VReg errStr = currentFn->newVReg(Type::Ptr);
@@ -1825,6 +1815,7 @@ void LoweringContext::emitListBoundsCheck(VReg listReg, VReg idxReg) {
 
     currentBlock = okBlock;
 }
+
 
 VReg LoweringContext::emitSubstring(VReg str, VReg start, VReg count) {
     str = emitResolveStr(str);
