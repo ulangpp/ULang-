@@ -1,0 +1,57 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// sys/os.upp - Operating system interfaces, paths, process and filesystem calls
+
+#include <std.env>
+#include <std.io>
+#include <sys.fs>
+#include <std.process>
+
+pub func getenv(k: string) -> string {
+    return env.get_env(k)
+}
+
+pub func putenv(k: string, v: string) -> bool {
+    return env.set_env(k, v)
+}
+
+pub func getcwd() -> string {
+    return env.working_dir()
+}
+
+pub func chdir(path: string) -> int {
+    return __native_chdir(path)
+}
+
+pub func remove(path: string) -> bool {
+    return fs.remove_all(path)
+}
+
+pub func mkdir(path: string) -> bool {
+    return fs.mkdir_p(path)
+}
+
+pub func listdir(path: string) -> list[string] {
+    return fs.list_dir(path)
+}
+
+pub func isfile(path: string) -> bool {
+    return fs.is_file(path)
+}
+
+pub func isdir(path: string) -> bool {
+    return fs.is_dir(path)
+}
+
+pub func exists(path: string) -> bool {
+    return fs.exists(path)
+}
+
+pub func getpid() -> int {
+    return process.get_pid()
+}
+
+pub func exit_process(code: int) {
+    exit(code)
+}

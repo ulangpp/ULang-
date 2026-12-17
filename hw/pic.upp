@@ -1,0 +1,60 @@
+// Copyright 2026 ULang++ Programming Language
+// SPDX-License-Identifier: Apache-2.0
+//
+// hw/pic.upp - 8259 Programmable Interrupt Controller (PIC) Driver
+
+#include <std.cpu>
+
+PIC1_CMD  := 32  // 0x20
+PIC1_DATA := 33  // 0x21
+PIC2_CMD  := 160 // 0xA0
+PIC2_DATA := 161 // 0xA1
+PIC_EOI   := 32  // 0x20 End of Interrupt
+
+pub func remap(offset1: int, offset2: int) {
+    cpu.out8(PIC1_CMD, 17)
+    cpu.out8(PIC2_CMD, 17)
+    cpu.out8(PIC1_DATA, offset1)
+    cpu.out8(PIC2_DATA, offset2)
+    cpu.out8(PIC1_DATA, 4)
+    cpu.out8(PIC2_DATA, 2)
+    cpu.out8(PIC1_DATA, 1)
+    cpu.out8(PIC2_DATA, 1)
+    cpu.out8(PIC1_DATA, 0)
+    cpu.out8(PIC2_DATA, 0)
+}
+
+pub func send_eoi(irq: int) {
+    if irq >= 8 {
+        cpu.out8(PIC2_CMD, PIC_EOI)
+    }
+    cpu.out8(PIC1_CMD, PIC_EOI)
+}
+
+pub func mask_irq(irq: int) {
+    port := PIC1_DATA
+    curIrq := irq
+    if curIrq >= 8 {
+        port = PIC2_DATA
+        curIrq = curIrq - 8
+    }
+    mask := cpu.in8(port) % 256
+    bit := 1 << curIrq
+    if ((mask / bit) % 2) == 0 {
+        cpu.out8(port, (mask + bit) % 256)
+    }
+}
+
+pub func unmask_irq(irq: int) {
+    port := PIC1_DATA
+    curIrq := irq
+    if curIrq >= 8 {
+        port = PIC2_DATA
+        curIrq = curIrq - 8
+    }
+    mask := cpu.in8(port) % 256
+    bit := 1 << curIrq
+    if ((mask / bit) % 2) != 0 {
+        cpu.out8(port, (mask - bit) % 256)
+    }
+}
