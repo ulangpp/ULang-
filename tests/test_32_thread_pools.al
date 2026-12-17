@@ -31,7 +31,7 @@
 
 // 4. Thread pool with string operations
 @threads(2) {
-    use std.string
+    #include <std.string>
     text := "parallel processing"
     words := string.split(text, " ")
     assert len(words) == 2
@@ -61,7 +61,7 @@
 
 // 7. Thread pool with JSON processing
 @threads(2) {
-    use std.json
+    #include <std.json>
     payload := "{\"user\": \"test\", \"id\": 123}"
     parsed := json.parse(payload)
     assert parsed["user"] == "test"
@@ -69,7 +69,7 @@
 
 // 8. Thread pool with file operations simulation
 @threads(2) {
-    use std.io
+    #include <std.io>
     test_file := "./thread_test.txt"
     io.write_file(test_file, "Thread pool test")
     assert io.file_exists(test_file)
@@ -78,14 +78,14 @@
 
 // 9. Thread pool with cryptographic operations
 @threads(4) {
-    use std.crypto
+    #include <std.crypto>
     hash := crypto.sha256("thread pool test")
     assert len(hash) == 64
 }
 
 // 10. Thread pool with math operations
 @threads(4) {
-    use std.math
+    #include <std.math>
     result := math.sqrt(144.0)
     assert result == 12.0
 }
@@ -139,7 +139,7 @@ func multiply(x: int, y: int) -> int {
 
 // 15. Thread pool with string manipulation
 @threads(2) {
-    use std.string
+    #include <std.string>
     text := "HELLO WORLD"
     lower := string.lower(text)
     assert lower == "hello world"
@@ -175,7 +175,7 @@ struct Point {
 
 // 19. Thread pool with time operations
 @threads(2) {
-    use std.time
+    #include <std.time>
     ts := time.now()
     assert ts > 1700000000
 }

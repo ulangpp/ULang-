@@ -96,7 +96,7 @@ timed_cache: map[string, CacheEntry] = {}
 
 func memoized_timed(n: int) -> int {
     key := string(n)
-    use std.time
+    #include <std.time>
     current := int(time.now())
     if key in timed_cache {
         entry := timed_cache[key]
@@ -132,7 +132,7 @@ assert key1 != key2
 str_cache: map[string, string] = {}
 
 func memoized_upper(s: string) -> string {
-    use std.string
+    #include <std.string>
     if s in str_cache {
         return str_cache[s]
     }

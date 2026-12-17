@@ -5,9 +5,9 @@
 
 #include <std.env>
 #include <std.io>
-#include <std.fs>
+#include <sys.fs>
 #include <std.process>
-#include <std.time>
+#include <sys.time>
 
 g_tmp_counter := 0
 

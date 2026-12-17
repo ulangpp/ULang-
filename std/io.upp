@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/io.al - Bare-metal formatting, serial, & VGA console I/O (equivalent to <stdio.h>)
+// std/io.upp - Bare-metal formatting, serial, & VGA console I/O (equivalent to <stdio.h>)
 
 #include <std.cpu>
 #include <std.mem>

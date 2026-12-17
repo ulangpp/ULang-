@@ -1,6 +1,6 @@
 // examples/ring3_demo.upp - Ring 3 (user mode) std module demo
 
-#include <std.ring3>
+#include <hw.ring3>
 
 func main() {
     println("ring3 getpid: " + string(ring3.getpid()))

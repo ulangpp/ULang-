@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 03: JSON handling, parsing, serialization, and JSONPath querying.
 
-use std.json
+#include <std.json>
 
 // 1. JSON Validation
 valid_payload := "{\"id\": 101, \"title\": \"Buy groceries\", \"completed\": false}"

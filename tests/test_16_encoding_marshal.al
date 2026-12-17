@@ -1,9 +1,9 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 16: Encoding operations - hex, base64, marshal serialization.
 
-use std.encoding
-use std.marshal
-use std.crypto
+#include <std.encoding>
+#include <std.marshal>
+#include <std.crypto>
 
 // 1. Hex encoding
 original := "Hello ULang++ 2026!"
@@ -63,7 +63,7 @@ if loaded_data != null {
 
 // Cleanup
 }
-use std.io
+#include <std.io>
 io.delete_file(marshal_file)
 
 // 11. Marshal dumps (serialize to blob)

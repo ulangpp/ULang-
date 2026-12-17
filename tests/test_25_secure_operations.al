@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 25: Secure operations - constant-time compare, secure erase, memory safety.
 
-use std.crypto
+#include <std.crypto>
 
 // 1. Constant-time comparison (prevents timing attacks)
 data1 := "secret_data_123"

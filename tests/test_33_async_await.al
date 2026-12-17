@@ -17,7 +17,7 @@ assert sum_result == 30
 
 // 3. Async function with string operations
 async fn process_text(text: string) -> string {
-    use std.string
+    #include <std.string>
     return string.upper(text)
 }
 text_result := await process_text("hello")
@@ -79,7 +79,7 @@ assert map_result == 3
 
 // 9. Async function with JSON
 async fn parse_json(json_str: string) -> map[string, any] {
-    use std.json
+    #include <std.json>
     return json.parse(json_str)
 }
 json_result := await parse_json("{\"key\": \"value\"}")
@@ -87,7 +87,7 @@ assert json_result["key"] == "value"
 
 // 10. Async function with file operations
 async fn read_file_content(path: string) -> string {
-    use std.io
+    #include <std.io>
     return io.read_file(path)
 
 // Note: This would require actual file
@@ -96,7 +96,7 @@ async fn read_file_content(path: string) -> string {
 // 11. Async function with crypto operations
 }
 async fn hash_data(data: string) -> string {
-    use std.crypto
+    #include <std.crypto>
     return crypto.sha256(data)
 }
 hash_result := await hash_data("test data")
@@ -104,7 +104,7 @@ assert len(hash_result) == 64
 
 // 12. Async function with math operations
 async fn complex_calc(x: float, y: float) -> float {
-    use std.math
+    #include <std.math>
     return math.sqrt(x * x + y * y)
 }
 calc_result := await complex_calc(3.0, 4.0)

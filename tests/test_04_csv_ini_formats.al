@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 04: Parsing CSV tabular records and INI configuration files.
 
-use std.csv
-use std.ini
+#include <std.csv>
+#include <std.ini>
 
 // 1. Parsing CSV data string
 csv_data := "name,role,salary\nAlice,Engineer,95000\nBob,Designer,80000\nCharlie,Manager,110000"

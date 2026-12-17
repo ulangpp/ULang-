@@ -3,7 +3,7 @@
 #include <std.crypto>
 #include <std.base64>
 #include <std.path>
-#include <std.time>
+#include <sys.time>
 
 pub func build_report(values: list[float], summary: list[float]) -> string {
     name := path.join("reports", "latency-" + string(time.time_sec()) + ".json")

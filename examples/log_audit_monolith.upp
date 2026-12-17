@@ -15,7 +15,7 @@
 //   std.crypto    - SHA-256 integrity seal
 //   std.base64    - base64 transport encoding of the report
 //   std.path      - report file name construction
-//   std.time      - wall-clock and elapsed milliseconds
+//   sys.time      - wall-clock and elapsed milliseconds
 //
 // The same program is provided in split-module form under examples/log_audit/.
 
@@ -28,7 +28,7 @@
 #include <std.crypto>
 #include <std.base64>
 #include <std.path>
-#include <std.time>
+#include <sys.time>
 
 func main() {
     println("=== ULang++ API latency audit (monolithic build) ===")

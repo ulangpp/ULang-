@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/stdlib.al - Utility algorithms, math conversions, & PRNG (equivalent to <stdlib.h>)
+// std/stdlib.upp - Utility algorithms, math conversions, & PRNG (equivalent to <stdlib.h>)
 
 #include <std.mem>
 #include <std.ctype>

@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 12: Random number generation using crypto module.
 
-use std.crypto
+#include <std.crypto>
 
 // 1. Random integer using crypto
 rand_int := crypto.random_int(1, 100)

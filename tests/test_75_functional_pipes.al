@@ -13,7 +13,7 @@ assert result == 12
 
 // 2. Pipe with string operations
 func to_upper(s: string) -> string {
-    use std.string
+    #include <std.string>
     return string.upper(s)
 }
 func append_exclamation(s: string) -> string {

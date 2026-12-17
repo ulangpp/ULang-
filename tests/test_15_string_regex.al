@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 15: String operations, regex patterns, search, and replacement.
 
-use std.string
-use std.regex
+#include <std.string>
+#include <std.regex>
 
 // 1. Basic regex matching
 email_pattern := "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"

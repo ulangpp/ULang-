@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 20: Archive operations - zip, tar, compression, and extraction.
 
-use std.archive
-use std.io
+#include <std.archive>
+#include <std.io>
 
 // Note: These tests require --allow-write and --allow-read flags
 

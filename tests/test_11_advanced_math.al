@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 11: Advanced math operations - trigonometry, logarithms, sqrt, pow, and constants.
 
-use std.math
+#include <std.math>
 
 // 1. Trigonometric functions
 angle: float = 45.0

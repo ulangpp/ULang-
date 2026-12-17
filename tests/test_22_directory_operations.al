@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 22: Directory operations - mkdir, rmdir, list, walk, and tree traversal.
 
-use std.io
-use std.path
+#include <std.io>
+#include <std.path>
 
 // Note: These tests require --allow-write and --allow-read flags
 

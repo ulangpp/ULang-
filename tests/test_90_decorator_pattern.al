@@ -31,7 +31,7 @@ assert result2 == 0
 // 3. Decorator with timing
 func time_it(f: func(int) -> int) -> func(int) -> int {
     return func(x: int) -> int:
-        use std.time
+        #include <std.time>
         start := time.now()
         result := f(x)
         elapsed := time.now() - start

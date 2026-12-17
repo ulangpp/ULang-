@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/string.al - C-style string & memory buffer operations (equivalent to <string.h>)
+// std/string.upp - C-style string & memory buffer operations (equivalent to <string.h>)
 
 #include <std.mem>
 

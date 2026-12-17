@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/functools.al - Higher-order functions, partial application & reducers
+// std/functools.upp - Higher-order functions, partial application & reducers
 
 pub func reduce_sum(items: list[int], initial: int) -> int {
     acc := initial

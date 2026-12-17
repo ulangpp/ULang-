@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 18: TCP/UDP socket operations - connection simulation, data transmission.
 
-use std.net
+#include <std.net>
 
 // Note: These tests simulate socket operations.
 // Actual network tests require real network access and test servers.

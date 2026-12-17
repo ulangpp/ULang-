@@ -4,7 +4,7 @@
 // std/system.upp - Shell Utilities, Recursive Trees, Copy/Move & Executable Lookup
 
 #include <std.io>
-#include <std.fs>
+#include <sys.fs>
 #include <std.env>
 #include <std.string>
 

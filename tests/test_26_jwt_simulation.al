@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 26: JWT (JSON Web Token) simulation - signing, validation, claims.
 
-use std.json
-use std.crypto
+#include <std.json>
+#include <std.crypto>
 
 // 1. JWT structure simulation
 struct JWT {

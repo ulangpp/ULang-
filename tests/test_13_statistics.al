@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 13: Statistical operations - mean, median, variance, standard deviation.
 
-use std.math
+#include <std.math>
 
 // 1. Mean (average) calculation
 func mean(values: list[float]) -> float {

@@ -4,7 +4,7 @@
 // std/libpath.upp - Filesystem Path Operations
 
 #include <std.io>
-#include <std.fs>
+#include <sys.fs>
 #include <std.string>
 
 struct Path {

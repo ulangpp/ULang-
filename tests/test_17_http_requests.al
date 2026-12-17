@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 17: HTTP requests - GET, POST, headers, status codes, and response handling.
 
-use std.http
-use std.net
+#include <std.http>
+#include <std.net>
 
 // Note: These tests are designed to work with local/mock servers.
 // In production, use actual test endpoints.
@@ -142,7 +142,7 @@ assert cookies["session"] == "abc123"
 assert cookies["user"] == "john"
 
 // 8. JSON response parsing
-use std.json
+#include <std.json>
 json_response := "{\"status\": \"ok\", \"data\": {\"count\": 42}}"
 parsed_json := json.parse(json_response)
 assert parsed_json["status"] == "ok"
@@ -183,7 +183,7 @@ assert user_agent == "MyApp/1.0.0 (ULang++/1.0)"
 
 // 12. Basic authentication header
 func build_auth_header(username: string, password: string) -> string {
-    use std.crypto
+    #include <std.crypto>
     credentials := username + ":" + password
     encoded := crypto.base64_encode(credentials)
     return "Basic " + encoded

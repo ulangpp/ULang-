@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 21: Path manipulation - absolute/relative paths, join, normalize, and operations.
 
-use std.path
+#include <std.path>
 
 // 1. Path joining
 joined1 := path.join("home", "user", "documents")

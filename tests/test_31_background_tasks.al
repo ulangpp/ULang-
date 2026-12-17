@@ -58,7 +58,7 @@ func background_calculation() -> int {
 
 // 6. Background task with file I/O simulation
 @ba {
-    use std.io
+    #include <std.io>
     test_file := "./bg_test.txt"
     io.write_file(test_file, "Background task wrote this")
     assert io.file_exists(test_file)
@@ -68,7 +68,7 @@ func background_calculation() -> int {
 // 7. Background task with network simulation
 @ba {
     // Simulate network request
-    use std.crypto
+    #include <std.crypto>
     token := crypto.random_string(16, "0123456789abcdef")
     assert len(token) == 16
 }
@@ -121,7 +121,7 @@ func task2(input: int) -> int {
 
 // 12. Background task with string operations
 @ba {
-    use std.string
+    #include <std.string>
     text := "Hello World"
     upper := string.upper(text)
     assert upper == "HELLO WORLD"
@@ -129,7 +129,7 @@ func task2(input: int) -> int {
 
 // 13. Background task with JSON processing
 @ba {
-    use std.json
+    #include <std.json>
     data := {"key": "value", "number": 42}
     encoded := json.encode(data)
     assert json.validate(encoded)

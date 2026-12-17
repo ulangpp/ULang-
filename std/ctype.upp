@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/ctype.al - Character classification & case conversion (equivalent to <ctype.h>)
+// std/ctype.upp - Character classification & case conversion (equivalent to <ctype.h>)
 
 pub func is_digit(c: int) -> bool {
     return c >= 48 and c <= 57 // '0'..'9'

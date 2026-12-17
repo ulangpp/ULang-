@@ -26,7 +26,7 @@ async def stream_with_error():
 
 // 4. Async stream timeout
 async def timeout_stream():
-    use std.time
+    #include <std.time>
     start := time.now()
     while time.now() - start < 100 {
         // Wait
@@ -36,7 +36,7 @@ async def timeout_stream():
 
 // 5. Async stream transformation
 async def transform_stream_async(data: string) -> string:
-    use std.string
+    #include <std.string>
     return string.upper(data)
 
 // 6. Async stream filtering

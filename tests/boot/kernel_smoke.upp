@@ -2,10 +2,10 @@
 // long-mode trampoline, hardware intrinsics, std.* module lowering, mutable
 // globals, function pointers and the freestanding print helper).
 // scripts/test_boot.sh checks the serial output.
-use std.cpu
-use std.idt
-use std.pic
-use std.pit
+#include <std.cpu>
+#include <hw.idt>
+#include <hw.pic>
+#include <hw.pit>
 
 ticks := 0
 

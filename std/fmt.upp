@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/fmt.al - Bare-metal formatting, hexadecimal dumps & numeric conversions
+// std/fmt.upp - Bare-metal formatting, hexadecimal dumps & numeric conversions
 
 #include <std.mem>
 

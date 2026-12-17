@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 01: String manipulation, text sanitization, formatting, and template interpolation.
 
-use std.string
+#include <std.string>
 
 // 1. Text Sanitization (trimming, casing)
 raw_input := "   User_42@Example.Com   "

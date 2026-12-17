@@ -1,8 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 19: Advanced file I/O - streams, buffering, seek, and file operations.
 
-use std.io
-use std.path
+#include <std.io>
+#include <std.path>
 
 // 1. Create test directory and file
 test_dir := "./test_io_advanced"

@@ -38,7 +38,7 @@ assert processed == 15
 
 // 5. Response formatting
 func format_response(data: any) -> string {
-    use std.json
+    #include <std.json>
     return json.encode(data)
 }
 response := format_response({"status": "ok"})

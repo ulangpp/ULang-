@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 27: Timezone operations - UTC, local time, timezone conversion.
 
-use std.time
+#include <std.time>
 
 // 1. Current timestamp in UTC
 now_utc := time.now()

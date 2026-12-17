@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 24: Encryption and decryption - AES, symmetric encryption, key management.
 
-use std.crypto
+#include <std.crypto>
 
 // Note: Actual encryption implementation depends on std.crypto capabilities
 // These tests simulate encryption/decryption operations

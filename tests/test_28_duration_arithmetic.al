@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 28: Duration arithmetic - addition, subtraction, and time interval operations.
 
-use std.time
+#include <std.time>
 
 // 1. Time difference calculation
 t1 := time.parse("2026-01-01 00:00:00", "YYYY-MM-DD HH:mm:ss", "UTC")

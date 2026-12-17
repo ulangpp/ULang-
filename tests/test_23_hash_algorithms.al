@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 23: Hash algorithms - MD5, SHA1, SHA256, SHA512, and hash comparisons.
 
-use std.crypto
+#include <std.crypto>
 
 // 1. SHA-256 hashing
 msg1 := "Hello ULang++"

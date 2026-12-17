@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 29: Calendar operations - days of week, month boundaries, year calculations.
 
-use std.time
+#include <std.time>
 
 // 1. Get day of week (0 = Sunday, 6 = Saturday)
 func get_day_of_week(ts: int) -> int {

@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 
-use std.libtorch
+#include <std.libtorch>
 func bad() {
     println(libtorch.matmul([[1]], [[1, 2]]))
     println(libtorch.matmul([[1, 2]], [[1, 2]]))

@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 10: Date/time operations, parsing, formatting, duration diffs, and benchmark timing.
 
-use std.time
+#include <std.time>
 
 // 1. Timestamps and current time
 ts := time.now()

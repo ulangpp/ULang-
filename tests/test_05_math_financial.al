@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 05: Financial calculations, taxation, discounts, and rounding.
 
-use std.math
+#include <std.math>
 
 // 1. VAT / Sales Tax Calculation
 func calculate_tax(net_amount: float, tax_rate: float) -> float {

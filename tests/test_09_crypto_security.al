@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Everyday Test 09: Cryptographic hashing, token generation, HMAC signatures, and Base64 encoding.
 
-use std.crypto
+#include <std.crypto>
 
 // 1. SHA-256 Hashing
 msg := "hello ulang++ security"

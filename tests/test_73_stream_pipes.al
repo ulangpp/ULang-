@@ -36,7 +36,7 @@ assert len(logged_stream) > 0
 
 // 7. Stream transformation
 func transform_stream(input: string) -> string {
-    use std.string
+    #include <std.string>
     return string.upper(input)
 }
 original := "hello"

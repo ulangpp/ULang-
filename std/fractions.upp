@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/fractions.al - Rational numbers and exact fraction arithmetic
+// std/fractions.upp - Rational numbers and exact fraction arithmetic
 
 struct Fraction {
     num: int

@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/endian.al - Endianness conversions (Host to Network & Network to Host)
+// std/endian.upp - Endianness conversions (Host to Network & Network to Host)
 
 // 16-bit byte swap (htons / ntohs)
 pub func bswap16(val: int) -> int {

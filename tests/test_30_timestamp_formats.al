@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // Test 30: Timestamp formats - ISO 8601, RFC 3339, Unix timestamp, and custom formats.
 
-use std.time
+#include <std.time>
 
 // 1. Unix timestamp (seconds since epoch)
 unix_ts := time.now()

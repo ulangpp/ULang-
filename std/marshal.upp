@@ -1,7 +1,7 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
 //
-// std/marshal.al - Binary serialization & deserialization of primitive types
+// std/marshal.upp - Binary serialization & deserialization of primitive types
 
 #include <std.mem>
 
