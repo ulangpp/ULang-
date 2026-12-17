@@ -174,7 +174,7 @@ MT_TEST(codegen, generic_and_overload_execution) {
 MT_TEST(codegen, heap_free_reuse_and_defer) {
     ensureBuildDir();
     std::string source =
-        "use std.mem\n"
+        "#include <std.mem>\n"
         "func work() {\n"
         "    p := mem.alloc(64)\n"
         "    mem.write_u64(p, 4242)\n"
@@ -526,8 +526,8 @@ MT_TEST(codegen, x64_full_features_link) {
 MT_TEST(codegen, arm64_full_features_and_all_targets) {
     ensureBuildDir();
     std::string source =
-        "use std.mem\n"
-        "use std.math\n"
+        "#include <std.mem>\n"
+        "#include <std.math>\n"
         "count := 0\n"
         "func identity[T](v: T) -> T {\n"
         "    return v\n"
@@ -657,8 +657,8 @@ MT_TEST(codegen, arm64_full_features_and_all_targets) {
 MT_TEST(codegen, arm64_large_frame_stack_args_and_intrinsics) {
     ensureBuildDir();
     std::string source =
-        "use std.cpu\n"
-        "use std.mem\n"
+        "#include <std.cpu>\n"
+        "#include <std.mem>\n"
         "func sum10(a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int) -> int {\n"
         "    return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9\n"
         "}\n"
@@ -701,12 +701,12 @@ MT_TEST(codegen, arm64_large_frame_stack_args_and_intrinsics) {
 MT_TEST(codegen, x64_file_io_args_atomics_and_selfhost_minicompiler) {
     ensureBuildDir();
     std::string source =
-        "use std.io\n"
-        "use std.cli\n"
-        "use std.mem\n"
-        "use std.cpu\n"
-        "use std.list\n"
-        "use std.string\n"
+        "#include <std.io>\n"
+        "#include <std.cli>\n"
+        "#include <std.mem>\n"
+        "#include <std.cpu>\n"
+        "#include <std.list>\n"
+        "#include <std.string>\n"
         "struct Pair {\n"
         "    x: int\n"
         "    y: int\n"
@@ -805,11 +805,11 @@ MT_TEST(codegen, x64_file_io_args_atomics_and_selfhost_minicompiler) {
     // Also verify x64 UEFI freestanding linking when std.io/std.cli/std.cpu are referenced
     {
         std::string efiSrc =
-            "use std.cpu\n"
-            "use std.mem\n"
-            "use std.io\n"
-            "use std.cli\n"
-            "use std.list\n"
+            "#include <std.cpu>\n"
+            "#include <std.mem>\n"
+            "#include <std.io>\n"
+            "#include <std.cli>\n"
+            "#include <std.list>\n"
             "func main() -> int {\n"
             "    cpu.mfence()\n"
             "    p := mem.alloc(16)\n"
@@ -871,12 +871,12 @@ MT_TEST(codegen, x64_file_io_args_atomics_and_selfhost_minicompiler) {
 MT_TEST(codegen, arm64_os_intrinsics_and_selfhost_targets) {
     ensureBuildDir();
     std::string source =
-        "use std.cpu\n"
-        "use std.mem\n"
-        "use std.io\n"
-        "use std.cli\n"
-        "use std.list\n"
-        "use std.string\n"
+        "#include <std.cpu>\n"
+        "#include <std.mem>\n"
+        "#include <std.io>\n"
+        "#include <std.cli>\n"
+        "#include <std.list>\n"
+        "#include <std.string>\n"
         "struct Vec2 {\n"
         "    a: int\n"
         "    b: int\n"
@@ -936,8 +936,8 @@ MT_TEST(codegen, arm64_os_intrinsics_and_selfhost_targets) {
 MT_TEST(codegen, x64_and_arm64_full_os_primitives_kernel) {
     ensureBuildDir();
     std::string source =
-        "use std.cpu\n"
-        "use std.mem\n"
+        "#include <std.cpu>\n"
+        "#include <std.mem>\n"
         "pf_count := 0\n"
         "last_cr2 := 0\n"
         "func pf_handler(frame: int) -> int {\n"
@@ -1034,9 +1034,9 @@ MT_TEST(codegen, x64_and_arm64_full_os_primitives_kernel) {
 MT_TEST(codegen, win64_stack_args_string_map_and_native_os) {
     ensureBuildDir();
     std::string source =
-        "use std.env\n"
-        "use std.process\n"
-        "use std.string\n"
+        "#include <std.env>\n"
+        "#include <std.process>\n"
+        "#include <std.string>\n"
         "func sum6(a: int, b: int, c: int, d: int, e: int, f: int) -> int {\n"
         "    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6\n"
         "}\n"
@@ -1150,7 +1150,7 @@ MT_TEST(codegen, win64_real_dll_export_and_import_execution) {
 
     // Now compile an EXE importing ONLY from test_mathlib.dll via .ulmeta
     std::string appSrc =
-        "use test_mathlib\n"
+        "#include <test_mathlib>\n"
         "func main() -> int {\n"
         "    v := test_mathlib.add_mul(4, 5)\n"
         "    g := test_mathlib.greet(\"ULang\")\n"
@@ -1237,8 +1237,8 @@ MT_TEST(codegen, linux_elf64_so_export_and_dynamic_import) {
 
     // Now compile a Linux ELF64 executable importing from libtest_math.so + using dlopen + env
     std::string appSrc =
-        "use test_math\n"
-        "use std.env\n"
+        "#include <test_math>\n"
+        "#include <std.env>\n"
         "func main() -> int {\n"
         "    v := test_math.add_mul(4, 5)\n"
         "    g := test_math.greet(\"Linux\")\n"
@@ -1285,7 +1285,7 @@ MT_TEST(codegen, ulang_lib_path_multimodule_and_shared_resolve) {
     std::filesystem::create_directories(libRoot / "awesome_pkg" / "utils");
     {
         std::ofstream f(libRoot / "awesome_pkg" / "awesome_pkg.upp");
-        f << "use core\npub func hello() -> string { return core.hi() }\n";
+        f << "#include <core>\npub func hello() -> string { return core.hi() }\n";
     }
     {
         std::ofstream f(libRoot / "awesome_pkg" / "utils" / "core.upp");
@@ -1321,8 +1321,8 @@ MT_TEST(codegen, ulang_lib_path_multimodule_and_shared_resolve) {
 MT_TEST(codegen, optimizer_tco_cse_bounds_and_heap_growth_execution) {
     ensureBuildDir();
     std::string source =
-        "use std.mem\n"
-        "use std.string\n"
+        "#include <std.mem>\n"
+        "#include <std.string>\n"
         "func gcd(a: int, b: int) -> int {\n"
         "    if b == 0 { return a }\n"
         "    return gcd(b, a % b)\n"

@@ -76,7 +76,7 @@ MT_TEST(parser, semicolon_is_rejected) {
         "x: int = 5;\n",
         "println(1);\n",
         "func f() -> int {\n    return 1;\n}\n;\n",
-        "use std.math;\n",
+        "#include <std.math>\n",
         "break;\n"
     };
     for (const auto& src : cases) {
