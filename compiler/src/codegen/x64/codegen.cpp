@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
-#include <stdexcept>
+#include <unordered_set>
 
 namespace ulang::codegen::x64 {
 
@@ -33,7 +33,6 @@ static inline bool computeMagicU32(uint32_t d, MagicU32& out) {
 
 static constexpr Reg kCalleeSavedPool[] = {RBX, R12, R13, R14, R15};
 static constexpr Reg kVolatilePool[] = {R8, R9, R10, R11};
-static constexpr int kNumVolatileRegs = sizeof(kVolatilePool) / sizeof(kVolatilePool[0]);
 
 struct FuncContext {
     const ir::Function& irFn;
@@ -69,6 +68,14 @@ int32_t CodeGenerator::internString(const std::string& s) {
 }
 
 CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
+    size_t estCodeBytes = 0;
+    for (const auto& fn : prog.functions) {
+        for (const auto& b : fn->blocks) {
+            estCodeBytes += b->instructions.size() * 12;
+        }
+    }
+    code_.reserve(estCodeBytes + 256);
+    rodata_.reserve(1024);
     code_.clear();
     rodata_.clear();
     stringPool_.clear();
@@ -154,6 +161,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         totalVRegs = static_cast<int>(fn.params.size());
     }
 
+    bool hasBareMetalStub = false;
+
     // --- Fast analysis: single-def ConstInt tracking, register allocation, const immediate inlining ---
     std::vector<int> defCount(static_cast<size_t>(totalVRegs) + 1, 0);
     std::vector<const ir::Instruction*> singleDefInst(static_cast<size_t>(totalVRegs) + 1, nullptr);
@@ -164,7 +173,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             if (p.type == ir::Type::F64) ineligible[p.id] = 1;
         }
     }
-    bool hasBareMetalStub = false;
     auto markIneligible = [&](const ir::VReg& r) {
         if (r.id >= 0 && r.id < totalVRegs) ineligible[r.id] = 1;
     };
@@ -243,29 +251,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         return (k >= 1 && k <= 62) ? k : -1;
     };
 
-    // Detect loop back-edges for weighting VReg hotness
-    std::unordered_map<const ir::Block*, size_t> blockIdx;
-    for (size_t i = 0; i < fn.blocks.size(); ++i) blockIdx[fn.blocks[i].get()] = i;
-    std::vector<int64_t> blockWeight(fn.blocks.size(), 1);
-    for (size_t i = 0; i < fn.blocks.size(); ++i) {
-        for (const auto& inst : fn.blocks[i]->instructions) {
-            auto checkBack = [&](const ir::Block* tgt) {
-                if (!tgt) return;
-                auto it = blockIdx.find(tgt);
-                if (it != blockIdx.end() && it->second <= i) {
-                    for (size_t k = it->second; k <= i; ++k) blockWeight[k] += 16;
-                }
-            };
-            checkBack(inst->target);
-            checkBack(inst->elseTgt);
-        }
-    }
-
-    ctx.vregReg.assign(static_cast<size_t>(totalVRegs) + 1, -1);
-    bool hasSyscallOp = false;
-    bool hasAnyCall = false;
-    int32_t maxExtraCallArgs = 0;
-    size_t numParamRegsCount = (abi_ == ABI::Win64) ? 4 : 6;
     auto isCallLikeOp = [](ir::Op op) -> bool {
         switch (op) {
         case ir::Op::Call:
@@ -290,6 +275,37 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             return false;
         }
     };
+
+    // Detect loop back-edges for weighting VReg hotness
+    std::unordered_map<const ir::Block*, size_t> blockIdx;
+    for (size_t i = 0; i < fn.blocks.size(); ++i) blockIdx[fn.blocks[i].get()] = i;
+    std::vector<int64_t> blockWeight(fn.blocks.size(), 1);
+    for (size_t i = 0; i < fn.blocks.size(); ++i) {
+        for (const auto& inst : fn.blocks[i]->instructions) {
+            auto checkBack = [&](const ir::Block* tgt) {
+                if (!tgt) return;
+                auto it = blockIdx.find(tgt);
+                if (it != blockIdx.end() && it->second <= i) {
+                    bool loopHasCall = false;
+                    for (size_t k = it->second; k <= i; ++k) {
+                        for (const auto& ins : fn.blocks[k]->instructions) {
+                            if (isCallLikeOp(ins->op)) { loopHasCall = true; break; }
+                        }
+                    }
+                    int64_t bonus = loopHasCall ? 8 : 256;
+                    for (size_t k = it->second; k <= i; ++k) blockWeight[k] += bonus;
+                }
+            };
+            checkBack(inst->target);
+            checkBack(inst->elseTgt);
+        }
+    }
+
+    ctx.vregReg.assign(static_cast<size_t>(totalVRegs) + 1, -1);
+    bool hasSyscallOp = false;
+    bool hasAnyCall = false;
+    int32_t maxExtraCallArgs = 0;
+    size_t numParamRegsCount = (abi_ == ABI::Win64) ? 4 : 6;
     for (const auto& b : fn.blocks) {
         for (const auto& inst : b->instructions) {
             if (isCallLikeOp(inst->op)) {
@@ -314,6 +330,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 }
             }
             if (entryHasIncomingJump) break;
+        }
+    }
+    std::vector<int> readCount(static_cast<size_t>(totalVRegs) + 1, 0);
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->src1.id >= 0 && inst->src1.id < totalVRegs) readCount[inst->src1.id]++;
+            if (inst->src2.id >= 0 && inst->src2.id < totalVRegs) readCount[inst->src2.id]++;
+            for (const auto& a : inst->args) {
+                if (a.id >= 0 && a.id < totalVRegs) readCount[a.id]++;
+            }
         }
     }
 
@@ -377,10 +403,50 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
-        // 1. Allocate volatile registers (R8..R11) greedily per basic block for non-call-crossing temps
+        // 1. Allocate volatile registers greedily per basic block for non-call-crossing temps
         if (!hasSyscallOp) {
             std::vector<int> localCands;
             for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+                const auto& blk = fn.blocks[bi];
+                bool blockHasCall = false;
+                bool blockUsesRcxRdx = false;
+                for (const auto& inst : blk->instructions) {
+                    if (isCallLikeOp(inst->op)) {
+                        blockHasCall = true;
+                        break;
+                    }
+                    if (inst->op == ir::Op::Div || inst->op == ir::Op::Mod || inst->op == ir::Op::Pow) {
+                        blockUsesRcxRdx = true;
+                    }
+                    if ((inst->op == ir::Op::Shl || inst->op == ir::Op::Shr) &&
+                        !(inst->src2.id < 0 && inst->intVal >= 0 && inst->intVal < 64) &&
+                        !(inst->src2.id >= 0 && inst->src2.id < totalVRegs && isConstVReg[inst->src2.id])) {
+                        blockUsesRcxRdx = true;
+                    }
+                    // Scratch fallback in Add/Sub/Mul/Load/Store uses RAX and RCX
+                    if (inst->op == ir::Op::Load || inst->op == ir::Op::Store ||
+                        inst->op == ir::Op::Add || inst->op == ir::Op::Sub || inst->op == ir::Op::Mul ||
+                        inst->op == ir::Op::BitAnd || inst->op == ir::Op::BitOr || inst->op == ir::Op::BitXor ||
+                        inst->op == ir::Op::Eq || inst->op == ir::Op::Ne || inst->op == ir::Op::Lt ||
+                        inst->op == ir::Op::Le || inst->op == ir::Op::Gt || inst->op == ir::Op::Ge) {
+                        blockUsesRcxRdx = true;
+                    }
+                }
+
+                Reg blockPool[8];
+                int blockPoolSize = 0;
+                for (Reg r : kVolatilePool) blockPool[blockPoolSize++] = r; // R8..R11
+                if (!blockHasCall) {
+                    if (abi_ == ABI::SysV) {
+                        blockPool[blockPoolSize++] = RDI;
+                        blockPool[blockPoolSize++] = RSI;
+                    }
+                    if (!blockUsesRcxRdx) {
+                        blockPool[blockPoolSize++] = RDX;
+                        blockPool[blockPoolSize++] = RCX;
+                    }
+                }
+
                 localCands.clear();
                 for (int id = 0; id < totalVRegs; ++id) {
                     if (!ineligible[id] && !crossesCall[id] && defIdx[id] >= 0 &&
@@ -392,13 +458,36 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     if (defIdx[a] != defIdx[b]) return defIdx[a] < defIdx[b];
                     return a < b;
                 });
-                int regFreeAfter[kNumVolatileRegs] = {-1, -1, -1, -1};
+                int regFreeAfter[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
                 for (int id : localCands) {
                     int start = defIdx[id];
                     int end = lastUseIdx[id];
-                    for (int ri = 0; ri < kNumVolatileRegs; ++ri) {
+                    const ir::Instruction* defI = blk->instructions[static_cast<size_t>(start)].get();
+
+                    // Если src1 умирает прямо на этой инструкции и сидит в blockPool — забираем его регистр!
+                    if (defI->op == ir::Op::Add || defI->op == ir::Op::Sub ||
+                        defI->op == ir::Op::BitAnd || defI->op == ir::Op::BitOr ||
+                        defI->op == ir::Op::BitXor || defI->op == ir::Op::Shl ||
+                        defI->op == ir::Op::Shr) {
+                        int s1 = defI->src1.id;
+                        if (s1 >= 0 && s1 < totalVRegs && defCount[s1] == 1 && readCount[s1] == 1 &&
+                            defBlk[s1] == static_cast<int>(bi) && lastUseIdx[s1] == start &&
+                            ctx.vregReg[s1] >= 0) {
+                            int inheritedReg = ctx.vregReg[s1];
+                            for (int ri = 0; ri < blockPoolSize; ++ri) {
+                                if (blockPool[ri] == inheritedReg && regFreeAfter[ri] <= start) {
+                                    ctx.vregReg[id] = inheritedReg;
+                                    regFreeAfter[ri] = end;
+                                    break;
+                                }
+                            }
+                            if (ctx.vregReg[id] >= 0) continue;
+                        }
+                    }
+
+                    for (int ri = 0; ri < blockPoolSize; ++ri) {
                         if (regFreeAfter[ri] < start) {
-                            ctx.vregReg[id] = kVolatilePool[ri];
+                            ctx.vregReg[id] = blockPool[ri];
                             regFreeAfter[ri] = end;
                             break;
                         }
@@ -407,36 +496,32 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
-        // 2. Allocate global registers for remaining hot/call-crossing VRegs.
-        // When the function makes no calls, caller-saved scratch registers not used
-        // to pass incoming parameters are also preserved across the entire function.
-        std::vector<Reg> globalPool(std::begin(kCalleeSavedPool), std::end(kCalleeSavedPool));
-        if (!hasAnyCall && !hasSyscallOp && !hasBareMetalStub) {
-            static const Reg kSysVArgs[] = {RDI, RSI, RDX, RCX, R8, R9};
-            static const Reg kWin64Args[] = {RCX, RDX, R8, R9};
-            const Reg* inParamRegs = (abi_ == ABI::Win64) ? kWin64Args : kSysVArgs;
-            size_t inParamCount = std::min(fn.params.size(), numParamRegsCount);
-
-            auto canUseGlobalScratch = [&](Reg r) -> bool {
-                if (std::find(globalPool.begin(), globalPool.end(), r) != globalPool.end()) return false;
-                for (size_t pi = 0; pi < inParamCount; ++pi) {
-                    if (inParamRegs[pi] == r) return false;
-                }
-                for (int vr : ctx.vregReg) {
-                    if (vr == r) return false;
-                }
-                return true;
-            };
-
-            for (Reg r : kVolatilePool) {
-                if (canUseGlobalScratch(r)) globalPool.push_back(r);
-            }
-            if (abi_ == ABI::SysV) {
-                for (Reg r : {RDI, RSI}) {
-                    if (canUseGlobalScratch(r)) globalPool.push_back(r);
-                }
+        // 2. Allocate global registers for remaining hot VRegs.
+        std::vector<int> minBlk(static_cast<size_t>(totalVRegs) + 1, static_cast<int>(fn.blocks.size()));
+        std::vector<int> maxBlk(static_cast<size_t>(totalVRegs) + 1, -1);
+        for (const auto& p : fn.params) {
+            if (p.id >= 0 && p.id < totalVRegs) {
+                minBlk[p.id] = 0;
+                maxBlk[p.id] = 0;
             }
         }
+        for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+            int bIdx = static_cast<int>(bi);
+            auto touch = [&](const ir::VReg& r) {
+                if (r.id >= 0 && r.id < totalVRegs) {
+                    if (bIdx < minBlk[r.id]) minBlk[r.id] = bIdx;
+                    if (bIdx > maxBlk[r.id]) maxBlk[r.id] = bIdx;
+                }
+            };
+            for (const auto& inst : fn.blocks[bi]->instructions) {
+                touch(inst->dst);
+                touch(inst->src1);
+                touch(inst->src2);
+                for (const auto& a : inst->args) touch(a);
+            }
+        }
+
+        std::vector<Reg> globalPool(std::begin(kCalleeSavedPool), std::end(kCalleeSavedPool));
         std::vector<int64_t> score(static_cast<size_t>(totalVRegs) + 1, 0);
         for (const auto& p : fn.params) {
             if (p.id >= 0 && p.id < totalVRegs) score[p.id] += 1;
@@ -456,18 +541,59 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         for (int id = 0; id < totalVRegs; ++id) {
             if (!ineligible[id] && ctx.vregReg[id] < 0 && score[id] > 0) cands.push_back(id);
         }
+        std::vector<uint8_t> inPureLoop(static_cast<size_t>(totalVRegs) + 1, 0);
+        for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+            if (blockWeight[bi] > 100) { // наши чистые циклы без Call имеют bonus = 256!
+                auto markPure = [&](const ir::VReg& r) {
+                    if (r.id >= 0 && r.id < totalVRegs) inPureLoop[r.id] = 1;
+                };
+                for (const auto& inst : fn.blocks[bi]->instructions) {
+                    markPure(inst->dst);
+                    markPure(inst->src1);
+                    markPure(inst->src2);
+                    for (const auto& a : inst->args) markPure(a);
+                }
+            }
+        }
+
         std::sort(cands.begin(), cands.end(), [&](int a, int b) {
+            bool aRealVar = (minBlk[a] != maxBlk[a]) || (defCount[a] > 1);
+            bool bRealVar = (minBlk[b] != maxBlk[b]) || (defCount[b] > 1);
+            if (aRealVar != bRealVar) return aRealVar > bRealVar;
+            if (inPureLoop[a] != inPureLoop[b]) return inPureLoop[a] > inPureLoop[b];
             if (score[a] != score[b]) return score[a] > score[b];
             return a < b;
         });
-        size_t nAlloc = std::min<size_t>(cands.size(), globalPool.size());
-        for (size_t i = 0; i < nAlloc; ++i) {
-            Reg r = globalPool[i];
-            ctx.vregReg[cands[i]] = r;
-            if (r == RBX || r == R12 || r == R13 || r == R14 || r == R15) {
-                ctx.usedSaved.push_back(r);
+
+        std::vector<std::vector<std::pair<int, int>>> regIntervals(globalPool.size());
+        std::vector<uint8_t> savedUsedFlag(globalPool.size(), 0);
+
+        for (int id : cands) {
+            int s = minBlk[id];
+            int e = maxBlk[id];
+            for (size_t ri = 0; ri < globalPool.size(); ++ri) {
+                bool overlaps = false;
+                for (const auto& iv : regIntervals[ri]) {
+                    if (!(e < iv.first || s > iv.second)) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps) {
+                    Reg r = globalPool[ri];
+                    ctx.vregReg[id] = r;
+                    regIntervals[ri].push_back({s, e});
+                    if (!savedUsedFlag[ri]) {
+                        savedUsedFlag[ri] = 1;
+                        if (r == RBX || r == RBP || r == R12 || r == R13 || r == R14 || r == R15) {
+                            ctx.usedSaved.push_back(r);
+                        }
+                    }
+                    break;
+                }
             }
         }
+
     }
 
     // Track whether a single-def ConstInt can be completely skipped because all its reads fold into imm32/imm8
@@ -529,18 +655,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         }
     }
 
-    // Count reads per VReg early for both compare+branch fusion and shrink-wrap fast guard
-    std::vector<int> readCount(static_cast<size_t>(totalVRegs) + 1, 0);
-    for (const auto& b : fn.blocks) {
-        for (const auto& inst : b->instructions) {
-            if (inst->src1.id >= 0 && inst->src1.id < totalVRegs) readCount[inst->src1.id]++;
-            if (inst->src2.id >= 0 && inst->src2.id < totalVRegs) readCount[inst->src2.id]++;
-            for (const auto& a : inst->args) {
-                if (a.id >= 0 && a.id < totalVRegs) readCount[a.id]++;
-            }
-        }
-    }
-
     int32_t savedBytes = static_cast<int32_t>(ctx.usedSaved.size()) * 8;
     int32_t numStackSlots = 0;
     for (int id = 0; id < totalVRegs; ++id) {
@@ -550,18 +664,21 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         numStackSlots++;
     }
 
-    bool useFramePtr = hasBareMetalStub || (numStackSlots > 0) || (fn.params.size() > numParamRegsCount);
-    if (useFramePtr) {
-        // Recompute slotOffsets when frame pointer sits below savedRegs? Note slots sit below savedBytes!
+    int32_t extraArgBytes = maxExtraCallArgs * 8;
+    if (abi_ == ABI::Win64 && hasAnyCall) {
+        extraArgBytes += 32; // shadow space for Win64
     }
-    int32_t outgoingBytes = 0;
-    if (hasAnyCall) {
-        outgoingBytes = (abi_ == ABI::Win64 ? 32 : 0) + maxExtraCallArgs * 8;
-    }
-    ctx.frameSize = numStackSlots * 8 + outgoingBytes;
-    int32_t stackMod = ((useFramePtr ? 8 : 0) + savedBytes + ctx.frameSize) % 16;
-    if (stackMod != 0) {
-        ctx.frameSize += (16 - stackMod);
+    ctx.frameSize = numStackSlots * 8 + extraArgBytes;
+
+    bool rbpUsedAsGeneral = std::find(ctx.usedSaved.begin(), ctx.usedSaved.end(), RBP) != ctx.usedSaved.end();
+    bool useFramePtr = !rbpUsedAsGeneral && (hasBareMetalStub || (numStackSlots > 0) || (fn.params.size() > numParamRegsCount));
+
+    if (hasAnyCall || hasBareMetalStub) {
+        int32_t totalPushed = 8 + (useFramePtr ? 8 : 0) + savedBytes;
+        int32_t stackMod = (totalPushed + ctx.frameSize) % 16;
+        if (stackMod != 0) {
+            ctx.frameSize += (16 - stackMod);
+        }
     }
 
     static const Reg kWin64ParamRegs[] = {RCX, RDX, R8, R9};
@@ -889,16 +1006,217 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         emitUint32(0);
     }
 
+    // Loop Register Promotion
+    struct PromotedVar {
+        int vregId;
+        Reg physReg;
+        int32_t stackDisp;
+    };
+    std::vector<PromotedVar> promotedVars;
+    std::unordered_set<const ir::Block*> promoLoopBlocks;
+    const ir::Block* promoPreheader = nullptr;
+    std::unordered_set<const ir::Block*> promoExitBlocks;
+
+    if (!hasBareMetalStub && !hasSyscallOp && fn.blocks.size() >= 3) {
+        std::unordered_map<const ir::Block*, std::vector<const ir::Block*>> preds;
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->target) preds[inst->target].push_back(b.get());
+                if (inst->elseTgt) preds[inst->elseTgt].push_back(b.get());
+            }
+        }
+
+        for (size_t bestHdr = fn.blocks.size() - 1; bestHdr >= 1; --bestHdr) {
+            const ir::Block* header = fn.blocks[bestHdr].get();
+            bool hasBackEdge = false;
+            for (size_t bj = bestHdr; bj < fn.blocks.size(); ++bj) {
+                for (const auto& inst : fn.blocks[bj]->instructions) {
+                    if (inst->target == header || inst->elseTgt == header) hasBackEdge = true;
+                }
+            }
+            if (!hasBackEdge) continue;
+
+            std::unordered_set<const ir::Block*> candLoopBlocks;
+            candLoopBlocks.insert(header);
+            std::vector<const ir::Block*> work;
+            for (size_t bj = bestHdr; bj < fn.blocks.size(); ++bj) {
+                const ir::Block* cand = fn.blocks[bj].get();
+                for (const auto& inst : cand->instructions) {
+                    if (inst->target == header || inst->elseTgt == header) {
+                        if (candLoopBlocks.insert(cand).second) work.push_back(cand);
+                    }
+                }
+            }
+            while (!work.empty()) {
+                const ir::Block* cur = work.back();
+                work.pop_back();
+                for (const ir::Block* p : preds[cur]) {
+                    if (candLoopBlocks.insert(p).second) work.push_back(p);
+                }
+            }
+
+            bool hasCallInLoop = false;
+            const ir::Block* pre = nullptr;
+            bool badPre = false;
+            std::unordered_set<const ir::Block*> candExits;
+            for (const ir::Block* lb : candLoopBlocks) {
+                for (const auto& inst : lb->instructions) {
+                    if (isCallLikeOp(inst->op)) hasCallInLoop = true;
+                    if (inst->target && !candLoopBlocks.count(inst->target)) candExits.insert(inst->target);
+                    if (inst->elseTgt && !candLoopBlocks.count(inst->elseTgt)) candExits.insert(inst->elseTgt);
+                }
+            }
+            for (const ir::Block* p : preds[header]) {
+                if (!candLoopBlocks.count(p)) {
+                    if (!pre) pre = p;
+                    else if (pre != p) badPre = true;
+                }
+            }
+            if (hasCallInLoop || !pre || badPre || candExits.empty()) continue;
+
+            std::unordered_map<int, int> loopUseCount;
+            for (const ir::Block* lb : candLoopBlocks) {
+                auto countR = [&](const ir::VReg& r) {
+                    if (r.id >= 0 && r.id < totalVRegs && ctx.vregReg[r.id] < 0 &&
+                        !ineligible[r.id] && !isConstVReg[r.id]) {
+                        loopUseCount[r.id]++;
+                    }
+                };
+                for (const auto& inst : lb->instructions) {
+                    countR(inst->dst);
+                    countR(inst->src1);
+                    countR(inst->src2);
+                    for (const auto& a : inst->args) countR(a);
+                }
+            }
+            if (loopUseCount.empty()) continue;
+            std::vector<int> loopCands;
+            for (auto& kv : loopUseCount) loopCands.push_back(kv.first);
+            std::sort(loopCands.begin(), loopCands.end(), [&](int a, int b) {
+                if (loopUseCount[a] != loopUseCount[b]) return loopUseCount[a] > loopUseCount[b];
+                return a < b;
+            });
+
+            std::unordered_set<int> usedInsideLoop;
+            for (const ir::Block* lb : candLoopBlocks) {
+                auto markUsed = [&](const ir::VReg& r) {
+                    if (r.id >= 0 && r.id < totalVRegs && ctx.vregReg[r.id] >= 0) {
+                        usedInsideLoop.insert(ctx.vregReg[r.id]);
+                    }
+                };
+                for (const auto& inst : lb->instructions) {
+                    markUsed(inst->dst);
+                    markUsed(inst->src1);
+                    markUsed(inst->src2);
+                    for (const auto& a : inst->args) markUsed(a);
+                }
+            }
+
+            std::vector<Reg> promoPool;
+            for (Reg r : ctx.usedSaved) {
+                if ((r == R12 || r == R13 || r == R14 || r == R15) && !usedInsideLoop.count(r)) {
+                    promoPool.push_back(r);
+                }
+            }
+            if (abi_ == ABI::SysV) {
+                for (Reg r : {RSI, RDI}) {
+                    if (!usedInsideLoop.count(r)) promoPool.push_back(r);
+                }
+            }
+            if (promoPool.empty()) continue;
+
+            promoLoopBlocks = std::move(candLoopBlocks);
+            promoPreheader = pre;
+            promoExitBlocks = std::move(candExits);
+            size_t pIdx = 0;
+            for (int id : loopCands) {
+                if (pIdx >= promoPool.size()) break;
+                Reg r = promoPool[pIdx++];
+                promotedVars.push_back({id, r, ctx.slotOffsets[id]});
+            }
+            break;
+        }
+    }
+
     // Instruction emit loop
+    std::vector<uint8_t> skipInst;
     size_t startBi = hasFastGuard ? 1 : 0;
     for (size_t bi = startBi; bi < fn.blocks.size(); ++bi) {
         const auto& b = fn.blocks[bi];
         const ir::Block* nextBlock = (bi + 1 < fn.blocks.size()) ? fn.blocks[bi + 1].get() : nullptr;
         ctx.blockOffsets[b.get()] = codeLen();
+        if (!promotedVars.empty() && promoExitBlocks.count(b.get())) {
+            for (const auto& pv : promotedVars) {
+                int disp = -pv.stackDisp;
+                uint8_t rex = 0x48 | ((pv.physReg >= 8) ? 0x04 : 0);
+                uint8_t modrm = 0x85 | ((pv.physReg & 7) << 3);
+                emitBytes({rex, 0x89, modrm}); // mov [rbp - disp], physReg
+                emitUint32(static_cast<uint32_t>(disp));
+            }
+        }
+
+        bool inPromoLoop = (!promotedVars.empty() && promoLoopBlocks.count(b.get()));
+        if (inPromoLoop) {
+            for (const auto& pv : promotedVars) {
+                ctx.vregReg[pv.vregId] = pv.physReg;
+            }
+        }
         int fusedRaxVReg = -1;
         int fusedCallArg0VReg = -1;
 
+        skipInst.assign(b->instructions.size(), 0);
+        for (size_t k = 0; k < b->instructions.size(); ++k) {
+            const auto& ld = b->instructions[k];
+            if (ld->op != ir::Op::Load) continue;
+            int ptrId = ld->src1.id;
+            if (ptrId < 0 || ptrId >= totalVRegs || defCount[ptrId] != 1 || readCount[ptrId] != 1 || !singleDefInst[ptrId]) {
+                continue;
+            }
+            const ir::Instruction* addI = singleDefInst[ptrId];
+            if (addI->op != ir::Op::Add || addI->src1.type == ir::Type::F64) continue;
+
+            auto tryMarkSib = [&](int shId) -> bool {
+                if (shId < 0 || shId >= totalVRegs || defCount[shId] != 1 || readCount[shId] != 1 || !singleDefInst[shId]) {
+                    return false;
+                }
+                const ir::Instruction* shI = singleDefInst[shId];
+                if (shI->op != ir::Op::Shl) return false;
+                int64_t shiftK = -1;
+                if (shI->src2.id < 0) shiftK = shI->intVal;
+                else if (shI->src2.id < totalVRegs && isConstVReg[shI->src2.id]) shiftK = constValOf[shI->src2.id];
+                if (shiftK < 1 || shiftK > 3) return false;
+
+                size_t addPos = b->instructions.size();
+                size_t shPos = b->instructions.size();
+                for (size_t prev = 0; prev < k; ++prev) {
+                    if (b->instructions[prev].get() == addI) addPos = prev;
+                    if (b->instructions[prev].get() == shI) shPos = prev;
+                }
+                if (addPos < k && shPos < addPos) {
+                    skipInst[addPos] = 1;
+                    skipInst[shPos] = 1;
+                    return true;
+                }
+                return false;
+            };
+
+            if (!tryMarkSib(addI->src2.id)) {
+                tryMarkSib(addI->src1.id);
+            }
+        }
+
         for (size_t ii = 0; ii < b->instructions.size(); ++ii) {
+            if (skipInst[ii]) continue;
+            if (!promotedVars.empty() && b.get() == promoPreheader && ii + 1 == b->instructions.size()) {
+                for (const auto& pv : promotedVars) {
+                    int disp = -pv.stackDisp;
+                    uint8_t rex = 0x48 | ((pv.physReg >= 8) ? 0x04 : 0);
+                    uint8_t modrm = 0x85 | ((pv.physReg & 7) << 3);
+                    emitBytes({rex, 0x8B, modrm}); // mov physReg, [rbp - disp]
+                    emitUint32(static_cast<uint32_t>(disp));
+                }
+            }
+
             const auto& inst = b->instructions[ii];
             int curFusedRaxVReg = fusedRaxVReg;
             int curFusedCallArg0VReg = fusedCallArg0VReg;
@@ -1032,14 +1350,20 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
-                bool nextIsArg0 = isSingleUseNext(did) &&
+                bool nextIsCopy = isSingleUseNext(did) &&
+                                b->instructions[ii + 1]->op == ir::Op::Copy &&
+                                b->instructions[ii + 1]->dst.type == inst->dst.type &&
+                                b->instructions[ii + 1]->src1.id == did &&
+                                b->instructions[ii + 1]->dst.id != s2id;
+                int effectiveDid = nextIsCopy ? b->instructions[ii + 1]->dst.id : did;
+                bool nextIsArg0 = !nextIsCopy && isSingleUseNext(did) &&
                                   b->instructions[ii + 1]->op == ir::Op::Call &&
                                   b->instructions[ii + 1]->args.size() == 1 &&
                                   b->instructions[ii + 1]->args[0].id == did;
-                bool nextIsRet = !nextIsArg0 && isSingleUseNext(did) &&
+                bool nextIsRet = !nextIsCopy && !nextIsArg0 && isSingleUseNext(did) &&
                                  b->instructions[ii + 1]->op == ir::Op::Ret &&
                                  b->instructions[ii + 1]->src1.id == did;
-                Reg dstR = nextIsArg0 ? paramRegs[0] : (nextIsRet ? RAX : dstTargetReg(did));
+                Reg dstR = nextIsArg0 ? paramRegs[0] : (nextIsRet ? RAX : dstTargetReg(effectiveDid));
 
                 bool s2C = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] && fitsImm32(constValOf[s2id]));
                 bool s1InRax = (curFusedRaxVReg >= 0 && s1id == curFusedRaxVReg);
@@ -1063,7 +1387,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     } else if (nextIsRet) {
                         fusedRaxVReg = did;
                     } else {
-                        emitStoreVReg(did, RAX);
+                        emitStoreVReg(effectiveDid, RAX);
                     }
                     break;
                 }
@@ -1084,7 +1408,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     }
                     if (nextIsArg0) fusedCallArg0VReg = did;
                     else if (nextIsRet) fusedRaxVReg = did;
-                    else emitStoreVReg(did, dstR);
+                    else emitStoreVReg(effectiveDid, dstR);
+                    if (nextIsCopy) ++ii;
                     break;
                 }
                 Reg s1R = regOrLoad(s1id, RAX);
@@ -1107,8 +1432,9 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     else emitMovRR(RAX, outR);
                     fusedRaxVReg = did;
                 } else {
-                    emitStoreVReg(did, outR);
+                    emitStoreVReg(effectiveDid, outR);
                 }
+                if (nextIsCopy) ++ii;
                 break;
             }
             case ir::Op::Mul: {
@@ -1497,13 +1823,19 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     inst->dst.id >= 0 && inst->dst.id < totalVRegs &&
                     readCount[inst->dst.id] == 1) {
                     const auto& brInst = b->instructions[ii + 1];
-                    emitBytes({0x0F, jccCode});
-                    ctx.blockJumps.push_back({codeLen(), brInst->target});
-                    emitUint32(0);
-                    if (brInst->elseTgt != nextBlock) {
-                        emitByte(0xE9);
+                    if (brInst->target == nextBlock) {
+                        emitBytes({0x0F, static_cast<uint8_t>(jccCode ^ 1)});
                         ctx.blockJumps.push_back({codeLen(), brInst->elseTgt});
                         emitUint32(0);
+                    } else {
+                        emitBytes({0x0F, jccCode});
+                        ctx.blockJumps.push_back({codeLen(), brInst->target});
+                        emitUint32(0);
+                        if (brInst->elseTgt != nextBlock) {
+                            emitByte(0xE9);
+                            ctx.blockJumps.push_back({codeLen(), brInst->elseTgt});
+                            emitUint32(0);
+                        }
                     }
                     ++ii; // Skip consumed Branch
                     break;
@@ -1733,15 +2065,84 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::Load: {
-                emitLoadVReg(RAX, inst->src1.id);
-                if (inst->dst.type == ir::Type::I8) {
-                    emitBytes({0x0F, 0xB6, 0x80}); // movzx eax, byte ptr [rax + disp32]
-                    emitUint32(static_cast<uint32_t>(inst->intVal));
-                } else {
-                    emitBytes({0x48, 0x8B, 0x80}); // mov rax, [rax + disp32]
-                    emitUint32(static_cast<uint32_t>(inst->intVal));
+                Reg dstR = dstTargetReg(inst->dst.id);
+                int ptrId = inst->src1.id;
+                int32_t disp = static_cast<int32_t>(inst->intVal);
+
+                bool emittedSib = false;
+                if (ptrId >= 0 && ptrId < totalVRegs && defCount[ptrId] == 1 && singleDefInst[ptrId]) {
+                    const ir::Instruction* addI = singleDefInst[ptrId];
+                    if (addI->op == ir::Op::Add && addI->src1.type != ir::Type::F64) {
+                        auto tryEmitSib = [&](int shId, int baseId) -> bool {
+                            if (shId < 0 || shId >= totalVRegs || defCount[shId] != 1 || !singleDefInst[shId]) return false;
+                            const ir::Instruction* shI = singleDefInst[shId];
+                            if (shI->op != ir::Op::Shl) return false;
+                            int64_t shiftK = -1;
+                            if (shI->src2.id < 0) shiftK = shI->intVal;
+                            else if (shI->src2.id < totalVRegs && isConstVReg[shI->src2.id]) shiftK = constValOf[shI->src2.id];
+                            if (shiftK < 1 || shiftK > 3) return false;
+
+                            Reg baseR = regOrLoad(baseId, RAX);
+                            Reg idxR = regOrLoad(shI->src1.id, RCX);
+                            if ((idxR & 7) == 4) {
+                                if (idxR == RSP) {
+                                    emitMovRR(RCX, RSP);
+                                    idxR = RCX;
+                                }
+                            }
+                            uint8_t scaleBits = static_cast<uint8_t>(shiftK);
+                            uint8_t rex = 0x48 | ((dstR >= 8) ? 0x04 : 0) | ((idxR >= 8) ? 0x02 : 0) | ((baseR >= 8) ? 0x01 : 0);
+                            uint8_t sib = (scaleBits << 6) | ((idxR & 7) << 3) | (baseR & 7);
+
+                            if (disp == 0 && (baseR & 7) != 5) {
+                                uint8_t modrm = 0x04 | ((dstR & 7) << 3); // mod=00, rm=100 (SIB)
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                else emitBytes({rex, 0x8B, modrm, sib});
+                            } else if (disp >= -128 && disp <= 127) {
+                                uint8_t modrm = 0x44 | ((dstR & 7) << 3); // mod=01 (disp8), rm=100 (SIB)
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                else emitBytes({rex, 0x8B, modrm, sib});
+                                emitByte(static_cast<uint8_t>(static_cast<int8_t>(disp)));
+                            } else {
+                                uint8_t modrm = 0x84 | ((dstR & 7) << 3); // mod=10 (disp32), rm=100 (SIB)
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                else emitBytes({rex, 0x8B, modrm, sib});
+                                emitUint32(static_cast<uint32_t>(disp));
+                            }
+                            return true;
+                        };
+
+                        if (tryEmitSib(addI->src2.id, addI->src1.id) || tryEmitSib(addI->src1.id, addI->src2.id)) {
+                            emittedSib = true;
+                        }
+                    }
                 }
-                emitStoreVReg(inst->dst.id, RAX);
+
+                if (!emittedSib) {
+                    Reg pR = regOrLoad(ptrId, RAX);
+                    uint8_t rex = 0x48 | ((dstR >= 8) ? 0x04 : 0) | ((pR >= 8) ? 0x01 : 0);
+                    bool needSib = ((pR & 7) == 4);
+                    if (disp == 0 && (pR & 7) != 5) {
+                        uint8_t modrm = ((dstR & 7) << 3) | (pR & 7);
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        else emitBytes({rex, 0x8B, modrm});
+                        if (needSib) emitByte(0x24);
+                    } else if (disp >= -128 && disp <= 127) {
+                        uint8_t modrm = 0x40 | ((dstR & 7) << 3) | (pR & 7);
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        else emitBytes({rex, 0x8B, modrm});
+                        if (needSib) emitByte(0x24);
+                        emitByte(static_cast<uint8_t>(static_cast<int8_t>(disp)));
+                    } else {
+                        uint8_t modrm = 0x80 | ((dstR & 7) << 3) | (pR & 7);
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        else emitBytes({rex, 0x8B, modrm});
+                        if (needSib) emitByte(0x24);
+                        emitUint32(static_cast<uint32_t>(disp));
+                    }
+                }
+
+                emitStoreVReg(inst->dst.id, dstR);
                 break;
             }
             case ir::Op::Store: {
@@ -2416,6 +2817,11 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
             default:
                 break;
+            }
+        }
+        if (inPromoLoop) {
+            for (const auto& pv : promotedVars) {
+                ctx.vregReg[pv.vregId] = -1;
             }
         }
     }
