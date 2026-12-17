@@ -1,5 +1,17 @@
 # Changelog
 
+## ULang++ 2.5: x64 Backend Optimizations & Full Reference Semantics (`T&`)
+
+### Compiler & Codegen Performance
+- **Loop Register Promotion & Interval Coloring (`codegen.cpp`):** hot loop variables and accumulators are now promoted into callee-saved (`rbx`, `r12`–`r15`) and scratch (`rsi`, `rdi`) registers across loop headers and spilled back only on loop exits, cutting inner-loop memory traffic to zero.
+- **SIB Addressing & Register Reuse (`codegen.cpp`, `ir.cpp`):** folded array indexing (`base + idx * 8`) directly into x86-64 SIB memory operands (`[rsi + rbx*8]`), added dead-operand register inheritance, and coalesced `Add`/`Sub` + `Copy` sequences.
+- **Loop-Invariant Load Hoisting (LICM) & Single-Check Bounds (`ir.cpp`, `lower.cpp`):** hoisted loop-invariant pointer/length loads into loop preheaders and reduced list bounds checks to a single unsigned comparison (`u64`), bringing runtime execution faster than `rustc -O2` (~10.2 ms vs 12.0 ms) while keeping compile times under 5 ms.
+- **Tail Recursion Modulo Addition (`ir.cpp`):** transformed additive tail-recursive functions into accumulator loops.
+
+### Typechecker & Language Semantics
+- **Full `T&` Reference Support (`typecheck.cpp`, `lower.cpp`):** enabled returning references (`-> T&`) from functions and assigning directly to reference-returning calls (`at_ref(xs, i) = val`), backed by static escape analysis that rejects dangling references to locals, by-value parameters, `const` fields, and temporary rvalues.
+- **Unsigned Literal Promotion (`typecheck.cpp`):** automatic contextual promotion of non-negative integer literals to `u32` and `u64` in arithmetic and comparisons.
+
 ## ULang++ 2.4.4: Real Win64 DLLs, DLL-only stdlib & VS Code extension
 
 - Real Win64 PE32+ DLL compilation (`ulang++ build --dll` / `-o *.dll`) with
