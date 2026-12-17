@@ -33,6 +33,7 @@ struct Symbol {
     TypePtr typ;
     TypePtr declared; // declared type of a variable (typ may be narrowed)
     bool isConst = false;
+    bool isGlobal = false;
 };
 
 class Scope {

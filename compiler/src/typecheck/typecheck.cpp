@@ -5,9 +5,6 @@
 #include "dunder/dunder.h"
 #include "mod/mod.h"
 
-#include <algorithm>
-#include <sstream>
-
 namespace ulang::typecheck {
 
 namespace {
@@ -57,7 +54,7 @@ TypePtr unwrapRefType(const TypePtr& t) {
 }
 
 bool isMutableLvalueExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc,
-                         std::string& errOut) {
+                         const Checker* chk, std::string& errOut) {
     if (!e || !sc) {
         errOut = "cannot bind reference to rvalue";
         return false;
@@ -83,15 +80,12 @@ bool isMutableLvalueExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scop
         return true;
     }
     if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(e)) {
-        if (auto idLeft = std::dynamic_pointer_cast<ast::Identifier>(dot->left)) {
-            auto [sym, t] = sc->lookup(idLeft->value);
-            (void)t;
-            if (sym && sym->isConst) {
-                errOut = "cannot bind mutable reference to field of const '" + idLeft->value + "'";
-                return false;
-            }
+        // Сначала проверяем, что сам объект слева — изменяемый lvalue (не rvalue и не const!)
+        if (!isMutableLvalueExpr(dot->left, sc, chk, errOut)) {
+            return false;
         }
-        if (auto* st = dynamic_cast<StructType*>(unwrapRefType(sc ? sc->lookup(dot->left ? dot->left->tokenLiteral() : "").second : nullptr).get())) {
+        TypePtr leftT = chk ? unwrapRefType(chk->typeOf(dot->left)) : nullptr;
+        if (auto* st = dynamic_cast<StructType*>(leftT.get())) {
             auto f = st->lookupField(dot->field);
             if (f && f->isConst) {
                 errOut = "cannot bind mutable reference to const field '" + dot->field + "'";
@@ -101,16 +95,79 @@ bool isMutableLvalueExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scop
         return true;
     }
     if (auto idx = std::dynamic_pointer_cast<ast::IndexExpression>(e)) {
-        if (auto idLeft = std::dynamic_pointer_cast<ast::Identifier>(idx->left)) {
-            auto [sym, t] = sc->lookup(idLeft->value);
-            if (sym && unwrapRefType(t) == getString()) {
-                errOut = "cannot bind reference to string character";
+        TypePtr leftT = chk ? unwrapRefType(chk->typeOf(idx->left)) : nullptr;
+        if (leftT == getString()) {
+            errOut = "cannot bind reference to string character";
+            return false;
+        }
+        // list[T] передаётся по ссылке на буфер в куче, поэтому xs[i] валиден даже для параметра-списка,
+        // но запрещаем индексацию временного литерала `[1, 2, 3][0]` или rvalue-вызова `make_list()[0]`!
+        if (std::dynamic_pointer_cast<ast::ListLiteral>(idx->left) ||
+            std::dynamic_pointer_cast<ast::MapLiteral>(idx->left)) {
+            errOut = "cannot bind reference to element of temporary literal";
+            return false;
+        }
+        if (auto callLeft = std::dynamic_pointer_cast<ast::CallExpression>(idx->left)) {
+            TypePtr callRet = chk ? chk->typeOf(idx->left) : nullptr;
+            if (!std::dynamic_pointer_cast<RefType>(callRet)) {
+                errOut = "cannot bind reference to element of temporary call result";
                 return false;
             }
         }
-        return true;
+        return isMutableLvalueExpr(idx->left, sc, chk, errOut);
+    }
+    if (auto call = std::dynamic_pointer_cast<ast::CallExpression>(e)) {
+        TypePtr callRet = chk ? chk->typeOf(e) : nullptr;
+        if (std::dynamic_pointer_cast<RefType>(callRet)) {
+            return true; // вызов функции, возвращающей T&, сам является lvalue!
+        }
     }
     errOut = "cannot bind reference to temporary or rvalue";
+    return false;
+}
+
+// Проверка безопасности возврата ссылки T& из функции (защита от висячих ссылок на локальный стек)
+bool isSafeRefReturnExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc,
+                         const Checker* chk, std::string& errOut) {
+    if (!e || !sc) {
+        errOut = "cannot return reference to temporary";
+        return false;
+    }
+    if (auto id = std::dynamic_pointer_cast<ast::Identifier>(e)) {
+        auto [sym, t] = sc->lookup(id->value);
+        if (!sym) return false;
+        if (sym->isGlobal) return true; // глобальная переменная живёт вечно
+        if (sym->kind == SymKind::Param) {
+            // Параметр можно вернуть по ссылке только если он сам передан как T& (или ссылочный контейнер list/map)
+            if (std::dynamic_pointer_cast<RefType>(sym->declared) ||
+                std::dynamic_pointer_cast<ListType>(unwrapRefType(sym->declared)) ||
+                std::dynamic_pointer_cast<MapType>(unwrapRefType(sym->declared))) {
+                return true;
+            }
+            errOut = "cannot return reference to by-value parameter '" + id->value + "' (would dangle after return)";
+            return false;
+        }
+        // Если это локальная переменная типа T& (например, `r: int& = param.field; return r`), она ссылается наружу — безопасно!
+        if (std::dynamic_pointer_cast<RefType>(sym->declared)) {
+            return true;
+        }
+        errOut = "cannot return reference to local variable '" + id->value + "' (dangling stack reference)";
+        return false;
+    }
+    if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(e)) {
+        return isSafeRefReturnExpr(dot->left, sc, chk, errOut);
+    }
+    if (auto idx = std::dynamic_pointer_cast<ast::IndexExpression>(e)) {
+        // Элемент списка/мапы живёт в куче, если сам список пришёл из параметра или глобальной переменной
+        return isSafeRefReturnExpr(idx->left, sc, chk, errOut);
+    }
+    if (auto call = std::dynamic_pointer_cast<ast::CallExpression>(e)) {
+        TypePtr callRet = chk ? chk->typeOf(e) : nullptr;
+        if (std::dynamic_pointer_cast<RefType>(callRet)) {
+            return true;
+        }
+    }
+    errOut = "cannot return reference to temporary expression";
     return false;
 }
 
@@ -193,6 +250,41 @@ bool blockReturnsGuaranteed(const std::shared_ptr<ast::BlockStatement>& blk) {
         if (stmtReturnsGuaranteed(st)) return true;
     }
     return false;
+}
+
+TypePtr stripNullType(const TypePtr& t) {
+    if (auto un = std::dynamic_pointer_cast<UnionType>(t)) {
+        std::vector<TypePtr> rem;
+        for (const auto& m : un->types) {
+            if (m != getNull()) rem.push_back(m);
+        }
+        return rem.empty() ? t : newUnion(rem);
+    }
+    return t;
+}
+
+void collectNullChecks(const ast::ExpressionPtr& cond,
+                       std::vector<std::string>& nonNullVars,
+                       std::vector<std::string>& nullVars) {
+    auto inf = std::dynamic_pointer_cast<ast::InfixExpression>(cond);
+    if (!inf) return;
+    if (inf->op == "and") {
+        collectNullChecks(inf->left, nonNullVars, nullVars);
+        collectNullChecks(inf->right, nonNullVars, nullVars);
+        return;
+    }
+    if (inf->op == "!=" || inf->op == "!==" || inf->op == "==" || inf->op == "===") {
+        std::shared_ptr<ast::Identifier> varId;
+        if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->right)) {
+            varId = std::dynamic_pointer_cast<ast::Identifier>(inf->left);
+        } else if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->left)) {
+            varId = std::dynamic_pointer_cast<ast::Identifier>(inf->right);
+        }
+        if (varId) {
+            if (inf->op == "!=" || inf->op == "!==") nonNullVars.push_back(varId->value);
+            else nullVars.push_back(varId->value);
+        }
+    }
 }
 
 } // namespace
@@ -622,43 +714,41 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         condition(ifStmt->condition, sc);
         auto thenScope = std::make_shared<Scope>(sc);
         auto elseScope = std::make_shared<Scope>(sc);
-        if (auto inf = std::dynamic_pointer_cast<ast::InfixExpression>(ifStmt->condition)) {
-            std::shared_ptr<ast::Identifier> varId;
-            if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->right)) {
-                varId = std::dynamic_pointer_cast<ast::Identifier>(inf->left);
-            } else if (std::dynamic_pointer_cast<ast::NullLiteral>(inf->left)) {
-                varId = std::dynamic_pointer_cast<ast::Identifier>(inf->right);
-            }
-            if (varId && (inf->op == "!=" || inf->op == "!==" || inf->op == "==" || inf->op == "===")) {
-                auto [sym, curT] = sc->lookup(varId->value);
-                if (sym && curT) {
-                    auto stripNull = [](const TypePtr& t) -> TypePtr {
-                        if (auto un = std::dynamic_pointer_cast<UnionType>(t)) {
-                            std::vector<TypePtr> rem;
-                            for (const auto& m : un->types) {
-                                if (m != getNull()) rem.push_back(m);
-                            }
-                            return rem.empty() ? t : newUnion(rem);
-                        }
-                        return t;
-                    };
-                    if (inf->op == "!=" || inf->op == "!==") {
-                        thenScope->narrowed[varId->value] = stripNull(curT);
-                    } else {
-                        elseScope->narrowed[varId->value] = stripNull(curT);
-                    }
-                }
-            }
+
+        std::vector<std::string> nonNullVars, nullVars;
+        collectNullChecks(ifStmt->condition, nonNullVars, nullVars);
+        for (const auto& name : nonNullVars) {
+            auto [sym, curT] = sc->lookup(name);
+            if (sym && curT) thenScope->narrowed[name] = stripNullType(curT);
         }
+        for (const auto& name : nullVars) {
+            auto [sym, curT] = sc->lookup(name);
+            if (sym && curT) elseScope->narrowed[name] = stripNullType(curT);
+        }
+
         block(ifStmt->consequence, thenScope);
         for (const auto& alt : ifStmt->alternatives) {
             if (alt) {
                 condition(alt->condition, sc);
                 auto altScope = std::make_shared<Scope>(sc);
+                std::vector<std::string> altNonNull, altNull;
+                collectNullChecks(alt->condition, altNonNull, altNull);
+                for (const auto& name : altNonNull) {
+                    auto [sym, curT] = sc->lookup(name);
+                    if (sym && curT) altScope->narrowed[name] = stripNullType(curT);
+                }
                 block(alt->body, altScope);
             }
         }
         if (ifStmt->elseBlock) block(ifStmt->elseBlock, elseScope);
+
+        // If `if x == null { return / throw }` always exits, x is non-null for the rest of the enclosing scope
+        if (!ifStmt->elseBlock && ifStmt->alternatives.empty() && blockReturnsGuaranteed(ifStmt->consequence)) {
+            for (const auto& name : nullVars) {
+                auto [sym, curT] = sc->lookup(name);
+                if (sym && curT) sc->narrowed[name] = stripNullType(curT);
+            }
+        }
     } else if (auto wh = std::dynamic_pointer_cast<ast::WhileStatement>(s)) {
         condition(wh->condition, sc);
         loop_++;
@@ -803,6 +893,17 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             if (!isEscapeHatch(fn_->ret)) {
                 addError(ret->token, "missing return value in function returning " + fn_->ret->toString(),
                          "return a value of type " + fn_->ret->toString());
+            }
+                } else if (auto retRef = std::dynamic_pointer_cast<RefType>(fn_->ret)) {
+            TypePtr valT = expr(ret->value, sc);
+            std::string lvalErr, lifeErr;
+            if (!isMutableLvalueExpr(ret->value, sc, this, lvalErr)) {
+                addError(ret->token, lvalErr, "return a mutable lvalue matching " + fn_->ret->toString());
+            } else if (!isSafeRefReturnExpr(ret->value, sc, this, lifeErr)) {
+                addError(ret->token, lifeErr, "return a reference derived from a T& parameter or global");
+            } else if (!assignable(retRef->inner(), valT) && !isEscapeHatch(valT)) {
+                addError(ret->token, "cannot return reference of type " + fn_->ret->toString() +
+                         " bound to " + valT->toString(), "types must match");
             }
         } else {
             TypePtr valT = fit(ret->value, fn_->ret, sc);
@@ -995,7 +1096,7 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
         } else {
             valT = expr(vd->value, sc);
             std::string lvalErr;
-            if (!isMutableLvalueExpr(vd->value, sc, lvalErr)) {
+            if (!isMutableLvalueExpr(vd->value, sc, this, lvalErr)) {
                 addError(tokenOf(vd->value.get()), lvalErr,
                          "references must bind to a mutable variable, field, or list element");
             } else if (!assignable(refDecl->inner(), valT) && !isEscapeHatch(valT)) {
@@ -1025,6 +1126,7 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
     sym->typ = finalT;
     sym->declared = finalT;
     sym->isConst = vd->isConst;
+    sym->isGlobal = (fn_ == nullptr);
     sc->syms[name] = sym;
 }
 
@@ -1385,18 +1487,37 @@ TypePtr Checker::resolveOperator(const std::string& op, const TypePtr& lt, const
 }
 
 TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, const std::shared_ptr<Scope>& sc) {
+    const std::string& op = in->op;
+    if (op == "and") {
+        auto lt = expr(in->left, sc);
+        if (lt != getBool() && !isEscapeHatch(lt))
+            addError(in->token, "left operand of 'and' must be bool, got " + lt->toString(), "use a boolean expression");
+
+        std::vector<std::string> nonNullVars, nullVars;
+        collectNullChecks(in->left, nonNullVars, nullVars);
+        auto rhsScope = std::make_shared<Scope>(sc);
+        for (const auto& name : nonNullVars) {
+            auto [sym, curT] = sc->lookup(name);
+            if (sym && curT) rhsScope->narrowed[name] = stripNullType(curT);
+        }
+
+        auto rt = expr(in->right, rhsScope);
+        if (rt != getBool() && !isEscapeHatch(rt))
+            addError(in->token, "right operand of 'and' must be bool, got " + rt->toString(), "use a boolean expression");
+        return getBool();
+    }
+
     auto lt = expr(in->left, sc);
     auto rt = expr(in->right, sc);
-    const std::string& op = in->op;
 
-    // 1. Перегрузка пользовательских операторов (проверяем только если хотя бы один операнд StructType)
+    // 1. Overloading of user-defined operators (checked only if at least one operand is of StructType)
     if (std::dynamic_pointer_cast<StructType>(lt) || std::dynamic_pointer_cast<StructType>(rt)) {
         bool opMatched = false;
         TypePtr opRet = resolveOperator(op, lt, rt, sc, opMatched);
         if (opMatched) return opRet;
     }
 
-    // 2. Автоматическое приведение числовых литералов (например, `x + 1`, `x == 0`, `x & 0xff`) под u32/u64
+    // 2. Automatic coercion of numeric literals (e.g., `x + 1`, `x == 0`, `x & 0xff`) to u32/u64
     auto isUnsigned = [](const TypePtr& t) { return t == getU32() || t == getU64(); };
     auto tryPromoteLiteral = [&](const ast::ExpressionPtr& side, TypePtr& sideT, const TypePtr& targetT) {
         if (sideT == getInt() && isUnsigned(targetT)) {
@@ -1413,7 +1534,7 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
     if (isUnsigned(lt)) tryPromoteLiteral(in->right, rt, lt);
     else if (isUnsigned(rt)) tryPromoteLiteral(in->left, lt, rt);
 
-    // 3. Равенство
+    // 3. Equality comparisons (==, !=, ===, !==) — allow comparing any types, but warn if they are not comparable
     if (op == "==" || op == "!=" || op == "===" || op == "!==") {
         if (!comparable(lt, rt)) {
             addError(in->token, "cannot compare " + lt->toString() + " and " + rt->toString() + " with '" + op + "'",
@@ -1422,7 +1543,7 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         return getBool();
     }
 
-    // 4. Упорядочивание (<, <=, >, >=) — без смешивания signed/unsigned!
+    // 4. Ordering (<, <=, >, >=) - no mixing of signed and unsigned types!
     if (op == "<" || op == "<=" || op == ">" || op == ">=") {
         bool sameNum = (isNumeric(lt) && isNumeric(rt)) &&
                        ((!isUnsigned(lt) && !isUnsigned(rt)) || equal(lt, rt));
@@ -1437,8 +1558,8 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         return getBool();
     }
 
-    // 5. Логические и `in`
-    if (op == "and" || op == "or") {
+    // 5. Logical operators and `in`
+    if (op == "or") {
         if (lt != getBool() && !isEscapeHatch(lt))
             addError(in->token, "left operand of '" + op + "' must be bool, got " + lt->toString(), "use a boolean expression");
         if (rt != getBool() && !isEscapeHatch(rt))
@@ -1453,7 +1574,7 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         return getBool();
     }
 
-    // 6. Спецслучаи для '+' (указатель на функцию, строки, конкатенация списков)
+    // 6. Special cases for '+' (pointer to a function, strings, list concatenation)
     if (op == "+") {
         if (std::dynamic_pointer_cast<FuncType>(lt)) return getInt();
         if (lt == getString() && rt == getString()) return getString();
@@ -1464,7 +1585,7 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         }
     }
 
-    // 7. Общая арифметика (+, -, *, **, /)
+    // 7. General arithmetic (+, -, *, **, /)
     if (op == "+" || op == "-" || op == "*" || op == "**" || op == "/") {
         if (isEscapeHatch(lt)) return isEscapeHatch(rt) ? lt : rt;
         if (isEscapeHatch(rt)) return lt;
@@ -1485,14 +1606,13 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         return getInvalid();
     }
 
-    // 8. Остаток и битовые операции (%, &, |, ^, <<, >>)
+    // 8. Remainder and bitwise operations (%, &, |, ^, <<, >>)
     if (op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
         if (isEscapeHatch(lt)) return isEscapeHatch(rt) ? lt : rt;
         if (isEscapeHatch(rt)) return lt;
         if (std::dynamic_pointer_cast<TypeParam>(lt) && equal(lt, rt)) return lt;
 
         if (isInteger(lt) && isInteger(rt)) {
-            // Для сдвигов разрешаем счётчик типа int (например, x << 4), возвращаем тип левого операнда
             if ((op == "<<" || op == ">>") && (equal(lt, rt) || rt == getInt())) return lt;
             if (equal(lt, rt)) return lt;
             addError(in->token, "cannot mix " + lt->toString() + " and " + rt->toString() + " in '" + op + "'",
@@ -1509,7 +1629,13 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
 }
 
 TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, const std::shared_ptr<Scope>& sc) {
-    bool isValidTarget = std::dynamic_pointer_cast<ast::Identifier>(as->target) ||
+    bool isCallRef = false;
+    if (auto callTarget = std::dynamic_pointer_cast<ast::CallExpression>(as->target)) {
+        auto ct = expr(as->target, sc);
+        if (std::dynamic_pointer_cast<RefType>(ct)) isCallRef = true;
+    }
+    bool isValidTarget = isCallRef ||
+                         std::dynamic_pointer_cast<ast::Identifier>(as->target) ||
                          std::dynamic_pointer_cast<ast::DotExpression>(as->target) ||
                          std::dynamic_pointer_cast<ast::IndexExpression>(as->target);
     if (!isValidTarget) {
@@ -1523,7 +1649,7 @@ TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, co
                      "remove 'const' or assign a different variable");
         }
     }
-    auto lt = expr(as->target, sc);
+    auto lt = unwrapRefType(expr(as->target, sc));
     if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(as->target)) {
         auto objT = typeOf(dot->left);
         if (auto st = std::dynamic_pointer_cast<StructType>(objT)) {
@@ -1557,6 +1683,12 @@ TypePtr Checker::evalAssign(const std::shared_ptr<ast::AssignExpression>& as, co
             }
         }
     }
+
+    if (auto callTarget = std::dynamic_pointer_cast<ast::CallExpression>(as->target)) {
+        auto ct = expr(as->target, sc);
+        if (std::dynamic_pointer_cast<RefType>(ct)) isCallRef = true;
+    }
+
     if (!assignable(lt, rt)) {
         addError(as->token, "cannot assign " + rt->toString() + " to " + lt->toString(), "types must match");
     }
@@ -1757,7 +1889,7 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
             if (auto expRef = std::dynamic_pointer_cast<RefType>(expected)) {
                 if (argExprs && i < argExprs->size() && sc) {
                     std::string lvalErr;
-                    if (!isMutableLvalueExpr((*argExprs)[i], sc, lvalErr)) {
+                    if (!isMutableLvalueExpr((*argExprs)[i], sc, this, lvalErr)) {
                         ok = false;
                         if (emitErrors) {
                             addError(tokenOf((*argExprs)[i].get()), lvalErr,
