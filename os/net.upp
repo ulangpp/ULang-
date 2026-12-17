@@ -5,7 +5,7 @@
 #include <bits>
 #include <hw>
 #include <console>
-#include <fs>
+#include <sys.fs>
 
 g_net_present := 0
 g_net_mmio := 0

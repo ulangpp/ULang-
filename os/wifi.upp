@@ -4,7 +4,7 @@
 #include <bits>
 #include <hw>
 #include <console>
-#include <fs>
+#include <sys.fs>
 #include <net>
 
 g_wifi_hw_present := 0

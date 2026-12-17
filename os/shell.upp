@@ -6,7 +6,7 @@
 #include <hw>
 #include <console>
 #include <ata>
-#include <fs>
+#include <sys.fs>
 #include <net>
 #include <installer>
 #include <pe_exec>

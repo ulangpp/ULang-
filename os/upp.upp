@@ -3,7 +3,7 @@
 #include <std.string>
 #include <bits>
 #include <console>
-#include <fs>
+#include <sys.fs>
 #include <pe_exec>
 
 g_upp_toks := 0

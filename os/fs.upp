@@ -512,7 +512,7 @@ func fs_populate_defaults() {
     fs_write_file("/etc/net.conf", "mode=dhcp\nip=10.0.2.15\nmask=255.255.255.0\ngw=10.0.2.2\ndns=10.0.2.3\n")
     fs_write_file("/bin/about.txt", "ULang++ OS Kernel + ULangFS v1 + e1000 TCP/IP + PE32+ Loader + Embedded u++\n")
     fs_write_file("/home/readme.txt", "Hello from ULangFS! Try:\n  u++ run /home/hello.upp\n  u++ build -o /home/app.exe /home/fib.upp\n  exec /home/app.exe\n")
-    fs_write_file("/home/hello.upp", "use std.io\n\nfunc main() {\n    println(\"Hello from PE32+ .exe inside ULangOS!\")\n    x := 20 + 22\n    println(\"20 + 22 = \" + string(x))\n}\n")
+    fs_write_file("/home/hello.upp", "#include <std.io>\n\nfunc main() {\n    println(\"Hello from PE32+ .exe inside ULangOS!\")\n    x := 20 + 22\n    println(\"20 + 22 = \" + string(x))\n}\n")
     fs_write_file("/home/fib.upp", "func fib(n: int) -> int {\n    if n <= 1 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\n\nfunc main() {\n    i := 0\n    while i <= 8 {\n        println(\"fib(\" + string(i) + \") = \" + string(fib(i)))\n        i = i + 1\n    }\n}\n")
 }
 

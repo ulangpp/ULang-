@@ -5,7 +5,7 @@
 #include <hw>
 #include <video>
 #include <i18n>
-#include <fs>
+#include <sys.fs>
 #include <net>
 #include <web>
 #include <proc>

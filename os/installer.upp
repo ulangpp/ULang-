@@ -5,7 +5,7 @@
 #include <hw>
 #include <console>
 #include <ata>
-#include <fs>
+#include <sys.fs>
 
 func inst_boot_magic() -> int {
     return mem.read_u32(20480, 0)

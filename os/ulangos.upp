@@ -8,7 +8,7 @@
 #include <i18n>
 #include <console>
 #include <ata>
-#include <fs>
+#include <sys.fs>
 #include <net>
 #include <web>
 #include <installer>
