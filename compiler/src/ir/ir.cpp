@@ -1175,12 +1175,30 @@ void optimizeFunction(Function& fn) {
             while (!work.empty()) {
                 Block* cur = work.back();
                 work.pop_back();
+                if (cur == header) continue;
                 for (Block* p : preds[cur]) {
                     if (loopBlocks.insert(p).second) {
                         work.push_back(p);
                     }
                 }
             }
+            if (loopBlocks.count(fn.blocks[0].get())) continue;
+
+            // Ensure natural loop: every edge entering loopBlocks from outside must target `header`
+            bool nonNaturalLoop = false;
+            for (Block* lb : loopBlocks) {
+                if (lb == header) continue;
+                for (Block* p : preds[lb]) {
+                    if (!loopBlocks.count(p)) {
+                        nonNaturalLoop = true;
+                        break;
+                    }
+                }
+                if (nonNaturalLoop) break;
+            }
+            if (nonNaturalLoop) continue;
+
+
 
             Block* preheader = nullptr;
             bool multiPreheader = false;
@@ -1190,7 +1208,7 @@ void optimizeFunction(Function& fn) {
                     else if (preheader != p) multiPreheader = true;
                 }
             }
-            if (!preheader || multiPreheader || preheader->instructions.empty()) continue;
+            if (!preheader || multiPreheader || blkPos[preheader] >= bi || preheader->instructions.empty()) continue;
             if (preheader->instructions.back()->op != Op::Jmp ||
                 preheader->instructions.back()->target != header) {
                 continue;

@@ -38,7 +38,7 @@ struct FuncContext {
     const ir::Function& irFn;
     std::unordered_map<const ir::Block*, size_t> blockOffsets;
     std::vector<std::pair<size_t, const ir::Block*>> blockJumps; // patch offset -> target block
-    std::unordered_map<int, int32_t> slotOffsets; // vreg id -> [rbp - disp]
+    std::vector<int32_t> slotOffsets; // vreg id -> [rbp - disp]
     std::vector<int> vregReg;                     // physical Reg or -1
     std::vector<Reg> usedSaved;
     int32_t frameSize{0};
@@ -160,6 +160,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
     if (totalVRegs < static_cast<int>(fn.params.size())) {
         totalVRegs = static_cast<int>(fn.params.size());
     }
+
+    ctx.slotOffsets.assign(static_cast<size_t>(totalVRegs) + 1, 0);
 
     bool hasBareMetalStub = false;
 
@@ -343,6 +345,9 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         }
     }
 
+    std::vector<Reg> globalPool(std::begin(kCalleeSavedPool), std::end(kCalleeSavedPool));
+    std::vector<std::vector<std::pair<int, int>>> regIntervals(globalPool.size());
+
     if (!hasBareMetalStub) {
         // Compute per-VReg single-block interval and whether its lifetime crosses any call.
         std::vector<int> defBlk(static_cast<size_t>(totalVRegs) + 1, -1);
@@ -521,7 +526,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
-        std::vector<Reg> globalPool(std::begin(kCalleeSavedPool), std::end(kCalleeSavedPool));
         std::vector<int64_t> score(static_cast<size_t>(totalVRegs) + 1, 0);
         for (const auto& p : fn.params) {
             if (p.id >= 0 && p.id < totalVRegs) score[p.id] += 1;
@@ -556,6 +560,34 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
         }
 
+        // Extend live intervals across loop back-edges so loop variables are not clobbered before continue/back-jump
+        for (size_t i = 1; i < fn.blocks.size(); ++i) {
+            for (const auto& inst : fn.blocks[i]->instructions) {
+                auto extendLoop = [&](const ir::Block* tgt) {
+                    if (!tgt) return;
+                    auto it = blockIdx.find(tgt);
+                    if (it != blockIdx.end() && it->second <= i) {
+                        int loopStart = static_cast<int>(it->second);
+                        int loopEnd = static_cast<int>(i);
+                        for (int id = 0; id < totalVRegs; ++id) {
+                            if (minBlk[id] <= loopEnd && maxBlk[id] >= loopStart && minBlk[id] < loopEnd) {
+                                if (minBlk[id] < loopStart) {
+                                    // Variable enters from outside the loop: it stays live across the entire loop!
+                                    if (maxBlk[id] < loopEnd) maxBlk[id] = loopEnd;
+                                } else if (maxBlk[id] > minBlk[id]) {
+                                    // Multi-block variable inside the loop (like loop counter `it_4`):
+                                    // stays live until the back-edge!
+                                    if (maxBlk[id] < loopEnd) maxBlk[id] = loopEnd;
+                                }
+                            }
+                        }
+                    }
+                };
+                extendLoop(inst->target);
+                extendLoop(inst->elseTgt);
+            }
+        }
+
         std::sort(cands.begin(), cands.end(), [&](int a, int b) {
             bool aRealVar = (minBlk[a] != maxBlk[a]) || (defCount[a] > 1);
             bool bRealVar = (minBlk[b] != maxBlk[b]) || (defCount[b] > 1);
@@ -565,7 +597,6 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             return a < b;
         });
 
-        std::vector<std::vector<std::pair<int, int>>> regIntervals(globalPool.size());
         std::vector<uint8_t> savedUsedFlag(globalPool.size(), 0);
 
         for (int id : cands) {
@@ -1050,10 +1081,25 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             while (!work.empty()) {
                 const ir::Block* cur = work.back();
                 work.pop_back();
+                if (cur == header) continue;
                 for (const ir::Block* p : preds[cur]) {
                     if (candLoopBlocks.insert(p).second) work.push_back(p);
                 }
             }
+            if (candLoopBlocks.count(fn.blocks[0].get())) continue;
+
+            bool nonNaturalLoop = false;
+            for (const ir::Block* lb : candLoopBlocks) {
+                if (lb == header) continue;
+                for (const ir::Block* p : preds[lb]) {
+                    if (!candLoopBlocks.count(p)) {
+                        nonNaturalLoop = true;
+                        break;
+                    }
+                }
+                if (nonNaturalLoop) break;
+            }
+            if (nonNaturalLoop) continue;
 
             bool hasCallInLoop = false;
             const ir::Block* pre = nullptr;
@@ -1072,7 +1118,25 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     else if (pre != p) badPre = true;
                 }
             }
-            if (hasCallInLoop || !pre || badPre || candExits.empty()) continue;
+            bool badExit = false;
+            for (const ir::Block* ex : candExits) {
+                for (const ir::Block* p : preds[ex]) {
+                    if (!candLoopBlocks.count(p)) {
+                        badExit = true;
+                        break;
+                    }
+                }
+                if (badExit) break;
+            }
+            if (hasCallInLoop || !pre || badPre || badExit || candExits.empty()) continue;
+
+            int loopMinBlk = static_cast<int>(fn.blocks.size());
+            int loopMaxBlk = -1;
+            for (const ir::Block* lb : candLoopBlocks) {
+                int idx = static_cast<int>(blockIdx[lb]);
+                if (idx < loopMinBlk) loopMinBlk = idx;
+                if (idx > loopMaxBlk) loopMaxBlk = idx;
+            }
 
             std::unordered_map<int, int> loopUseCount;
             for (const ir::Block* lb : candLoopBlocks) {
@@ -1113,10 +1177,19 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
 
             std::vector<Reg> promoPool;
-            for (Reg r : ctx.usedSaved) {
-                if ((r == R12 || r == R13 || r == R14 || r == R15) && !usedInsideLoop.count(r)) {
-                    promoPool.push_back(r);
+            for (size_t ri = 0; ri < globalPool.size(); ++ri) {
+                Reg r = globalPool[ri];
+                if (r != R12 && r != R13 && r != R14 && r != R15) continue;
+                if (usedInsideLoop.count(r)) continue;
+                if (std::find(ctx.usedSaved.begin(), ctx.usedSaved.end(), r) == ctx.usedSaved.end()) continue;
+                bool liveAcrossLoop = false;
+                for (const auto& iv : regIntervals[ri]) {
+                    if (!(loopMaxBlk < iv.first || loopMinBlk > iv.second)) {
+                        liveAcrossLoop = true;
+                        break;
+                    }
                 }
+                if (!liveAcrossLoop) promoPool.push_back(r);
             }
             if (abi_ == ABI::SysV) {
                 for (Reg r : {RSI, RDI}) {
@@ -1207,7 +1280,9 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
 
         for (size_t ii = 0; ii < b->instructions.size(); ++ii) {
             if (skipInst[ii]) continue;
-            if (!promotedVars.empty() && b.get() == promoPreheader && ii + 1 == b->instructions.size()) {
+            bool isBlockTerminator = (ii + 1 == b->instructions.size()) ||
+                (ii + 2 == b->instructions.size() && b->instructions[ii + 1]->op == ir::Op::Branch);
+            if (!promotedVars.empty() && b.get() == promoPreheader && isBlockTerminator) {
                 for (const auto& pv : promotedVars) {
                     int disp = -pv.stackDisp;
                     uint8_t rex = 0x48 | ((pv.physReg >= 8) ? 0x04 : 0);
@@ -1389,6 +1464,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     } else {
                         emitStoreVReg(effectiveDid, RAX);
                     }
+                    if (nextIsCopy) ++ii;
                     break;
                 }
 
