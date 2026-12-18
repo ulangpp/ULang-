@@ -43,8 +43,8 @@ LLM_PREAMBLE = """# ULang++ 2.4.4 Complete Language & Architecture Specification
 - Pattern matching: `match val { pattern => { ... }, _ => { ... } }`
 
 ### 1.4 Module System & Imports
-- `use std.io` - Automatically searches adjacent compiler `result/` and system `ULangLibs` directories.
-- `use mymodule` - Imports `mymodule.upp` in the local directory or custom library path.
+- `#include <std.io>` - Automatically searches adjacent compiler `result/` and system `ULangLibs` directories.
+- `#include <mymodule>` - Imports `mymodule.upp` in the local directory or custom library path.
 - `use "./relative/path/mod.upp"` - Explicit relative path.
 
 ### 1.5 Low-Level Bare-Metal & OS Development Features

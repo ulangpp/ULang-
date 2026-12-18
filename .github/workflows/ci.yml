@@ -31,13 +31,13 @@ jobs:
       - name: Run Linux ELF64 + .so runtime smoke test
         run: |
           cat > /tmp/ci_linux_smoke.upp <<'UPP'
-          use std.io
-          use std.fs
-          use std.crypto
-          use std.base64
-          use std.zlib
-          use std.time
-          use std.threading
+          #include <std.io>
+          #include <std.fs>
+          #include <std.crypto>
+          #include <std.base64>
+          #include <std.zlib>
+          #include <std.time>
+          #include <std.threading>
           func worker(arg: int) -> int {
               return arg + 1
           }
@@ -66,7 +66,7 @@ jobs:
           entry = demo_pkg.upp
           PKG
           cat > /tmp/demo_lib/src/demo_pkg.upp <<'UPP'
-          use helper
+          #include <helper>
           pub func hello() -> string { return helper.hi() }
           UPP
           cat > /tmp/demo_lib/src/helper.upp <<'UPP'
@@ -75,7 +75,7 @@ jobs:
           /tmp/ulang-lib install /tmp/demo_lib
           /tmp/ulang-lib list
           cat > /tmp/use_demo.upp <<'UPP'
-          use demo_pkg
+          #include <demo_pkg>
           func main() -> int {
               if demo_pkg.hello() != "LIB_INSTALLER_LINUX_OK" { return 1 }
               println(demo_pkg.hello())

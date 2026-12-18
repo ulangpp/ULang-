@@ -11,8 +11,8 @@
   "Kernel Main (Bare-Metal)": {
     "prefix": "kmain",
     "body": [
-      "use std.cpu",
-      "use std.mem",
+      "#include <std.cpu>",
+      "#include <std.mem>",
       "",
       "func kernel_main() {",
       "\tcpu.cli()",
@@ -28,7 +28,7 @@
   "UEFI Entry Point": {
     "prefix": "efi",
     "body": [
-      "use std.mem",
+      "#include <std.mem>",
       "",
       "func efi_main(image: int, systable: int) -> int {",
       "\t$0",
