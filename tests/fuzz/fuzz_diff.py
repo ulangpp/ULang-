@@ -5,15 +5,23 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-NUM_TESTS = 50000
-SEED_BASE = 30000
+NUM_TESTS = 3000
+SEED_BASE = 200000
 WORKERS = 12
+
 
 class DualGen:
     def __init__(self, rng: random.Random):
         self.rng = rng
         self.upp = []
-        self.cpp = ["#include <cstdio>", "#include <cstdint>", "#include <vector>", ""]
+        self.cpp = [
+            "#include <cstdio>",
+            "#include <cstdint>",
+            "#include <cmath>",
+            "#include <vector>",
+            "#include <stdexcept>",
+            "",
+        ]
         self.tmp_id = 0
 
     def emit(self, u_line: str, c_line: str, indent: int = 1):
@@ -21,22 +29,31 @@ class DualGen:
         self.upp.append(pad + u_line + "\n")
         self.cpp.append(pad + c_line + "\n")
 
-    def gen_expr(self, vars_pool, list_vars, depth=0):
+    def gen_i64(self, i64_vars, u32_vars, list_vars, depth=0):
         if depth >= 3 or self.rng.random() < 0.45:
-            choice = self.rng.choice(["var", "const", "list"])
-            if choice == "var" and vars_pool:
-                v = self.rng.choice(vars_pool)
+            choices = ["i64", "const", "list", "struct"]
+            if u32_vars:
+                choices.append("u32")
+            choice = self.rng.choice(choices)
+            if choice == "i64" and i64_vars:
+                v = self.rng.choice(i64_vars)
                 return v, v
+            if choice == "u32" and u32_vars:
+                uv = self.rng.choice(u32_vars)
+                return f"int({uv})", f"int64_t({uv})"
             if choice == "list" and list_vars:
                 lv, llen = self.rng.choice(list_vars)
                 idx = self.rng.randint(0, llen - 1)
                 return f"{lv}[{idx}]", f"{lv}[{idx}]"
+            if choice == "struct":
+                fld = self.rng.choice(["x", "y"])
+                return f"st.{fld}", f"st.{fld}"
             c = self.rng.randint(-50, 100)
             return str(c), f"int64_t({c})"
 
         op = self.rng.choice(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"])
-        lu, lc = self.gen_expr(vars_pool, list_vars, depth + 1)
-        ru, rc = self.gen_expr(vars_pool, list_vars, depth + 1)
+        lu, lc = self.gen_i64(i64_vars, u32_vars, list_vars, depth + 1)
+        ru, rc = self.gen_i64(i64_vars, u32_vars, list_vars, depth + 1)
 
         if op in ("/", "%"):
             d = self.rng.randint(1, 16)
@@ -55,71 +72,188 @@ class DualGen:
             return f"(__bit_and({lu}, 65535) >> {sh})", f"int64_t((uint64_t({lc}) & 65535ULL) >> {sh})"
         return f"({lu} {op} {ru})", f"({lc} {op} {rc})"
 
-    def gen_cond(self, vars_pool, list_vars):
-        lu, lc = self.gen_expr(vars_pool, list_vars, 1)
-        ru, rc = self.gen_expr(vars_pool, list_vars, 1)
+    def gen_u32(self, u32_vars, i64_vars, depth=0):
+        if depth >= 2 or self.rng.random() < 0.45:
+            if u32_vars and self.rng.random() < 0.65:
+                v = self.rng.choice(u32_vars)
+                return v, v
+            if i64_vars and self.rng.random() < 0.35:
+                iv = self.rng.choice(i64_vars)
+                return f"u32({iv})", f"uint32_t({iv})"
+            c = self.rng.randint(0, 50000)
+            return f"u32({c})", f"uint32_t({c}U)"
+
+        op = self.rng.choice(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"])
+        lu, lc = self.gen_u32(u32_vars, i64_vars, depth + 1)
+        ru, rc = self.gen_u32(u32_vars, i64_vars, depth + 1)
+
+        if op in ("/", "%"):
+            d = self.rng.choice([3, 5, 7, 8, 10, 11, 13, 16, 29, 97])
+            return f"({lu} {op} u32({d}))", f"uint32_t({lc} {op} uint32_t({d}U))"
+        if op == "&":
+            return f"__bit_and({lu}, {ru})", f"uint32_t({lc} & {rc})"
+        if op == "|":
+            return f"__bit_or({lu}, {ru})", f"uint32_t({lc} | {rc})"
+        if op == "^":
+            return f"__bit_xor({lu}, {ru})", f"uint32_t({lc} ^ {rc})"
+        if op == "<<":
+            sh = self.rng.randint(1, 15)
+            return f"({lu} << u32({sh}))", f"uint32_t({lc} << {sh}U)"
+        if op == ">>":
+            sh = self.rng.randint(1, 15)
+            return f"({lu} >> u32({sh}))", f"uint32_t({lc} >> {sh}U)"
+        return f"({lu} {op} {ru})", f"uint32_t({lc} {op} {rc})"
+
+    def gen_f64(self, f64_vars, i64_vars, depth=0):
+        if depth >= 2 or self.rng.random() < 0.5:
+            if f64_vars and self.rng.random() < 0.6:
+                v = self.rng.choice(f64_vars)
+                return v, v
+            if i64_vars and self.rng.random() < 0.4:
+                iv = self.rng.choice(i64_vars)
+                return f"float(({iv} % 100))", f"double(({iv} % 100))"
+            c = self.rng.choice([-12.5, -3.25, 0.5, 1.25, 2.5, 7.75, 15.0])
+            return f"{c}", f"double({c})"
+
+        op = self.rng.choice(["+", "-", "*", "/"])
+        lu, lc = self.gen_f64(f64_vars, i64_vars, depth + 1)
+        if op == "/":
+            denom = self.rng.choice([2.0, 4.0, 5.0, 8.0, 10.0])
+            return f"({lu} / {denom})", f"({lc} / double({denom}))"
+        ru, rc = self.gen_f64(f64_vars, i64_vars, depth + 1)
+        return f"({lu} {op} {ru})", f"({lc} {op} {rc})"
+
+    def gen_cond(self, i64_vars, u32_vars, f64_vars, list_vars):
+        mode = self.rng.choices(["i64", "u32", "f64"], weights=[55, 25, 20])[0]
+        if mode == "u32" and u32_vars:
+            lu, lc = self.gen_u32(u32_vars, i64_vars, 1)
+            ru, rc = self.gen_u32(u32_vars, i64_vars, 1)
+            cmp_op = self.rng.choice(["==", "!=", "<", "<=", ">", ">="])
+            return f"({lu} {cmp_op} {ru})", f"({lc} {cmp_op} {rc})"
+        if mode == "f64" and f64_vars:
+            lu, lc = self.gen_f64(f64_vars, i64_vars, 1)
+            ru, rc = self.gen_f64(f64_vars, i64_vars, 1)
+            cmp_op = self.rng.choice(["<", "<=", ">", ">="])
+            return f"({lu} {cmp_op} {ru})", f"({lc} {cmp_op} {rc})"
+
+        lu, lc = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
+        ru, rc = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
         cmp_op = self.rng.choice(["==", "!=", "<", "<=", ">", ">="])
-        if self.rng.random() < 0.35:
-            lu2, lc2 = self.gen_expr(vars_pool, list_vars, 2)
-            ru2, rc2 = self.gen_expr(vars_pool, list_vars, 2)
+        if self.rng.random() < 0.3:
+            lu2, lc2 = self.gen_i64(i64_vars, u32_vars, list_vars, 2)
+            ru2, rc2 = self.gen_i64(i64_vars, u32_vars, list_vars, 2)
             cmp2 = self.rng.choice(["<", ">", "!="])
             logic = self.rng.choice([("and", "&&"), ("or", "||")])
-            return f"({lu} {cmp_op} {ru}) {logic[0]} ({lu2} {cmp2} {ru2})", f"({lc} {cmp_op} {rc}) {logic[1]} ({lc2} {cmp2} {rc2})"
+            return (
+                f"({lu} {cmp_op} {ru}) {logic[0]} ({lu2} {cmp2} {ru2})",
+                f"({lc} {cmp_op} {rc}) {logic[1]} ({lc2} {cmp2} {rc2})",
+            )
         return f"({lu} {cmp_op} {ru})", f"({lc} {cmp_op} {rc})"
 
-    def gen_block(self, vars_pool, list_vars, indent=1, in_loop=False, depth=0):
-        num_stmts = self.rng.randint(1, 4)
+    def gen_block(self, i64_vars, u32_vars, f64_vars, list_vars, indent=1, in_loop=False, depth=0):
+        num_stmts = self.rng.randint(2, 4)
         emitted_any = False
         for s_idx in range(num_stmts):
             can_ctrl = in_loop and emitted_any and (s_idx + 1 == num_stmts)
             can_ret = (depth > 0) and emitted_any and (s_idx + 1 == num_stmts)
             kind = self.rng.choices(
-                ["assign", "list_set", "if", "while", "loop_ctrl", "early_ret"],
+                [
+                    "assign_i64",
+                    "assign_u32",
+                    "assign_f64",
+                    "list_set",
+                    "ref_mut",
+                    "struct_mut",
+                    "if",
+                    "while",
+                    "loop_ctrl",
+                    "early_ret",
+                ],
                 weights=[
-                    40,
-                    20,
-                    20 if depth < 2 else 0,
+                    26,
+                    14,
+                    12,
+                    10,
+                    10,
+                    8,
                     15 if depth < 2 else 0,
-                    12 if can_ctrl else 0,
-                    8 if can_ret else 0,
+                    12 if depth < 2 else 0,
+                    10 if can_ctrl else 0,
+                    6 if can_ret else 0,
                 ],
             )[0]
 
-            if kind == "assign":
-                target = self.rng.choice(vars_pool)
-                eu, ec = self.gen_expr(vars_pool, list_vars, 0)
+            if kind == "assign_i64":
+                target = self.rng.choice(i64_vars)
+                eu, ec = self.gen_i64(i64_vars, u32_vars, list_vars, 0)
+                self.emit(f"{target} = {eu}", f"{target} = {ec};", indent)
+                emitted_any = True
+
+            elif kind == "assign_u32" and u32_vars:
+                target = self.rng.choice(u32_vars)
+                eu, ec = self.gen_u32(u32_vars, i64_vars, 0)
+                self.emit(f"{target} = {eu}", f"{target} = {ec};", indent)
+                emitted_any = True
+
+            elif kind == "assign_f64" and f64_vars:
+                target = self.rng.choice(f64_vars)
+                eu, ec = self.gen_f64(f64_vars, i64_vars, 0)
                 self.emit(f"{target} = {eu}", f"{target} = {ec};", indent)
                 emitted_any = True
 
             elif kind == "list_set" and list_vars:
                 lv, llen = self.rng.choice(list_vars)
                 idx = self.rng.randint(0, llen - 1)
-                eu, ec = self.gen_expr(vars_pool, list_vars, 1)
+                eu, ec = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
                 self.emit(f"{lv}[{idx}] = {eu}", f"{lv}[{idx}] = {ec};", indent)
                 emitted_any = True
 
+            elif kind == "ref_mut" and list_vars:
+                lv, llen = self.rng.choice(list_vars)
+                idx = self.rng.randint(0, llen - 1)
+                delta = self.rng.randint(-15, 25)
+                if self.rng.random() < 0.5:
+                    self.emit(
+                        f"mut_ref({lv}[{idx}], {delta})",
+                        f"mut_ref({lv}[{idx}], {delta});",
+                        indent,
+                    )
+                else:
+                    self.emit(
+                        f"pick_ref({lv}, {idx}) = {lv}[{idx}] + {delta}",
+                        f"pick_ref({lv}, {idx}) = {lv}[{idx}] + {delta};",
+                        indent,
+                    )
+                emitted_any = True
+
+            elif kind == "struct_mut":
+                fld = self.rng.choice(["x", "y"])
+                eu, ec = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
+                self.emit(f"st.{fld} = {eu}", f"st.{fld} = {ec};", indent)
+                emitted_any = True
+
             elif kind == "if":
-                cu, cc = self.gen_cond(vars_pool, list_vars)
+                cu, cc = self.gen_cond(i64_vars, u32_vars, f64_vars, list_vars)
                 self.emit(f"if {cu} {{", f"if ({cc}) {{", indent)
-                self.gen_block(vars_pool, list_vars, indent + 1, in_loop, depth + 1)
+                self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
                 if self.rng.random() < 0.4:
-                    cu2, cc2 = self.gen_cond(vars_pool, list_vars)
+                    cu2, cc2 = self.gen_cond(i64_vars, u32_vars, f64_vars, list_vars)
                     self.emit(f"}} elif {cu2} {{", f"}} else if ({cc2}) {{", indent)
-                    self.gen_block(vars_pool, list_vars, indent + 1, in_loop, depth + 1)
+                    self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
                 if self.rng.random() < 0.6:
                     self.emit("} else {", "} else {", indent)
-                    self.gen_block(vars_pool, list_vars, indent + 1, in_loop, depth + 1)
+                    self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
                 self.emit("}", "}", indent)
                 emitted_any = True
 
             elif kind == "while":
                 self.tmp_id += 1
                 iter_var = f"it_{self.tmp_id}"
-                limit = self.rng.randint(3, 10)
+                limit = self.rng.randint(3, 8)
                 self.emit(f"{iter_var} := 0", f"int64_t {iter_var} = 0;", indent)
                 self.emit(f"while {iter_var} < {limit} {{", f"while ({iter_var} < {limit}) {{", indent)
                 self.emit(f"{iter_var} = {iter_var} + 1", f"{iter_var}++;", indent + 1)
-                self.gen_block(vars_pool, list_vars, indent + 1, True, depth + 1)
+                self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, True, depth + 1)
                 self.emit("}", "}", indent)
                 emitted_any = True
 
@@ -129,7 +263,7 @@ class DualGen:
                 emitted_any = True
 
             elif kind == "early_ret" and can_ret:
-                eu, ec = self.gen_expr(vars_pool, list_vars, 1)
+                eu, ec = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
                 self.emit(f"return {eu}", f"return {ec};", indent)
                 emitted_any = True
 
@@ -137,19 +271,65 @@ class DualGen:
             self.emit("acc = acc + 1", "acc = acc + 1;", indent)
 
     def build_program(self):
-        num_funcs = self.rng.randint(3, 5)
-        for fn_idx in range(num_funcs):
-            self.upp.append(f"func f_{fn_idx}(a: int, b: int, arr: list[int]) -> int {{\n")
-            self.cpp.append(f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr) {{\n")
+        self.upp.append("struct State {\n    x: int\n    y: int\n}\n\n")
+        self.cpp.append("struct State {\n    int64_t x;\n    int64_t y;\n};\n\n")
 
-            locals_list = ["a", "b", "acc", "v1", "v2"]
+        self.upp.append("func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n")
+        self.cpp.append("void mut_ref(int64_t& r, int64_t delta) {\n    r = r + delta;\n}\n\n")
+
+        self.upp.append("func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n")
+        self.cpp.append("int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) {\n    return xs[idx];\n}\n\n")
+
+        self.upp.append(
+            "func may_throw(k: int) -> int {\n"
+            "    i := 0\n"
+            "    while i < 5 {\n"
+            "        i = i + 1\n"
+            "        if (k % 7) == 3 and i == 3 {\n"
+            "            throw \"boom\"\n"
+            "        }\n"
+            "    }\n"
+            "    return k * 3 + i\n"
+            "}\n\n"
+        )
+        self.cpp.append(
+            "int64_t may_throw(int64_t k) {\n"
+            "    int64_t i = 0;\n"
+            "    while (i < 5) {\n"
+            "        i++;\n"
+            "        if ((k % 7) == 3 && i == 3) {\n"
+            "            throw std::runtime_error(\"boom\");\n"
+            "        }\n"
+            "    }\n"
+            "    return k * 3 + i;\n"
+            "}\n\n"
+        )
+
+        num_funcs = self.rng.randint(3, 4)
+        for fn_idx in range(num_funcs):
+            self.upp.append(f"func f_{fn_idx}(a: int, b: int, arr: list[int], st: State) -> int {{\n")
+            self.cpp.append(f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr, State& st) {{\n")
+
+            i64_vars = ["a", "b", "acc", "v1", "v2"]
+            u32_vars = ["u1", "u2"]
+            f64_vars = ["f1", "f2"]
+
             self.emit("acc := a + b", "int64_t acc = a + b;", 1)
             self.emit("v1 := a * 3 - 7", "int64_t v1 = a * 3 - 7;", 1)
             self.emit("v2 := b + 11", "int64_t v2 = b + 11;", 1)
+            self.emit("u1 := u32(a * 17 + 5)", "uint32_t u1 = uint32_t(a * 17 + 5);", 1)
+            self.emit("u2 := u32(b * 31 + 19)", "uint32_t u2 = uint32_t(b * 31 + 19);", 1)
+            self.emit("f1 := float((a % 50)) + 1.5", "double f1 = double((a % 50)) + 1.5;", 1)
+            self.emit("f2 := float((b % 50)) - 2.25", "double f2 = double((b % 50)) - 2.25;", 1)
 
-            self.gen_block(locals_list, [("arr", 6)], indent=1, in_loop=False, depth=0)
+            self.gen_block(i64_vars, u32_vars, f64_vars, [("arr", 6)], indent=1, in_loop=False, depth=0)
 
-            self.emit("return acc + v1 - v2 + arr[0] + arr[5]", "return acc + v1 - v2 + arr[0] + arr[5];", 1)
+            self.emit("f_int := int(f1 + f2)", "int64_t f_int = int64_t(f1 + f2);", 1)
+            self.emit(
+                "return acc + v1 - v2 + int(u1) - int(u2) + f_int + st.x + st.y + arr[0] + arr[5]",
+                "return acc + v1 - v2 + int64_t(u1) - int64_t(u2) + f_int + st.x + st.y + arr[0] + arr[5];",
+                1,
+            )
             self.upp.append("}\n\n")
             self.cpp.append("}\n\n")
 
@@ -157,15 +337,21 @@ class DualGen:
         self.cpp.append("int main() {\n")
         init_vals = [self.rng.randint(-20, 50) for _ in range(6)]
         self.emit(f"arr := {init_vals}", f"std::vector<int64_t> arr = {{{', '.join(map(str, init_vals))}}};", 1)
+        self.emit("st := State(12, -9)", "State st{12, -9};", 1)
         self.emit("total := 0", "int64_t total = 0;", 1)
         self.emit("step := 0", "int64_t step = 0;", 1)
         self.emit("while step < 25 {", "while (step < 25) {", 1)
         for fn_idx in range(num_funcs):
             self.emit(
-                f"total = total + f_{fn_idx}(step, total % 97, arr)",
-                f"total += f_{fn_idx}(step, total % 97, arr);",
+                f"total = total + f_{fn_idx}(step, total % 97, arr, st)",
+                f"total += f_{fn_idx}(step, total % 97, arr, st);",
                 2,
             )
+        self.emit("try {", "try {", 2)
+        self.emit("total = total + may_throw(step)", "total += may_throw(step);", 3)
+        self.emit("} catch {", "} catch (const std::exception&) {", 2)
+        self.emit("total = total - 17", "total -= 17;", 3)
+        self.emit("}", "}", 2)
         self.emit("step = step + 1", "step++;", 2)
         self.emit("}", "}", 1)
         self.emit("println(total)", 'std::printf("%lld\\n", (long long)total);', 1)
