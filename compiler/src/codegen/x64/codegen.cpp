@@ -1471,7 +1471,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 if (s2C) {
                     int64_t cv = constValOf[s2id];
                     int64_t leaDisp = (inst->op == ir::Op::Add) ? cv : (inst->op == ir::Op::Sub ? -cv : 0);
-                    if ((inst->op == ir::Op::Add || inst->op == ir::Op::Sub) && fitsImm32(leaDisp) &&
+                    if (!is32 && (inst->op == ir::Op::Add || inst->op == ir::Op::Sub) && fitsImm32(leaDisp) &&
                         s1id >= 0 && s1id < totalVRegs && ctx.vregReg[s1id] >= 0 &&
                         static_cast<Reg>(ctx.vregReg[s1id]) != dstR) {
                         emitLeaImm(dstR, static_cast<Reg>(ctx.vregReg[s1id]), static_cast<int32_t>(leaDisp));

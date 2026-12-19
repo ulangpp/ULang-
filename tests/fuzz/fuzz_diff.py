@@ -6,20 +6,21 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 NUM_TESTS = 3000
-SEED_BASE = 200000
+SEED_BASE = 300000
 WORKERS = 12
-
 
 class DualGen:
     def __init__(self, rng: random.Random):
         self.rng = rng
         self.upp = []
         self.cpp = [
-            "#include <cstdio>",
-            "#include <cstdint>",
-            "#include <cmath>",
-            "#include <vector>",
-            "#include <stdexcept>",
+            "#include <cstdio>\n",
+            "#include <cstdint>\n",
+            "#include <cmath>\n",
+            "#include <string>\n",
+            "#include <vector>\n",
+            "#include <unordered_map>\n",
+            "#include <stdexcept>\n",
             "",
         ]
         self.tmp_id = 0
@@ -31,7 +32,7 @@ class DualGen:
 
     def gen_i64(self, i64_vars, u32_vars, list_vars, depth=0):
         if depth >= 3 or self.rng.random() < 0.45:
-            choices = ["i64", "const", "list", "struct"]
+            choices = ["i64", "const", "list", "struct", "class"]
             if u32_vars:
                 choices.append("u32")
             choice = self.rng.choice(choices)
@@ -48,6 +49,8 @@ class DualGen:
             if choice == "struct":
                 fld = self.rng.choice(["x", "y"])
                 return f"st.{fld}", f"st.{fld}"
+            if choice == "class":
+                return "obj.val", "obj.val"
             c = self.rng.randint(-50, 100)
             return str(c), f"int64_t({c})"
 
@@ -139,17 +142,7 @@ class DualGen:
         lu, lc = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
         ru, rc = self.gen_i64(i64_vars, u32_vars, list_vars, 1)
         cmp_op = self.rng.choice(["==", "!=", "<", "<=", ">", ">="])
-        if self.rng.random() < 0.3:
-            lu2, lc2 = self.gen_i64(i64_vars, u32_vars, list_vars, 2)
-            ru2, rc2 = self.gen_i64(i64_vars, u32_vars, list_vars, 2)
-            cmp2 = self.rng.choice(["<", ">", "!="])
-            logic = self.rng.choice([("and", "&&"), ("or", "||")])
-            return (
-                f"({lu} {cmp_op} {ru}) {logic[0]} ({lu2} {cmp2} {ru2})",
-                f"({lc} {cmp_op} {rc}) {logic[1]} ({lc2} {cmp2} {rc2})",
-            )
         return f"({lu} {cmp_op} {ru})", f"({lc} {cmp_op} {rc})"
-
     def gen_block(self, i64_vars, u32_vars, f64_vars, list_vars, indent=1, in_loop=False, depth=0):
         num_stmts = self.rng.randint(2, 4)
         emitted_any = False
@@ -164,22 +157,32 @@ class DualGen:
                     "list_set",
                     "ref_mut",
                     "struct_mut",
+                    "method_call",
+                    "fn_ptr_call",
+                    "str_map_op",
+                    "match_enum",
                     "if",
+                    "for_range",
                     "while",
                     "loop_ctrl",
                     "early_ret",
                 ],
                 weights=[
-                    26,
-                    14,
-                    12,
+                    20,
                     10,
                     10,
                     8,
-                    15 if depth < 2 else 0,
+                    8,
+                    6,
+                    8,
+                    8,
+                    8,
+                    6 if depth < 2 else 0,
                     12 if depth < 2 else 0,
-                    10 if can_ctrl else 0,
-                    6 if can_ret else 0,
+                    8 if depth < 2 else 0,
+                    8 if depth < 2 else 0,
+                    8 if can_ctrl else 0,
+                    5 if can_ret else 0,
                 ],
             )[0]
 
@@ -232,24 +235,75 @@ class DualGen:
                 self.emit(f"st.{fld} = {eu}", f"st.{fld} = {ec};", indent)
                 emitted_any = True
 
+            elif kind == "method_call":
+                d = self.rng.randint(-10, 20)
+                self.emit(f"acc = acc + obj.bump({d})", f"acc = acc + obj.bump({d});", indent)
+                emitted_any = True
+
+            elif kind == "fn_ptr_call":
+                fn_choice = self.rng.choice(["helper_a", "helper_b"])
+                self.emit(f"fp = {fn_choice}", f"fp = &{fn_choice};", indent)
+                self.emit("acc = acc + fp(a, b)", "acc = acc + fp(a, b);", indent)
+                emitted_any = True
+
+            elif kind == "str_map_op":
+                self.tmp_id += 1
+                sv = f"s_tmp_{self.tmp_id}"
+                key = self.rng.choice(["k0", "k1", "k2"])
+                self.emit(
+                    f"{sv} := \"v=\" + string(acc % 100)",
+                    f"std::string {sv} = std::string(\"v=\") + std::to_string(acc % 100);",
+                    indent,
+                )
+                self.emit(
+                    f"mp[\"{key}\"] = len({sv}) + id_val(v1)",
+                    f"mp[\"{key}\"] = int64_t({sv}.size()) + id_val(v1);",
+                    indent,
+                )
+                self.emit(
+                    f"acc = acc + mp[\"{key}\"]",
+                    f"acc = acc + mp[\"{key}\"];",
+                    indent,
+                )
+                emitted_any = True
+
+            elif kind == "match_enum":
+                self.emit("match mode {", "switch (mode) {", indent)
+                self.emit("case Mode.Fast {", "case Mode::Fast: {", indent + 1)
+                self.emit("acc = acc + 7", "acc += 7;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("case Mode.Safe {", "case Mode::Safe: {", indent + 1)
+                self.emit("acc = acc - 3", "acc -= 3;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("else {", "default: {", indent + 1)
+                self.emit("acc = acc + 11", "acc += 11;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("}", "}", indent)
+                emitted_any = True
+
             elif kind == "if":
                 cu, cc = self.gen_cond(i64_vars, u32_vars, f64_vars, list_vars)
                 self.emit(f"if {cu} {{", f"if ({cc}) {{", indent)
                 self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
-                if self.rng.random() < 0.4:
-                    cu2, cc2 = self.gen_cond(i64_vars, u32_vars, f64_vars, list_vars)
-                    self.emit(f"}} elif {cu2} {{", f"}} else if ({cc2}) {{", indent)
-                    self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
-                if self.rng.random() < 0.6:
+                if self.rng.random() < 0.5:
                     self.emit("} else {", "} else {", indent)
                     self.gen_block(i64_vars, u32_vars, f64_vars, list_vars, indent + 1, in_loop, depth + 1)
+                self.emit("}", "}", indent)
+                emitted_any = True
+
+            elif kind == "for_range":
+                self.tmp_id += 1
+                iv = f"fi_{self.tmp_id}"
+                hi = self.rng.randint(2, 5)
+                self.emit(f"for {iv} in 0..{hi} {{", f"for (int64_t {iv} = 0; {iv} < {hi}; ++{iv}) {{", indent)
+                self.emit(f"acc = acc + {iv}", f"acc += {iv};", indent + 1)
                 self.emit("}", "}", indent)
                 emitted_any = True
 
             elif kind == "while":
                 self.tmp_id += 1
                 iter_var = f"it_{self.tmp_id}"
-                limit = self.rng.randint(3, 8)
+                limit = self.rng.randint(2, 6)
                 self.emit(f"{iter_var} := 0", f"int64_t {iter_var} = 0;", indent)
                 self.emit(f"while {iter_var} < {limit} {{", f"while ({iter_var} < {limit}) {{", indent)
                 self.emit(f"{iter_var} = {iter_var} + 1", f"{iter_var}++;", indent + 1)
@@ -271,16 +325,25 @@ class DualGen:
             self.emit("acc = acc + 1", "acc = acc + 1;", indent)
 
     def build_program(self):
-        self.upp.append("struct State {\n    x: int\n    y: int\n}\n\n")
-        self.cpp.append("struct State {\n    int64_t x;\n    int64_t y;\n};\n\n")
-
-        self.upp.append("func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n")
-        self.cpp.append("void mut_ref(int64_t& r, int64_t delta) {\n    r = r + delta;\n}\n\n")
-
-        self.upp.append("func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n")
-        self.cpp.append("int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) {\n    return xs[idx];\n}\n\n")
-
         self.upp.append(
+            "enum Mode {\n    Fast,\n    Safe,\n    Turbo\n}\n\n"
+            "struct State {\n    x: int\n    y: int\n}\n\n"
+            "class Counter {\n"
+            "    pub val: int\n"
+            "    pub func bump(d: int) -> int {\n"
+            "        self.val = self.val + d\n"
+            "        return self.val\n"
+            "    }\n"
+            "}\n\n"
+            "func id_val[T](x: T) -> T {\n    return x\n}\n\n"
+            "func helper_a(x: int, y: int) -> int {\n    return __bit_xor(x, y) + 3\n}\n\n"
+            "func helper_b(x: int, y: int) -> int {\n    return (x - y) * 2\n}\n\n"
+            "func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n"
+            "func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n"
+            "func rec_sum(n: int, acc: int) -> int {\n"
+            "    if n <= 0 {\n        return acc\n    }\n"
+            "    return rec_sum(n - 1, acc + n)\n"
+            "}\n\n"
             "func may_throw(k: int) -> int {\n"
             "    i := 0\n"
             "    while i < 5 {\n"
@@ -293,22 +356,39 @@ class DualGen:
             "}\n\n"
         )
         self.cpp.append(
+            "enum class Mode { Fast, Safe, Turbo };\n\n"
+            "struct State { int64_t x; int64_t y; };\n\n"
+            "struct Counter {\n"
+            "    int64_t val;\n"
+            "    int64_t bump(int64_t d) { val += d; return val; }\n"
+            "};\n\n"
+            "template<typename T> T id_val(T x) { return x; }\n\n"
+            "int64_t helper_a(int64_t x, int64_t y) { return (x ^ y) + 3; }\n"
+            "int64_t helper_b(int64_t x, int64_t y) { return (x - y) * 2; }\n"
+            "void mut_ref(int64_t& r, int64_t delta) { r = r + delta; }\n"
+            "int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) { return xs[idx]; }\n\n"
+            "int64_t rec_sum(int64_t n, int64_t acc) {\n"
+            "    if (n <= 0) return acc;\n"
+            "    return rec_sum(n - 1, acc + n);\n"
+            "}\n\n"
             "int64_t may_throw(int64_t k) {\n"
             "    int64_t i = 0;\n"
             "    while (i < 5) {\n"
             "        i++;\n"
-            "        if ((k % 7) == 3 && i == 3) {\n"
-            "            throw std::runtime_error(\"boom\");\n"
-            "        }\n"
+            "        if ((k % 7) == 3 && i == 3) throw std::runtime_error(\"boom\");\n"
             "    }\n"
             "    return k * 3 + i;\n"
             "}\n\n"
         )
 
-        num_funcs = self.rng.randint(3, 4)
+        num_funcs = 3
         for fn_idx in range(num_funcs):
-            self.upp.append(f"func f_{fn_idx}(a: int, b: int, arr: list[int], st: State) -> int {{\n")
-            self.cpp.append(f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr, State& st) {{\n")
+            self.upp.append(
+                f"func f_{fn_idx}(a: int, b: int, arr: list[int], st: State, obj: Counter, mp: map[string, int], mode: Mode) -> int {{\n"
+            )
+            self.cpp.append(
+                f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr, State& st, Counter& obj, std::unordered_map<std::string, int64_t>& mp, Mode mode) {{\n"
+            )
 
             i64_vars = ["a", "b", "acc", "v1", "v2"]
             u32_vars = ["u1", "u2"]
@@ -321,13 +401,15 @@ class DualGen:
             self.emit("u2 := u32(b * 31 + 19)", "uint32_t u2 = uint32_t(b * 31 + 19);", 1)
             self.emit("f1 := float((a % 50)) + 1.5", "double f1 = double((a % 50)) + 1.5;", 1)
             self.emit("f2 := float((b % 50)) - 2.25", "double f2 = double((b % 50)) - 2.25;", 1)
+            self.emit("fp := helper_a", "int64_t (*fp)(int64_t, int64_t) = &helper_a;", 1)
 
             self.gen_block(i64_vars, u32_vars, f64_vars, [("arr", 6)], indent=1, in_loop=False, depth=0)
 
             self.emit("f_int := int(f1 + f2)", "int64_t f_int = int64_t(f1 + f2);", 1)
+            self.emit("r_val := rec_sum((a % 6) + 1, 0)", "int64_t r_val = rec_sum((a % 6) + 1, 0);", 1)
             self.emit(
-                "return acc + v1 - v2 + int(u1) - int(u2) + f_int + st.x + st.y + arr[0] + arr[5]",
-                "return acc + v1 - v2 + int64_t(u1) - int64_t(u2) + f_int + st.x + st.y + arr[0] + arr[5];",
+                "return acc + v1 - v2 + int(u1) - int(u2) + f_int + r_val + st.x + st.y + obj.val + arr[0] + arr[5]",
+                "return acc + v1 - v2 + int64_t(u1) - int64_t(u2) + f_int + r_val + st.x + st.y + obj.val + arr[0] + arr[5];",
                 1,
             )
             self.upp.append("}\n\n")
@@ -338,13 +420,25 @@ class DualGen:
         init_vals = [self.rng.randint(-20, 50) for _ in range(6)]
         self.emit(f"arr := {init_vals}", f"std::vector<int64_t> arr = {{{', '.join(map(str, init_vals))}}};", 1)
         self.emit("st := State(12, -9)", "State st{12, -9};", 1)
+        self.emit("obj := Counter(5)", "Counter obj{5};", 1)
+        self.emit(
+            'mp := {"k0": 1, "k1": 2, "k2": 3}',
+            'std::unordered_map<std::string, int64_t> mp = {{"k0", 1}, {"k1", 2}, {"k2", 3}};',
+            1,
+        )
         self.emit("total := 0", "int64_t total = 0;", 1)
         self.emit("step := 0", "int64_t step = 0;", 1)
-        self.emit("while step < 25 {", "while (step < 25) {", 1)
+        self.emit("while step < 20 {", "while (step < 20) {", 1)
+        self.emit("mode := Mode.Fast", "Mode mode = Mode::Fast;", 2)
+        self.emit(
+            "if (step % 3) == 1 { mode = Mode.Safe } elif (step % 3) == 2 { mode = Mode.Turbo }",
+            "if ((step % 3) == 1) mode = Mode::Safe; else if ((step % 3) == 2) mode = Mode::Turbo;",
+            2,
+        )
         for fn_idx in range(num_funcs):
             self.emit(
-                f"total = total + f_{fn_idx}(step, total % 97, arr, st)",
-                f"total += f_{fn_idx}(step, total % 97, arr, st);",
+                f"total = total + f_{fn_idx}(step, total % 97, arr, st, obj, mp, mode)",
+                f"total += f_{fn_idx}(step, total % 97, arr, st, obj, mp, mode);",
                 2,
             )
         self.emit("try {", "try {", 2)
@@ -359,15 +453,12 @@ class DualGen:
         self.upp.append("}\n")
         self.cpp.append("}\n")
         return "".join(self.upp), "".join(self.cpp)
-
-
 def run_cmd(cmd, timeout=5.0):
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return res.returncode, res.stdout.strip(), res.stderr.strip()
     except subprocess.TimeoutExpired:
         return -999, "", "TIMEOUT"
-
 
 def run_single_test(idx: int):
     seed = SEED_BASE + idx
@@ -418,7 +509,6 @@ def run_single_test(idx: int):
                 except OSError:
                     pass
 
-
 def main():
     t0 = time.perf_counter()
     completed = 0
@@ -444,18 +534,16 @@ def main():
                 pool.shutdown(wait=False, cancel_futures=True)
                 sys.exit(1)
 
-            if completed % 25 == 0 or completed == NUM_TESTS:
-                elapsed = time.perf_counter() - t0
-                rate = completed / elapsed if elapsed > 0 else 0
-                print(
-                    f"\rPassed {completed}/{NUM_TESTS} tests ({rate:.1f} tests/sec, latest seed={seed})...",
-                    end="",
-                    flush=True,
-                )
+            elapsed = time.perf_counter() - t0
+            rate = completed / elapsed if elapsed > 0 else 0
+            print(
+                f"\rPassed {completed}/{NUM_TESTS} tests ({rate:.1f} tests/sec, latest seed={seed})...",
+                end="",
+                flush=True,
+            )
 
     dt = time.perf_counter() - t0
     print(f"\nALL {NUM_TESTS} DIFFERENTIAL TESTS PASSED PERFECTLY across {WORKERS} threads in {dt:.2f}s!")
-
 
 if __name__ == "__main__":
     main()

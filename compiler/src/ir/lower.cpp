@@ -5631,9 +5631,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
             VReg dst = currentFn->newVReg(targetT);
             if (targetT == Type::U32) {
-                VReg maskReg = currentFn->newVReg(Type::U32);
+                VReg maskReg = currentFn->newVReg(Type::I64);
+                VReg masked = currentFn->newVReg(Type::I64);
                 emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
-                emit(Instruction{Op::BitAnd, dst, val, maskReg});
+                emit(Instruction{Op::BitAnd, masked, val, maskReg});
+                emit(Instruction{Op::Copy, dst, masked});
             } else {
                 emit(Instruction{Op::Copy, dst, val});
             }
