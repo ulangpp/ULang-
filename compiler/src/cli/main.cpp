@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 #include <unordered_set>
+#include <chrono>
+#include <iomanip>
 
 #include "ast/ast.h"
 #include "codegen/x64/codegen.h"
@@ -189,6 +191,46 @@ bool loadImportedModules(std::shared_ptr<ulang::ast::Program> prog,
     }
     return true;
 }
+
+struct PassTimer {
+    bool enabled{false};
+    explicit PassTimer(bool en = false) : enabled(en) {}
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point totalStart{Clock::now()};
+    Clock::time_point stageStart{totalStart};
+    std::vector<std::pair<std::string, double>> stages;
+
+    void begin() {
+        if (!enabled) return;
+        stageStart = Clock::now();
+    }
+
+    void end(const char* name) {
+        if (!enabled) return;
+        auto now = Clock::now();
+        double us = std::chrono::duration<double, std::micro>(now - stageStart).count();
+        stages.emplace_back(name, us);
+        stageStart = now;
+    }
+
+    void printReport() const {
+        if (!enabled || stages.empty()) return;
+        double totalUs = std::chrono::duration<double, std::micro>(Clock::now() - totalStart).count();
+        if (totalUs <= 0.0) totalUs = 1.0;
+        std::cerr << "\n=== ULang++ Compilation Pass Timings ===\n";
+        for (const auto& [name, us] : stages) {
+            double pct = (us * 100.0) / totalUs;
+            std::cerr << "  " << std::left << std::setw(22) << name
+                      << std::right << std::setw(10) << std::fixed << std::setprecision(1) << us << " us"
+                      << "  (" << std::setw(6) << std::setprecision(2) << (us / 1000.0) << " ms, "
+                      << std::setw(5) << std::setprecision(1) << pct << "%)\n";
+        }
+        std::cerr << "  ------------------------------------------------\n"
+                  << "  " << std::left << std::setw(22) << "Total"
+                  << std::right << std::setw(10) << std::fixed << std::setprecision(1) << totalUs << " us"
+                  << "  (" << std::setw(6) << std::setprecision(2) << (totalUs / 1000.0) << " ms, 100.0%)\n\n";
+    }
+};
 
 int usage() {
     std::cerr
@@ -606,6 +648,7 @@ int handleBuild(const std::vector<std::string>& args) {
     bool noConsole = false;
     bool buildDll = false;
     bool staticStd = false;
+    bool timePasses = false;
 #ifndef _WIN32
     target = "linux/amd64";
 #endif
@@ -626,6 +669,8 @@ int handleBuild(const std::vector<std::string>& args) {
             buildDll = true;
         } else if (args[i] == "--static-std") {
             staticStd = true;
+        } else if (args[i] == "--time-passes") {
+            timePasses = true;
         } else if (!args[i].empty() && args[i][0] == '-' && args[i] != "-") {
             std::cerr << "ulang++ build: unknown option '" << args[i] << "'\n";
             return 2;
@@ -669,12 +714,16 @@ int handleBuild(const std::vector<std::string>& args) {
         }
     }
 
+    PassTimer timer(timePasses);
+    timer.begin();
     auto source = std::make_shared<std::string>();
     if (!readFile(path, *source)) {
         std::cerr << "ulang++ build: cannot read '" << path << "'\n";
         return 1;
     }
+    timer.end("1. Read Source");
 
+    timer.begin();
     auto lex = std::make_unique<ulang::lexer::Lexer>(source);
     ulang::parser::Parser p(std::move(lex));
     auto prog = p.parseProgram();
@@ -682,7 +731,9 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cerr << p.diagnosticReport(path, *source, true);
         return 1;
     }
+    timer.end("2. Lex & Parse");
 
+    timer.begin();
     bool isEfi = (target.find("efi") != std::string::npos || target.find("uefi") != std::string::npos);
     bool isWin = (target.find("windows") != std::string::npos);
     bool isFreestanding = (target.find("baremetal") != std::string::npos || target.find("freestanding") != std::string::npos || target.find("kernel") != std::string::npos);
@@ -699,14 +750,18 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cerr << "ulang++ build error: " << modErr << '\n';
         return 1;
     }
+    timer.end("3. Module Imports");
 
+    timer.begin();
     ulang::typecheck::Checker c(path, *source);
     auto errs = c.check(prog);
     if (!errs.empty()) {
         std::cerr << ulang::diag::formatReport(path, *source, errs, true);
         return 1;
     }
+    timer.end("4. Typecheck");
 
+    timer.begin();
     ulang::ir::LowerOptions lowerOpts;
     lowerOpts.targetOs = isWin ? "windows"
                                : (target.find("linux") != std::string::npos ? "linux"
@@ -719,7 +774,13 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cerr << "ulang++ build error: " << irRes.error << '\n';
         return 1;
     }
+    timer.end("5. IR Lowering");
+
+    timer.begin();
     ulang::ir::optimize(*irRes.program);
+    timer.end("6. IR Optimize");
+
+    timer.begin();
     if (isArm64) {
         ulang::codegen::arm64::CodeGenerator cgArm;
         auto artArm = cgArm.generate(*irRes.program);
@@ -750,7 +811,9 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cout << "[OK] compiled " << path << " -> " << outPath << " (" << armLabel << ")\n";
         return 0;
     }
+    timer.end("7. Codegen (x64)");
 
+    timer.begin();
     bool is32 = (arch.find("x86_32") != std::string::npos || arch.find("i386") != std::string::npos ||
                  target.find("x86_32") != std::string::npos || target.find("i386") != std::string::npos);
     if (is32 && !isWin && !isEfi) {
@@ -802,7 +865,9 @@ int handleBuild(const std::vector<std::string>& args) {
         std::cerr << "ulang++ build error: failed to write output file '" << outPath << "'\n";
         return 1;
     }
+    timer.end("8. Binary Linker");
 
+    timer.printReport();
     std::cout << "[OK] compiled " << path << " -> " << outPath << '\n';
     return 0;
 }
@@ -811,13 +876,26 @@ int handleRun(const std::vector<std::string>& args) {
     if (args.size() < 2) {
         return usage();
     }
-    std::string path = args[1];
+    bool timePasses = false;
+    std::string path;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == "--time-passes") {
+            timePasses = true;
+        } else if (path.empty()) {
+            path = args[i];
+        }
+    }
+    if (path.empty()) {
+        return usage();
+    }
     std::string tmpExe = "temp_ulang_run.exe";
 #ifndef _WIN32
     tmpExe = "./temp_ulang_run";
 #endif
 
-    std::vector<std::string> buildArgs = {"build", "-o", tmpExe, path};
+    std::vector<std::string> buildArgs = {"build", "-o", tmpExe};
+    if (timePasses) buildArgs.push_back("--time-passes");
+    buildArgs.push_back(path);
     int bRes = handleBuild(buildArgs);
     if (bRes != 0) {
         return bRes;
