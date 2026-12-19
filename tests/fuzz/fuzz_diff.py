@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 NUM_TESTS = 3000
-SEED_BASE = 300000
+SEED_BASE = 0
 WORKERS = 12
 
 class DualGen:
@@ -14,13 +14,9 @@ class DualGen:
         self.rng = rng
         self.upp = []
         self.cpp = [
-            "#include <cstdio>\n",
-            "#include <cstdint>\n",
-            "#include <cmath>\n",
-            "#include <string>\n",
-            "#include <vector>\n",
-            "#include <unordered_map>\n",
-            "#include <stdexcept>\n",
+            "#include <cstdio>",
+            "#include <cstdint>",
+            "#include <vector>",
             "",
         ]
         self.tmp_id = 0
@@ -50,7 +46,8 @@ class DualGen:
                 fld = self.rng.choice(["x", "y"])
                 return f"st.{fld}", f"st.{fld}"
             if choice == "class":
-                return "obj.val", "obj.val"
+                fld = self.rng.choice(["val", "extra"])
+                return f"obj.{fld}", f"obj.{fld}"
             c = self.rng.randint(-50, 100)
             return str(c), f"int64_t({c})"
 
@@ -157,8 +154,10 @@ class DualGen:
                     "list_set",
                     "ref_mut",
                     "struct_mut",
-                    "method_call",
-                    "fn_ptr_call",
+                    "poly_call",
+                    "many_args_call",
+                    "nullable_narrow",
+                    "dyn_list_op",
                     "str_map_op",
                     "match_enum",
                     "if",
@@ -168,21 +167,23 @@ class DualGen:
                     "early_ret",
                 ],
                 weights=[
-                    20,
-                    10,
-                    10,
+                    16,
                     8,
                     8,
+                    7,
+                    7,
+                    5,
+                    8,
+                    8,
+                    8,
+                    7,
                     6,
-                    8,
-                    8,
-                    8,
+                    5 if depth < 2 else 0,
+                    10 if depth < 2 else 0,
                     6 if depth < 2 else 0,
-                    12 if depth < 2 else 0,
-                    8 if depth < 2 else 0,
-                    8 if depth < 2 else 0,
-                    8 if can_ctrl else 0,
-                    5 if can_ret else 0,
+                    6 if depth < 2 else 0,
+                    6 if can_ctrl else 0,
+                    4 if can_ret else 0,
                 ],
             )[0]
 
@@ -235,34 +236,57 @@ class DualGen:
                 self.emit(f"st.{fld} = {eu}", f"st.{fld} = {ec};", indent)
                 emitted_any = True
 
-            elif kind == "method_call":
+            elif kind == "poly_call":
+                self.tmp_id += 1
+                bv = f"br_{self.tmp_id}"
                 d = self.rng.randint(-10, 20)
-                self.emit(f"acc = acc + obj.bump({d})", f"acc = acc + obj.bump({d});", indent)
+                self.emit(f"{bv}: Base = obj", f"Base& {bv} = obj;", indent)
+                self.emit(f"acc = acc + {bv}.bump({d})", f"acc = acc + {bv}.bump({d});", indent)
                 emitted_any = True
 
-            elif kind == "fn_ptr_call":
-                fn_choice = self.rng.choice(["helper_a", "helper_b"])
-                self.emit(f"fp = {fn_choice}", f"fp = &{fn_choice};", indent)
-                self.emit("acc = acc + fp(a, b)", "acc = acc + fp(a, b);", indent)
+            elif kind == "many_args_call":
+                self.emit(
+                    "acc = acc + sum9(a, b, acc, v1, v2, int(u1), int(u2), st.x, obj.val)",
+                    "acc = acc + sum9(a, b, acc, v1, v2, int64_t(u1), int64_t(u2), st.x, obj.val);",
+                    indent,
+                )
+                emitted_any = True
+
+            elif kind == "nullable_narrow":
+                self.tmp_id += 1
+                nv = f"opt_{self.tmp_id}"
+                self.emit(f"{nv}: int | null = null", f"bool {nv}_has = false; int64_t {nv}_val = 0;", indent)
+                self.emit(f"if (a % 2) == 0 {{ {nv} = v1 }}", f"if ((a % 2) == 0) {{ {nv}_has = true; {nv}_val = v1; }}", indent)
+                self.emit(f"if {nv} != null {{ acc = acc + {nv} }} else {{ acc = acc - 5 }}", f"if ({nv}_has) {{ acc = acc + {nv}_val; }} else {{ acc = acc - 5; }}", indent)
+                emitted_any = True
+
+            elif kind == "dyn_list_op":
+                self.tmp_id += 1
+                dl = f"dlist_{self.tmp_id}"
+                self.emit(f"{dl} := [a, b]", f"std::vector<int64_t> {dl} = {{a, b}};", indent)
+                self.emit(f"append({dl}, v1)", f"{dl}.push_back(v1);", indent)
+                self.emit(f"push({dl}, v2)", f"{dl}.push_back(v2);", indent)
+                self.emit(f"pop({dl})", f"{dl}.pop_back();", indent)
+                self.emit(f"acc = acc + len({dl}) + {dl}[2]", f"acc = acc + int64_t({dl}.size()) + {dl}[2];", indent)
                 emitted_any = True
 
             elif kind == "str_map_op":
                 self.tmp_id += 1
                 sv = f"s_tmp_{self.tmp_id}"
-                key = self.rng.choice(["k0", "k1", "k2"])
+                k_idx = self.rng.randint(0, 2)
                 self.emit(
-                    f"{sv} := \"v=\" + string(acc % 100)",
-                    f"std::string {sv} = std::string(\"v=\") + std::to_string(acc % 100);",
+                    f'{sv} := "v=" + string(acc % 100)',
+                    f'char {sv}_buf[64]; int {sv}_len = std::snprintf({sv}_buf, 64, "v=%lld", (long long)(acc % 100));',
                     indent,
                 )
                 self.emit(
-                    f"mp[\"{key}\"] = len({sv}) + id_val(v1)",
-                    f"mp[\"{key}\"] = int64_t({sv}.size()) + id_val(v1);",
+                    f'mp["k{k_idx}"] = len({sv}) + id_val(v1)',
+                    f'mp[{k_idx}] = int64_t({sv}_len) + id_val(v1);',
                     indent,
                 )
                 self.emit(
-                    f"acc = acc + mp[\"{key}\"]",
-                    f"acc = acc + mp[\"{key}\"];",
+                    f'acc = acc + mp["k{k_idx}"]',
+                    f'acc = acc + mp[{k_idx}];',
                     indent,
                 )
                 emitted_any = True
@@ -323,26 +347,36 @@ class DualGen:
 
         if not emitted_any:
             self.emit("acc = acc + 1", "acc = acc + 1;", indent)
-
     def build_program(self):
         self.upp.append(
             "enum Mode {\n    Fast,\n    Safe,\n    Turbo\n}\n\n"
             "struct State {\n    x: int\n    y: int\n}\n\n"
-            "class Counter {\n"
+            "class Base {\n"
             "    pub val: int\n"
             "    pub func bump(d: int) -> int {\n"
             "        self.val = self.val + d\n"
             "        return self.val\n"
             "    }\n"
             "}\n\n"
+            "class Counter extends Base {\n"
+            "    pub extra: int\n"
+            "    pub func bump(d: int) -> int {\n"
+            "        self.val = self.val + d + self.extra\n"
+            "        return self.val\n"
+            "    }\n"
+            "}\n\n"
             "func id_val[T](x: T) -> T {\n    return x\n}\n\n"
-            "func helper_a(x: int, y: int) -> int {\n    return __bit_xor(x, y) + 3\n}\n\n"
-            "func helper_b(x: int, y: int) -> int {\n    return (x - y) * 2\n}\n\n"
+            "func sum9(a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int) -> int {\n"
+            "    return (a1 - a2) + (a3 ^ a4) + (a5 - a6) + (a7 + a8 - a9)\n"
+            "}\n\n"
             "func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n"
             "func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n"
-            "func rec_sum(n: int, acc: int) -> int {\n"
-            "    if n <= 0 {\n        return acc\n    }\n"
-            "    return rec_sum(n - 1, acc + n)\n"
+            "func checked_step(k: int) -> int {\n"
+            "    if (k % 5) == 2 {\n"
+            "        err(\"step_err\", code=5)\n"
+            "        return 0\n"
+            "    }\n"
+            "    return k * 4 + 1\n"
             "}\n\n"
             "func may_throw(k: int) -> int {\n"
             "    i := 0\n"
@@ -358,24 +392,32 @@ class DualGen:
         self.cpp.append(
             "enum class Mode { Fast, Safe, Turbo };\n\n"
             "struct State { int64_t x; int64_t y; };\n\n"
-            "struct Counter {\n"
+            "struct Base {\n"
             "    int64_t val;\n"
-            "    int64_t bump(int64_t d) { val += d; return val; }\n"
+            "    Base(int64_t v = 0) : val(v) {}\n"
+            "    virtual int64_t bump(int64_t d) { val += d; return val; }\n"
+            "    virtual ~Base() = default;\n"
+            "};\n\n"
+            "struct Counter : Base {\n"
+            "    int64_t extra;\n"
+            "    Counter(int64_t v, int64_t e) : Base(v), extra(e) {}\n"
+            "    int64_t bump(int64_t d) override { val += d + extra; return val; }\n"
             "};\n\n"
             "template<typename T> T id_val(T x) { return x; }\n\n"
-            "int64_t helper_a(int64_t x, int64_t y) { return (x ^ y) + 3; }\n"
-            "int64_t helper_b(int64_t x, int64_t y) { return (x - y) * 2; }\n"
+            "int64_t sum9(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9) {\n"
+            "    return (a1 - a2) + (a3 ^ a4) + (a5 - a6) + (a7 + a8 - a9);\n"
+            "}\n\n"
             "void mut_ref(int64_t& r, int64_t delta) { r = r + delta; }\n"
             "int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) { return xs[idx]; }\n\n"
-            "int64_t rec_sum(int64_t n, int64_t acc) {\n"
-            "    if (n <= 0) return acc;\n"
-            "    return rec_sum(n - 1, acc + n);\n"
+            "int64_t checked_step(int64_t k, bool& failed) {\n"
+            "    if ((k % 5) == 2) { failed = true; return 0; }\n"
+            "    return k * 4 + 1;\n"
             "}\n\n"
             "int64_t may_throw(int64_t k) {\n"
             "    int64_t i = 0;\n"
             "    while (i < 5) {\n"
             "        i++;\n"
-            "        if ((k % 7) == 3 && i == 3) throw std::runtime_error(\"boom\");\n"
+            "        if ((k % 7) == 3 && i == 3) throw 1;\n"
             "    }\n"
             "    return k * 3 + i;\n"
             "}\n\n"
@@ -387,7 +429,7 @@ class DualGen:
                 f"func f_{fn_idx}(a: int, b: int, arr: list[int], st: State, obj: Counter, mp: map[string, int], mode: Mode) -> int {{\n"
             )
             self.cpp.append(
-                f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr, State& st, Counter& obj, std::unordered_map<std::string, int64_t>& mp, Mode mode) {{\n"
+                f"int64_t f_{fn_idx}(int64_t a, int64_t b, std::vector<int64_t>& arr, State& st, Counter& obj, int64_t* mp, Mode mode) {{\n"
             )
 
             i64_vars = ["a", "b", "acc", "v1", "v2"]
@@ -401,15 +443,13 @@ class DualGen:
             self.emit("u2 := u32(b * 31 + 19)", "uint32_t u2 = uint32_t(b * 31 + 19);", 1)
             self.emit("f1 := float((a % 50)) + 1.5", "double f1 = double((a % 50)) + 1.5;", 1)
             self.emit("f2 := float((b % 50)) - 2.25", "double f2 = double((b % 50)) - 2.25;", 1)
-            self.emit("fp := helper_a", "int64_t (*fp)(int64_t, int64_t) = &helper_a;", 1)
 
             self.gen_block(i64_vars, u32_vars, f64_vars, [("arr", 6)], indent=1, in_loop=False, depth=0)
 
             self.emit("f_int := int(f1 + f2)", "int64_t f_int = int64_t(f1 + f2);", 1)
-            self.emit("r_val := rec_sum((a % 6) + 1, 0)", "int64_t r_val = rec_sum((a % 6) + 1, 0);", 1)
             self.emit(
-                "return acc + v1 - v2 + int(u1) - int(u2) + f_int + r_val + st.x + st.y + obj.val + arr[0] + arr[5]",
-                "return acc + v1 - v2 + int64_t(u1) - int64_t(u2) + f_int + r_val + st.x + st.y + obj.val + arr[0] + arr[5];",
+                "return acc + v1 - v2 + int(u1) - int(u2) + f_int + st.x + st.y + obj.val + obj.extra + arr[0] + arr[5]",
+                "return acc + v1 - v2 + int64_t(u1) - int64_t(u2) + f_int + st.x + st.y + obj.val + obj.extra + arr[0] + arr[5];",
                 1,
             )
             self.upp.append("}\n\n")
@@ -420,12 +460,8 @@ class DualGen:
         init_vals = [self.rng.randint(-20, 50) for _ in range(6)]
         self.emit(f"arr := {init_vals}", f"std::vector<int64_t> arr = {{{', '.join(map(str, init_vals))}}};", 1)
         self.emit("st := State(12, -9)", "State st{12, -9};", 1)
-        self.emit("obj := Counter(5)", "Counter obj{5};", 1)
-        self.emit(
-            'mp := {"k0": 1, "k1": 2, "k2": 3}',
-            'std::unordered_map<std::string, int64_t> mp = {{"k0", 1}, {"k1", 2}, {"k2", 3}};',
-            1,
-        )
+        self.emit("obj := Counter(5, 3)", "Counter obj{5, 3};", 1)
+        self.emit('mp := {"k0": 1, "k1": 2, "k2": 3}', "int64_t mp[3] = {1, 2, 3};", 1)
         self.emit("total := 0", "int64_t total = 0;", 1)
         self.emit("step := 0", "int64_t step = 0;", 1)
         self.emit("while step < 20 {", "while (step < 20) {", 1)
@@ -441,9 +477,12 @@ class DualGen:
                 f"total += f_{fn_idx}(step, total % 97, arr, st, obj, mp, mode);",
                 2,
             )
+        self.emit("failure: error | null = null", "bool failed = false;", 2)
+        self.emit("cv := checked_step(step) ?>>> failure", "int64_t cv = checked_step(step, failed);", 2)
+        self.emit("if failure != null { total = total - failure.code } else { total = total + cv }", "if (failed) { total -= 5; } else { total += cv; }", 2)
         self.emit("try {", "try {", 2)
         self.emit("total = total + may_throw(step)", "total += may_throw(step);", 3)
-        self.emit("} catch {", "} catch (const std::exception&) {", 2)
+        self.emit("} catch {", "} catch (int) {", 2)
         self.emit("total = total - 17", "total -= 17;", 3)
         self.emit("}", "}", 2)
         self.emit("step = step + 1", "step++;", 2)
@@ -453,6 +492,7 @@ class DualGen:
         self.upp.append("}\n")
         self.cpp.append("}\n")
         return "".join(self.upp), "".join(self.cpp)
+
 def run_cmd(cmd, timeout=5.0):
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -531,16 +571,16 @@ def main():
                 with open("/tmp/fuzz_fail.cpp", "w") as f:
                     f.write(cpp_src)
                 print("Saved reproducer to /tmp/fuzz_fail.upp and /tmp/fuzz_fail.cpp")
-                pool.shutdown(wait=False, cancel_futures=True)
-                sys.exit(1)
+                os._exit(1)
 
-            elapsed = time.perf_counter() - t0
-            rate = completed / elapsed if elapsed > 0 else 0
-            print(
-                f"\rPassed {completed}/{NUM_TESTS} tests ({rate:.1f} tests/sec, latest seed={seed})...",
-                end="",
-                flush=True,
-            )
+            if completed % 25 == 0 or completed == NUM_TESTS:
+                elapsed = time.perf_counter() - t0
+                rate = completed / elapsed if elapsed > 0 else 0
+                print(
+                    f"\rPassed {completed}/{NUM_TESTS} tests ({rate:.1f} tests/sec, latest seed={seed})...",
+                    end="",
+                    flush=True,
+                )
 
     dt = time.perf_counter() - t0
     print(f"\nALL {NUM_TESTS} DIFFERENTIAL TESTS PASSED PERFECTLY across {WORKERS} threads in {dt:.2f}s!")
