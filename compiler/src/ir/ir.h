@@ -138,7 +138,8 @@ enum class Op {
     AsyncWaitAll,
     AsyncTaskDone,
     AsyncCancel,
-    AsyncTaskId
+    AsyncTaskId,
+    SimdVecReduce
 };
 
 std::string_view opToString(Op op);
@@ -212,6 +213,27 @@ struct Program {
     std::string toString() const;
 };
 
-void optimize(Program& prog);
+enum class OptLevel : std::uint8_t {
+    Default = 0,
+    High    = 1, // -OH: pass wave 1 (expanded inlining + small constant loop unrolling)
+    Max     = 2  // -OM: pass wave 2 (multi-wave inlining + aggressive loop optimizations)
+};
+
+enum CpuIsa : std::uint32_t {
+    ISA_BASE   = 0,
+    ISA_SSE2   = 1u << 0,
+    ISA_SSE3   = 1u << 1,
+    ISA_SSE4_1 = 1u << 2,
+    ISA_SSE4_2 = 1u << 3,
+    ISA_AVX2   = 1u << 4,
+    ISA_AVX512 = 1u << 5
+};
+
+struct OptimizeOptions {
+    OptLevel level{OptLevel::Default};
+    std::uint32_t cpuIsa{ISA_BASE};
+};
+
+void optimize(Program& prog, const OptimizeOptions& opts = {});
 
 } // namespace ulang::ir

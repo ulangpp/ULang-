@@ -1240,6 +1240,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             case ir::Op::Nop:
                 emitNop(); break;
+            default:
+                break;
             } // switch
         }
     }

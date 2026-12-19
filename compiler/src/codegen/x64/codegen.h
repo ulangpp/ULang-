@@ -51,6 +51,7 @@ public:
     explicit CodeGenerator(ABI abi, bool picStrings = false);
 
     CompiledArtifact generate(const ir::Program& prog);
+    void setRequiredIsa(uint32_t isa) { requiredIsa_ = isa; }
 
 private:
     ABI abi_;
@@ -68,6 +69,8 @@ private:
     uint32_t errFlagGlobal_{0};
     uint32_t errTypeGlobal_{0};
     uint32_t entryOffset_{0};
+    uint32_t requiredIsa_{0};
+    void emitCpuIsaGuard();
 
     int32_t internString(const std::string& s);
     void compileFunction(const ir::Function& fn);

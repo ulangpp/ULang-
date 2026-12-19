@@ -649,6 +649,8 @@ int handleBuild(const std::vector<std::string>& args) {
     bool buildDll = false;
     bool staticStd = false;
     bool timePasses = false;
+    ulang::ir::OptLevel optLevel = ulang::ir::OptLevel::Default;
+    std::uint32_t cpuIsa = ulang::ir::ISA_BASE;
 #ifndef _WIN32
     target = "linux/amd64";
 #endif
@@ -671,6 +673,22 @@ int handleBuild(const std::vector<std::string>& args) {
             staticStd = true;
         } else if (args[i] == "--time-passes") {
             timePasses = true;
+                } else if (args[i] == "-OH" || args[i] == "--opt-high") {
+            optLevel = ulang::ir::OptLevel::High;
+        } else if (args[i] == "-OM" || args[i] == "--opt-max") {
+            optLevel = ulang::ir::OptLevel::Max;
+        } else if (args[i] == "-e" && i + 1 < args.size()) {
+            std::string ext = args[++i];
+            if (ext == "sse2") cpuIsa |= ulang::ir::ISA_SSE2;
+            else if (ext == "sse3") cpuIsa |= (ulang::ir::ISA_SSE2 | ulang::ir::ISA_SSE3);
+            else if (ext == "sse4" || ext == "sse4.1") cpuIsa |= (ulang::ir::ISA_SSE2 | ulang::ir::ISA_SSE3 | ulang::ir::ISA_SSE4_1);
+            else if (ext == "sse4.2") cpuIsa |= (ulang::ir::ISA_SSE2 | ulang::ir::ISA_SSE3 | ulang::ir::ISA_SSE4_1 | ulang::ir::ISA_SSE4_2);
+            else if (ext == "avx2") cpuIsa |= (ulang::ir::ISA_SSE2 | ulang::ir::ISA_SSE3 | ulang::ir::ISA_SSE4_1 | ulang::ir::ISA_SSE4_2 | ulang::ir::ISA_AVX2);
+            else if (ext == "avx512") cpuIsa |= (ulang::ir::ISA_SSE2 | ulang::ir::ISA_SSE3 | ulang::ir::ISA_SSE4_1 | ulang::ir::ISA_SSE4_2 | ulang::ir::ISA_AVX2 | ulang::ir::ISA_AVX512);
+            else {
+                std::cerr << "ulang++ build: unknown ISA extension '" << ext << "'\n";
+                return 2;
+            }
         } else if (!args[i].empty() && args[i][0] == '-' && args[i] != "-") {
             std::cerr << "ulang++ build: unknown option '" << args[i] << "'\n";
             return 2;
@@ -777,7 +795,8 @@ int handleBuild(const std::vector<std::string>& args) {
     timer.end("5. IR Lowering");
 
     timer.begin();
-    ulang::ir::optimize(*irRes.program);
+    ulang::ir::OptimizeOptions optOpts{optLevel, cpuIsa};
+    ulang::ir::optimize(*irRes.program, optOpts);
     timer.end("6. IR Optimize");
 
     timer.begin();
@@ -830,6 +849,7 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::codegen::x64::ABI abi = (isWin || isEfi) ? ulang::codegen::x64::ABI::Win64 : ulang::codegen::x64::ABI::SysV;
     bool picStrings = ((isWin || buildDll) && !isEfi && !isFreestanding);
     ulang::codegen::x64::CodeGenerator cg(abi, picStrings);
+    cg.setRequiredIsa(cpuIsa);
     auto art = cg.generate(*irRes.program);
 
     bool ok = false;
