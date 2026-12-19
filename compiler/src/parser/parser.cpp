@@ -69,6 +69,7 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
     precedences_[token::EQ]               = EQUALS;
     precedences_[token::STRICT_EQ]        = EQUALS;
     precedences_[token::NOT_EQ]           = EQUALS;
+    precedences_[token::CARET]            = BITXOR;
     precedences_[token::LT]               = LESSGREATER;
     precedences_[token::GT]               = LESSGREATER;
     precedences_[token::LT_EQ]            = LESSGREATER;
@@ -145,6 +146,7 @@ Parser::Parser(std::unique_ptr<lexer::Lexer> lexer)
     registerInfix(token::PIPE, &Parser::parsePipeExpression);
     registerInfix(token::PIPE_ARROW, &Parser::parsePipeExpression);
     registerInfix(token::TILDE, &Parser::parseTimeoutExpression);
+    registerInfix(token::CARET, &Parser::parseInfixExpression);
 
 
     token::Kind streamTokens[] = {

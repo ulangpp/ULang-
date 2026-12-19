@@ -2869,6 +2869,7 @@ int64_t LoweringContext::evalConstExpr(const ast::Expression& e, bool& ok) {
         if (in->op == "*") return l * r;
         if (in->op == "/" && r != 0) return l / r;
         if (in->op == "%" && r != 0) return l % r;
+        if (in->op == "^") return l ^ r;
         ok = false;
         return 0;
     }
@@ -2902,6 +2903,7 @@ int64_t LoweringContext::evalLiteralInit(const ast::Expression& e) {
         if (in->op == "*") return l * r;
         if (in->op == "/" && r != 0) return l / r;
         if (in->op == "%" && r != 0) return l % r;
+        if (in->op == "^") return l ^ r;
     }
     return 0;
 }
@@ -4025,6 +4027,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             op = Op::Div;
         } else if (expr->op == "%") {
             op = Op::Mod;
+        } else if (expr->op == "^") {
+            op = Op::BitXor;
         } else if (expr->op == "**") {
             if (leftReg.type == Type::F64 || rightReg.type == Type::F64) {
                 auto toFloat = [&](VReg value) -> VReg {

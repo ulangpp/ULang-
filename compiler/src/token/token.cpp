@@ -126,6 +126,7 @@ constexpr KeywordEntry kKeywords[] = {
     case Kind::Tilde: return "~";
     case Kind::At: return "@";
     case Kind::Ampersand: return "&";
+    case Kind::Caret: return "^";
     case Kind::PipeType: return "|";
     case Kind::Range: return "..";
     case Kind::RangeInclusive: return "..=";
@@ -282,6 +283,7 @@ bool isOperatorKind(Kind kind) {
     switch (kind) {
     case PLUS: case MINUS: case ASTERISK: case SLASH: case PERCENT:
     case EQ: case NOT_EQ: case LT: case GT: case LT_EQ: case GT_EQ:
+    case CARET:
         return true;
     default:
         return false;

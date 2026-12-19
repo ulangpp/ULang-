@@ -66,6 +66,7 @@ enum class Kind : std::uint16_t {
     Tilde,          // "~"
     At,             // "@"
     Ampersand,      // "&"
+    Caret,          // "^"
     PipeType,       // "|"
     Range,          // ".."   (also DOTDOT)
     RangeInclusive, // "..="
@@ -198,6 +199,7 @@ inline constexpr Kind TILDE_GT = Kind::TildeGt;
 inline constexpr Kind TILDE = Kind::Tilde;
 inline constexpr Kind AT = Kind::At;
 inline constexpr Kind AMPERSAND = Kind::Ampersand;
+inline constexpr Kind CARET = Kind::Caret;
 inline constexpr Kind PIPE_TYPE = Kind::PipeType;
 inline constexpr Kind RANGE = Kind::Range;
 inline constexpr Kind DOTDOT = Kind::Range;

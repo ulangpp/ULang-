@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <functional>
 #include <map>
 #include <unordered_map>
 #include <memory>
@@ -27,6 +26,7 @@ enum Precedence {
     AND,         // and
     RANGE,       // ..
     EQUALS,      // == !=
+    BITXOR,      // ^
     LESSGREATER, // < > <= >= in
     SUM,         // + -
     PRODUCT,     // * / %

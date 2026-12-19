@@ -341,6 +341,11 @@ Token Lexer::nextToken() {
         }
         break;
 
+    case '^':
+        tok = make(Kind::Caret, "^", line, col);
+        readChar();
+        break;
+
     case '?':
         if (peekChar() == '>' && peekCharN(2) == '>' && peekCharN(3) == '>') {
             tok = make(Kind::StreamErrVar, "?>>>", line, col);
