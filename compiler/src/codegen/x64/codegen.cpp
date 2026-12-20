@@ -3063,7 +3063,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
                     emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
                     emitBytes({0xC5, 0xF8, 0x77}); // vzeroupper
-                } else {
+                } else if (requiredIsa_ & ir::ISA_SSE2) {
                     // 128-bit SSE2 baseline path: 2 x int64_t per iteration using XMM0, XMM1
                     emitBytes({0x66, 0x0F, 0xEF, 0xC0}); // pxor xmm0, xmm0
                     emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
@@ -3077,6 +3077,98 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0x72, static_cast<uint8_t>(back128)});
 
                     // Reduce XMM0 -> RAX
+                    emitBytes({0x66, 0x0F, 0x70, 0xC8, 0x4E}); // pshufd xmm1, xmm0, 0x4E
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
+                } else if (requiredIsa_ & ir::ISA_SSE4_2) {
+                    // 128-bit SSE4.2 path: lddqu + 4x unrolled 128-bit vector loop (8 x int64_t per iteration)
+                    emitBytes({0x66, 0x0F, 0xEF, 0xC0}); // pxor xmm0, xmm0
+                    emitBytes({0x66, 0x0F, 0xEF, 0xD2}); // pxor xmm2, xmm2
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xF8}); // mov r8, rdx; and r8, -8
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x26}); // cmp rcx, r8; jae tail_sse42
+                    size_t loopSse42 = codeLen();
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x0C, 0xCE});       // lddqu xmm1, [rsi + rcx*8]
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x5C, 0xCE, 0x10}); // lddqu xmm3, [rsi + rcx*8 + 16]
+                    if (isXor) {
+                        emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xEF, 0xD3}); // pxor xmm2, xmm3
+                    } else {
+                        emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xD4, 0xD3}); // paddq xmm2, xmm3
+                    }
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x4C, 0xCE, 0x20}); // lddqu xmm1, [rsi + rcx*8 + 32]
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x5C, 0xCE, 0x30}); // lddqu xmm3, [rsi + rcx*8 + 48]
+                    if (isXor) {
+                        emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xEF, 0xD3}); // pxor xmm2, xmm3
+                    } else {
+                        emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xD4, 0xD3}); // paddq xmm2, xmm3
+                    }
+                    emitBytes({0x48, 0x83, 0xC1, 0x08, 0x4C, 0x39, 0xC1}); // add rcx, 8; cmp rcx, r8
+                    int8_t backSse42 = static_cast<int8_t>(static_cast<int>(loopSse42) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backSse42)});
+
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC2}); // pxor xmm0, xmm2
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC2}); // paddq xmm0, xmm2
+                    emitBytes({0x66, 0x0F, 0x70, 0xC8, 0x4E}); // pshufd xmm1, xmm0, 0x4E
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
+                } else if (requiredIsa_ & ir::ISA_SSE4_1) {
+                    // 128-bit SSE4.1 path: lddqu + 2x unrolled 128-bit vector loop (4 x int64_t per iteration)
+                    emitBytes({0x66, 0x0F, 0xEF, 0xC0}); // pxor xmm0, xmm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFC}); // mov r8, rdx; and r8, -4
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x1A}); // cmp rcx, r8; jae tail_sse41
+                    size_t loopSse41 = codeLen();
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x0C, 0xCE});       // lddqu xmm1, [rsi + rcx*8]
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x54, 0xCE, 0x10}); // lddqu xmm2, [rsi + rcx*8 + 16]
+                    if (isXor) {
+                        emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xEF, 0xC2}); // pxor xmm0, xmm2
+                    } else {
+                        emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                        emitBytes({0x66, 0x0F, 0xD4, 0xC2}); // paddq xmm0, xmm2
+                    }
+                    emitBytes({0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xC1}); // add rcx, 4; cmp rcx, r8
+                    int8_t backSse41 = static_cast<int8_t>(static_cast<int>(loopSse41) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backSse41)});
+
+                    emitBytes({0x66, 0x0F, 0x70, 0xC8, 0x4E}); // pshufd xmm1, xmm0, 0x4E
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
+                } else if (requiredIsa_ & ir::ISA_SSE3) {
+                    // 128-bit SSE3 path: lddqu xmm1, [rsi + rcx*8] (2 x int64_t per iteration)
+                    emitBytes({0x66, 0x0F, 0xEF, 0xC0}); // pxor xmm0, xmm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x13}); // cmp rcx, r8; jae tail_sse3
+                    size_t loopSse3 = codeLen();
+                    emitBytes({0xF2, 0x0F, 0xF0, 0x0C, 0xCE}); // lddqu xmm1, [rsi + rcx*8]
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x48, 0x83, 0xC1, 0x02, 0x4C, 0x39, 0xC1}); // add rcx, 2; cmp rcx, r8
+                    int8_t backSse3 = static_cast<int8_t>(static_cast<int>(loopSse3) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backSse3)});
+
+                    emitBytes({0x66, 0x0F, 0x70, 0xC8, 0x4E}); // pshufd xmm1, xmm0, 0x4E
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
+                } else {
+                    // 128-bit SSE2 baseline path: movdqu xmm1, [rsi + rcx*8] (2 x int64_t per iteration)
+                    emitBytes({0x66, 0x0F, 0xEF, 0xC0}); // pxor xmm0, xmm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x13}); // cmp rcx, r8; jae tail_128
+                    size_t loop128 = codeLen();
+                    emitBytes({0xF3, 0x0F, 0x6F, 0x0C, 0xCE}); // movdqu xmm1, [rsi + rcx*8]
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x48, 0x83, 0xC1, 0x02, 0x4C, 0x39, 0xC1}); // add rcx, 2; cmp rcx, r8
+                    int8_t back128 = static_cast<int8_t>(static_cast<int>(loop128) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(back128)});
+
                     emitBytes({0x66, 0x0F, 0x70, 0xC8, 0x4E}); // pshufd xmm1, xmm0, 0x4E
                     if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1
                     else       emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1

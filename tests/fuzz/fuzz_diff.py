@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 NUM_TESTS = 3000
-SEED_BASE = 0
+SEED_BASE = 5000
 WORKERS = 12
 
 class DualGen:
@@ -517,7 +517,7 @@ def run_single_test(idx: int):
         with open(cpp_path, "w") as f:
             f.write(cpp_src)
 
-        rc_u, _, err_u = run_cmd(["ulang++", "build", "-o", bin_u, upp_path])
+        rc_u, _, err_u = run_cmd(["ulang++", "build", "-OM", "-e" , "avx512", "-o", bin_u, upp_path])
         if rc_u != 0:
             return ("COMPILE_FAIL", idx, seed, rc_u, err_u, "", upp_src, cpp_src)
 
