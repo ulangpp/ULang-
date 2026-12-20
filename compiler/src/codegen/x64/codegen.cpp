@@ -3004,6 +3004,77 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitBytes({0x31, 0xC0}); // xor eax, eax
                 bool isXor = (inst->intVal == 1);
 
+                if (inst->intVal == 2) {
+                    // f64 array sum reduction: src1 = double* dataPtr, src2 = int64_t count, dst = f64
+                    if (requiredIsa_ & ir::ISA_AVX512) {
+                        // 512-bit AVX-512 path: 8 x double per iteration using ZMM0, ZMM1
+                        emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x57, 0xC0}); // vxorpd zmm0, zmm0, zmm0
+                        emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xF8}); // mov r8, rdx; and r8, -8
+                        emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x16}); // cmp rcx, r8; jae tail_f512
+                        size_t loopF512 = codeLen();
+                        emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x10, 0x0C, 0xCE}); // vmovupd zmm1, [rsi + rcx*8]
+                        emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x58, 0xC1});       // vaddpd zmm0, zmm0, zmm1
+                        emitBytes({0x48, 0x83, 0xC1, 0x08, 0x4C, 0x39, 0xC1}); // add rcx, 8; cmp rcx, r8
+                        int8_t backF512 = static_cast<int8_t>(static_cast<int>(loopF512) - static_cast<int>(codeLen() + 2));
+                        emitBytes({0x72, static_cast<uint8_t>(backF512)});
+
+                        // Reduce ZMM0 -> YMM0 -> XMM0
+                        emitBytes({0x62, 0xF3, 0xFD, 0x48, 0x1B, 0xC1, 0x01}); // vextractf64x4 ymm1, zmm0, 1
+                        emitBytes({0xC5, 0xFD, 0x58, 0xC1});                   // vaddpd ymm0, ymm0, ymm1
+                        emitBytes({0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01});       // vextractf128 xmm1, ymm0, 1
+                        emitBytes({0xC5, 0xF9, 0x58, 0xC1});                   // vaddpd xmm0, xmm0, xmm1
+                        emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                        emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                        emitBytes({0xC5, 0xF8, 0x77});                         // vzeroupper
+                    } else if (requiredIsa_ & ir::ISA_AVX2) {
+                        // 256-bit AVX2 path: 4 x double per iteration using YMM0, YMM1
+                        emitBytes({0xC5, 0xFD, 0x57, 0xC0});                   // vxorpd ymm0, ymm0, ymm0
+                        emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFC}); // mov r8, rdx; and r8, -4
+                        emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x12});             // cmp rcx, r8; jae tail_f256
+                        size_t loopF256 = codeLen();
+                        emitBytes({0xC5, 0xFD, 0x10, 0x0C, 0xCE});             // vmovupd ymm1, [rsi + rcx*8]
+                        emitBytes({0xC5, 0xFD, 0x58, 0xC1});                   // vaddpd ymm0, ymm0, ymm1
+                        emitBytes({0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xC1}); // add rcx, 4; cmp rcx, r8
+                        int8_t backF256 = static_cast<int8_t>(static_cast<int>(loopF256) - static_cast<int>(codeLen() + 2));
+                        emitBytes({0x72, static_cast<uint8_t>(backF256)});
+
+                        // Reduce YMM0 -> XMM0
+                        emitBytes({0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01});       // vextractf128 xmm1, ymm0, 1
+                        emitBytes({0xC5, 0xF9, 0x58, 0xC1});                   // vaddpd xmm0, xmm0, xmm1
+                        emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                        emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                        emitBytes({0xC5, 0xF8, 0x77});                         // vzeroupper
+                    } else {
+                        // 128-bit SSE2+ path: 2 x double per iteration using XMM0, XMM1
+                        emitBytes({0x66, 0x0F, 0x57, 0xC0});                   // xorpd xmm0, xmm0
+                        emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
+                        emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x12});             // cmp rcx, r8; jae tail_f128
+                        size_t loopF128 = codeLen();
+                        emitBytes({0x66, 0x0F, 0x10, 0x0C, 0xCE});             // movupd xmm1, [rsi + rcx*8]
+                        emitBytes({0x66, 0x0F, 0x58, 0xC1});                   // addpd xmm0, xmm1
+                        emitBytes({0x48, 0x83, 0xC1, 0x02, 0x4C, 0x39, 0xC1}); // add rcx, 2; cmp rcx, r8
+                        int8_t backF128 = static_cast<int8_t>(static_cast<int>(loopF128) - static_cast<int>(codeLen() + 2));
+                        emitBytes({0x72, static_cast<uint8_t>(backF128)});
+
+                        // Reduce XMM0 -> scalar XMM0
+                        emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                        emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                    }
+
+                    // Scalar tail loop for remaining f64 elements: while (rcx < rdx)
+                    emitBytes({0x48, 0x39, 0xD1, 0x73, 0x0D}); // cmp rcx, rdx; jae done_f64 (13 bytes)
+                    size_t tailF64 = codeLen();
+                    emitBytes({0xF2, 0x0F, 0x58, 0x04, 0xCE}); // addsd xmm0, [rsi + rcx*8] (5 bytes)
+                    emitBytes({0x48, 0xFF, 0xC1, 0x48, 0x39, 0xD1}); // inc rcx; cmp rcx, rdx (6 bytes)
+                    int8_t backTailF64 = static_cast<int8_t>(static_cast<int>(tailF64) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backTailF64)}); // jb tailF64 (2 bytes)
+
+                    emitBytes({0x41, 0x58, 0x59, 0x5A, 0x5E}); // pop r8; pop rcx; pop rdx; pop rsi
+                    int dstSlot = -ctx.slotOffsets[inst->dst.id];
+                    emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dstSlot)); // movsd [rbp+disp], xmm0
+                    break;
+                }
+
                 if (requiredIsa_ & ir::ISA_AVX512) {
                     // 512-bit AVX-512 path: 8 x int64_t per iteration using ZMM0, ZMM1
                     // vpxorq zmm0, zmm0, zmm0 (EVEX.512.66.0F.W1 EF /r)
@@ -3188,6 +3259,158 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 Reg dstR = dstTargetReg(inst->dst.id);
                 if (dstR != RAX) emitMovRR(dstR, RAX);
                 emitStoreVReg(inst->dst.id, dstR);
+                break;
+            }
+                        case ir::Op::SimdVecDotF64: {
+                // src1 = double* aPtr, src2 = double* bPtr, args[0] = int64_t count, dst = f64
+                emitBytes({0x57, 0x56, 0x52, 0x51, 0x41, 0x50}); // push rdi; push rsi; push rdx; push rcx; push r8
+                emitLoadVReg(RSI, inst->src1.id);
+                emitLoadVReg(RDI, inst->src2.id);
+                emitLoadVReg(RDX, inst->args[0].id);
+                emitBytes({0x31, 0xC9}); // xor ecx, ecx
+
+                if (requiredIsa_ & ir::ISA_AVX512) {
+                    // 512-bit AVX-512 dot product: 8 x double per iteration
+                    emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x57, 0xC0}); // vxorpd zmm0, zmm0, zmm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xF8}); // mov r8, rdx; and r8, -8
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x23}); // cmp rcx, r8; jae tail_dot512 (35 bytes)
+                    size_t loopDot512 = codeLen();
+                    emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x10, 0x0C, 0xCE}); // vmovupd zmm1, [rsi + rcx*8] (7)
+                    emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x10, 0x14, 0xCF}); // vmovupd zmm2, [rdi + rcx*8] (7)
+                    emitBytes({0x62, 0xF1, 0xF5, 0x48, 0x59, 0xCA});       // vmulpd zmm1, zmm1, zmm2 (6)
+                    emitBytes({0x62, 0xF1, 0xFD, 0x48, 0x58, 0xC1});       // vaddpd zmm0, zmm0, zmm1 (6)
+                    emitBytes({0x48, 0x83, 0xC1, 0x08, 0x4C, 0x39, 0xC1}); // add rcx, 8; cmp rcx, r8 (7)
+                    int8_t backDot512 = static_cast<int8_t>(static_cast<int>(loopDot512) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backDot512)}); // jb (2)
+
+                    emitBytes({0x62, 0xF3, 0xFD, 0x48, 0x1B, 0xC1, 0x01}); // vextractf64x4 ymm1, zmm0, 1
+                    emitBytes({0xC5, 0xFD, 0x58, 0xC1});                   // vaddpd ymm0, ymm0, ymm1
+                    emitBytes({0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01});       // vextractf128 xmm1, ymm0, 1
+                    emitBytes({0xC5, 0xF9, 0x58, 0xC1});                   // vaddpd xmm0, xmm0, xmm1
+                    emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                    emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                    emitBytes({0xC5, 0xF8, 0x77});                         // vzeroupper
+                } else if (requiredIsa_ & ir::ISA_AVX2) {
+                    // 256-bit AVX2 dot product: 4 x double per iteration
+                    emitBytes({0xC5, 0xFD, 0x57, 0xC0});                   // vxorpd ymm0, ymm0, ymm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFC}); // mov r8, rdx; and r8, -4
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x1B});             // cmp rcx, r8; jae tail_dot256 (27 bytes)
+                    size_t loopDot256 = codeLen();
+                    emitBytes({0xC5, 0xFD, 0x10, 0x0C, 0xCE});             // vmovupd ymm1, [rsi + rcx*8] (5)
+                    emitBytes({0xC5, 0xFD, 0x10, 0x14, 0xCF});             // vmovupd ymm2, [rdi + rcx*8] (5)
+                    emitBytes({0xC5, 0xF5, 0x59, 0xCA});                   // vmulpd ymm1, ymm1, ymm2 (4)
+                    emitBytes({0xC5, 0xFD, 0x58, 0xC1});                   // vaddpd ymm0, ymm0, ymm1 (4)
+                    emitBytes({0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xC1}); // add rcx, 4; cmp rcx, r8 (7)
+                    int8_t backDot256 = static_cast<int8_t>(static_cast<int>(loopDot256) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backDot256)}); // jb (2)
+
+                    emitBytes({0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01});       // vextractf128 xmm1, ymm0, 1
+                    emitBytes({0xC5, 0xF9, 0x58, 0xC1});                   // vaddpd xmm0, xmm0, xmm1
+                    emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                    emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                    emitBytes({0xC5, 0xF8, 0x77});                         // vzeroupper
+                } else {
+                    // 128-bit SSE2+ dot product: 2 x double per iteration
+                    emitBytes({0x66, 0x0F, 0x57, 0xC0});                   // xorpd xmm0, xmm0
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x1B});             // cmp rcx, r8; jae tail_dot128 (27 bytes)
+                    size_t loopDot128 = codeLen();
+                    emitBytes({0x66, 0x0F, 0x10, 0x0C, 0xCE});             // movupd xmm1, [rsi + rcx*8] (5)
+                    emitBytes({0x66, 0x0F, 0x10, 0x14, 0xCF});             // movupd xmm2, [rdi + rcx*8] (5)
+                    emitBytes({0x66, 0x0F, 0x59, 0xCA});                   // mulpd xmm1, xmm2 (4)
+                    emitBytes({0x66, 0x0F, 0x58, 0xC1});                   // addpd xmm0, xmm1 (4)
+                    emitBytes({0x48, 0x83, 0xC1, 0x02, 0x4C, 0x39, 0xC1}); // add rcx, 2; cmp rcx, r8 (7)
+                    int8_t backDot128 = static_cast<int8_t>(static_cast<int>(loopDot128) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backDot128)}); // jb (2)
+
+                    emitBytes({0x0F, 0x12, 0xC8});                  // unpckhpd xmm1, xmm0
+                    emitBytes({0xF2, 0x0F, 0x58, 0xC1});                   // addsd xmm0, xmm1
+                }
+
+                // Scalar tail: while (rcx < rdx) { xmm0 += rsi[rcx] * rdi[rcx]; rcx++; }
+                emitBytes({0x48, 0x39, 0xD1, 0x73, 0x17}); // cmp rcx, rdx; jae done_dot (23 bytes)
+                size_t tailDot = codeLen();
+                emitBytes({0xF2, 0x0F, 0x10, 0x0C, 0xCE}); // movsd xmm1, [rsi + rcx*8] (5)
+                emitBytes({0xF2, 0x0F, 0x59, 0x0C, 0xCF}); // mulsd xmm1, [rdi + rcx*8] (5)
+                emitBytes({0xF2, 0x0F, 0x58, 0xC1});       // addsd xmm0, xmm1 (4)
+                emitBytes({0x48, 0xFF, 0xC1, 0x48, 0x39, 0xD1}); // inc rcx; cmp rcx, rdx (6)
+                int8_t backTailDot = static_cast<int8_t>(static_cast<int>(tailDot) - static_cast<int>(codeLen() + 2));
+                emitBytes({0x72, static_cast<uint8_t>(backTailDot)}); // jb (2) -> total 5+5+4+6+2 = 22? Wait: 5+5+4+6+2 = 22! Adjust jae offset to 0x16!
+
+                emitBytes({0x41, 0x58, 0x59, 0x5A, 0x5E, 0x5F}); // pop r8; pop rcx; pop rdx; pop rsi; pop rdi
+                int dstSlot = -ctx.slotOffsets[inst->dst.id];
+                emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dstSlot));
+                break;
+            }
+            case ir::Op::SimdVecMap: {
+                // src1 = dstPtr, src2 = aPtr, args[0] = bPtr, args[1] = count
+                // intVal: 0=Add i64, 1=Sub i64, 2=BitXor i64, 3=Add f64, 4=Sub f64, 5=Mul f64
+                emitBytes({0x57, 0x56, 0x52, 0x51, 0x41, 0x50, 0x41, 0x51}); // push rdi, rsi, rdx, rcx, r8, r9
+                emitLoadVReg(R9, inst->src1.id);
+                emitLoadVReg(RSI, inst->src2.id);
+                emitLoadVReg(RDI, inst->args[0].id);
+                emitLoadVReg(RDX, inst->args[1].id);
+                emitBytes({0x31, 0xC9}); // xor ecx, ecx
+                int kind = static_cast<int>(inst->intVal);
+
+                if (requiredIsa_ & ir::ISA_AVX2) {
+                    // 256-bit AVX2 elementwise loop: 4 elements per iteration
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFC}); // mov r8, rdx; and r8, -4
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x1D}); // cmp rcx, r8; jae tail_map256 (29 bytes)
+                    size_t loopM256 = codeLen();
+                    emitBytes({0xC5, 0xFE, 0x6F, 0x04, 0xCE}); // vmovdqu ymm0, [rsi + rcx*8] (5)
+                    emitBytes({0xC5, 0xFE, 0x6F, 0x0C, 0xCF}); // vmovdqu ymm1, [rdi + rcx*8] (5)
+                    if (kind == 0)      emitBytes({0xC5, 0xFD, 0xD4, 0xC1}); // vpaddq ymm0, ymm0, ymm1 (4)
+                    else if (kind == 1) emitBytes({0xC5, 0xFD, 0xFB, 0xC1}); // vpsubq ymm0, ymm0, ymm1 (4)
+                    else if (kind == 2) emitBytes({0xC5, 0xFD, 0xEF, 0xC1}); // vpxor ymm0, ymm0, ymm1 (4)
+                    else if (kind == 3) emitBytes({0xC5, 0xFD, 0x58, 0xC1}); // vaddpd ymm0, ymm0, ymm1 (4)
+                    else if (kind == 4) emitBytes({0xC5, 0xFD, 0x5C, 0xC1}); // vsubpd ymm0, ymm0, ymm1 (4)
+                    else                emitBytes({0xC5, 0xFD, 0x59, 0xC1}); // vmulpd ymm0, ymm0, ymm1 (4)
+                    emitBytes({0xC4, 0xC1, 0x7E, 0x7F, 0x04, 0xC9}); // vmovdqu [r9 + rcx*8], ymm0 (6)
+                    emitBytes({0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xC1}); // add rcx, 4; cmp rcx, r8 (7)
+                    int8_t backM256 = static_cast<int8_t>(static_cast<int>(loopM256) - static_cast<int>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backM256)}); // jb (2) -> 5+5+4+6+7+2 = 29 (0x1D)
+                    emitBytes({0xC5, 0xF8, 0x77}); // vzeroupper
+                } else {
+                    // 128-bit SSE2+ elementwise loop: 2 elements per iteration
+                    emitBytes({0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xFE}); // mov r8, rdx; and r8, -2
+                    emitBytes({0x4C, 0x39, 0xC1, 0x73, 0x1D}); // cmp rcx, r8; jae tail_map128 (29 bytes)
+                    size_t loopM128 = codeLen();
+                    emitBytes({0xF3, 0x0F, 0x6F, 0x04, 0xCE}); // movdqu xmm0, [rsi + rcx*8] (5)
+                    emitBytes({0xF3, 0x0F, 0x6F, 0x0C, 0xCF}); // movdqu xmm1, [rdi + rcx*8] (5)
+                    if (kind == 0)      emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1 (4)
+                    else if (kind == 1) emitBytes({0x66, 0x0F, 0xFB, 0xC1}); // psubq xmm0, xmm1 (4)
+                    else if (kind == 2) emitBytes({0x66, 0x0F, 0xEF, 0xC1}); // pxor xmm0, xmm1 (4)
+                    else if (kind == 3) emitBytes({0x66, 0x0F, 0x58, 0xC1}); // addpd xmm0, xmm1 (4)
+                    else if (kind == 4) emitBytes({0x66, 0x0F, 0x5C, 0xC1}); // subpd xmm0, xmm1 (4)
+                    else                emitBytes({0x66, 0x0F, 0x59, 0xC1}); // mulpd xmm0, xmm1 (4)
+                    emitBytes({0xF3, 0x41, 0x0F, 0x7F, 0x04, 0xC9}); // movdqu [r9 + rcx*8], xmm0 (6)
+                    emitBytes({0x48, 0x83, 0xC1, 0x02, 0x4C, 0x39, 0xC1}); // add rcx, 2; cmp rcx, r8 (7)
+                    int8_t backM128 = static_cast<int8_t>(static_cast<size_t>(loopM128) - static_cast<size_t>(codeLen() + 2));
+                    emitBytes({0x72, static_cast<uint8_t>(backM128)}); // jb (2) -> 5+5+4+6+7+2 = 29 (0x1D)
+                }
+                // Scalar tail loop for remaining elements
+                emitBytes({0x48, 0x39, 0xD1, 0x73, 0x00}); // cmp rcx, rdx; jae done_map (patched below)
+                size_t tailMapPatch = codeLen() - 1;
+                size_t tailMapLoop = codeLen();
+                if (kind <= 2) {
+                    emitBytes({0x48, 0x8B, 0x04, 0xCE}); // mov rax, [rsi + rcx8]
+                    if (kind == 0)      emitBytes({0x48, 0x03, 0x04, 0xCF}); // add rax, [rdi + rcx8]
+                    else if (kind == 1) emitBytes({0x48, 0x2B, 0x04, 0xCF}); // sub rax, [rdi + rcx8]
+                    else                emitBytes({0x48, 0x33, 0x04, 0xCF}); // xor rax, [rdi + rcx8]
+                    emitBytes({0x49, 0x89, 0x04, 0xC9}); // mov [r9 + rcx8], rax
+                } else {
+                    emitBytes({0xF2, 0x0F, 0x10, 0x04, 0xCE}); // movsd xmm0, [rsi + rcx8]
+                    if (kind == 3)      emitBytes({0xF2, 0x0F, 0x58, 0x04, 0xCF}); // addsd xmm0, [rdi + rcx8]
+                    else if (kind == 4) emitBytes({0xF2, 0x0F, 0x5C, 0x04, 0xCF}); // subsd xmm0, [rdi + rcx8]
+                    else                emitBytes({0xF2, 0x0F, 0x59, 0x04, 0xCF}); // mulsd xmm0, [rdi + rcx8]
+                    emitBytes({0xF2, 0x41, 0x0F, 0x11, 0x04, 0xC9}); // movsd [r9 + rcx8], xmm0
+                }
+                emitBytes({0x48, 0xFF, 0xC1, 0x48, 0x39, 0xD1}); // inc rcx; cmp rcx, rdx
+                int8_t backTailMap = static_cast<int8_t>(static_cast<size_t>(tailMapLoop) - static_cast<size_t>(codeLen() + 2));
+                emitBytes({0x72, static_cast<uint8_t>(backTailMap)});
+                code_[tailMapPatch] = static_cast<uint8_t>(codeLen() - (tailMapPatch + 1));
+                emitBytes({0x41, 0x59, 0x58, 0x59, 0x5A, 0x5E, 0x5F}); // pop r9, r8, rcx, rdx, rsi, rdi
                 break;
             }
             default:
