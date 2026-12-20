@@ -117,6 +117,9 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
 
     if (prog.entryFn) {
         entryOffset_ = static_cast<uint32_t>(codeLen());
+        if (requiredIsa_ != 0) {
+            emitCpuIsaGuard();
+        }
         compileFunction(*prog.entryFn);
     }
 
@@ -213,12 +216,20 @@ void CodeGenerator::emitCpuIsaGuard() {
     emitBytes({0x5B}); // pop rbx
 
     if (abi_ == ABI::SysV) {
-        const std::string msg = "fatal: CPU lacks required ISA extensions\n";
+        std::string isaName = "SIMD";
+        if (requiredIsa_ & ir::ISA_AVX512)      isaName = "AVX-512";
+        else if (requiredIsa_ & ir::ISA_AVX2)   isaName = "AVX2";
+        else if (requiredIsa_ & ir::ISA_SSE4_2) isaName = "SSE4.2";
+        else if (requiredIsa_ & ir::ISA_SSE4_1) isaName = "SSE4.1";
+        else if (requiredIsa_ & ir::ISA_SSE3)   isaName = "SSE3";
+        else if (requiredIsa_ & ir::ISA_SSE2)   isaName = "SSE2";
+
+        const std::string msg = "fatal: CPU lacks required ISA extension: " + isaName + "\n";
         int32_t strOff = internString(msg);
         emitBytes({0x48, 0x8D, 0x35});
         size_t pOff = codeLen();
         emitUint32(0);
-        rodataFixups_.push_back({strOff, pOff, codeLen()});
+        rodataFixups_.push_back({strOff + 8, pOff, codeLen()});
         emitBytes({0xBF, 0x02, 0x00, 0x00, 0x00});
         emitBytes({0xBA}); emitUint32(static_cast<uint32_t>(msg.size()));
         emitBytes({0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05});
