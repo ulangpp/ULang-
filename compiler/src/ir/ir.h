@@ -142,7 +142,9 @@ enum class Op {
     AsyncTaskId,
     SimdVecReduce,
     SimdVecDotF64,
-    SimdVecMap
+    SimdVecMap,
+    SimdVecMinMax,
+    SimdVecMapScalar
 };
 
 std::string_view opToString(Op op);

@@ -103,6 +103,8 @@ std::string_view opToString(Op op) {
     case Op::SimdVecReduce: return "simd_vec_reduce";
     case Op::SimdVecDotF64: return "simd_vec_dot_f64";
     case Op::SimdVecMap:    return "simd_vec_map";
+    case Op::SimdVecMinMax:  return "simd_vec_minmax";
+    case Op::SimdVecMapScalar: return "simd_vec_map_scalar";
     case Op::Copy:       return "copy";
     case Op::Add:        return "add";
     case Op::Sub:        return "sub";
@@ -1144,6 +1146,88 @@ void vectorizeReductionLoops(Function& fn) {
                 jmpDone->op = Op::Jmp;
                 jmpDone->target = exitBlk;
                 simdBlk->instructions.push_back(std::move(jmpDone));
+                clearOldLoop();
+                continue;
+            }
+        }
+        
+        // Case 4: Scalar-vector elementwise map: while i < n { dst[i] = a[i] op scalar; i = i + 1 }
+        if (chkBlocks.size() == 2 && loopInsts.size() <= 20) {
+            int loadedVReg = -1;
+            Type loadedType = Type::Void;
+            int aluVReg = -1;
+            int scalarVReg = -1;
+            int mapKind = -1; // 0=Add i64, 1=Sub i64, 2=BitXor i64, 3=Add f64, 4=Sub f64, 5=Mul f64
+            bool hasStore = false;
+            bool hasStep = false;
+            bool validBody = true;
+
+            for (size_t k = 0; k < loopInsts.size(); ++k) {
+                const Instruction* inst = loopInsts[k];
+                if (inst->op == Op::Call || inst->op == Op::CallPtr ||
+                    inst->op == Op::Branch || inst->op == Op::Jmp || inst->op == Op::Ret) {
+                    validBody = false;
+                    break;
+                }
+                if (inst->op == Op::Load && inst->intVal == 0 &&
+                    (inst->dst.type == Type::I64 || inst->dst.type == Type::F64)) {
+                    loadedVReg = inst->dst.id;
+                    loadedType = inst->dst.type;
+                } else if (loadedVReg >= 0 && inst->dst.type == loadedType &&
+                           (inst->src1.id == loadedVReg || inst->src2.id == loadedVReg)) {
+                    int other = (inst->src1.id == loadedVReg) ? inst->src2.id : inst->src1.id;
+                    if (other != idxVReg && other != loadedVReg) {
+                        if (loadedType == Type::I64) {
+                            if (inst->op == Op::Add) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 0; }
+                            else if (inst->op == Op::Sub && inst->src1.id == loadedVReg) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 1; }
+                            else if (inst->op == Op::BitXor) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 2; }
+                        } else if (loadedType == Type::F64) {
+                            if (inst->op == Op::Add) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 3; }
+                            else if (inst->op == Op::Sub && inst->src1.id == loadedVReg) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 4; }
+                            else if (inst->op == Op::Mul) { aluVReg = inst->dst.id; scalarVReg = other; mapKind = 5; }
+                        }
+                    }
+                } else if (inst->op == Op::Store && inst->intVal == 0 && aluVReg >= 0 && inst->src2.id == aluVReg) {
+                    hasStore = true;
+                }
+                if (inst->dst.id == idxVReg) hasStep = true;
+            }
+
+            if (validBody && mapKind >= 0 && scalarVReg >= 0 && hasStore && hasStep) {
+                Block* simdBlk = fn.newBlock("simd_map_scalar");
+                emitMultiBoundsGuard(simdBlk);
+
+                // In `dst[i] = a[i] op scalar`, listVRegs[0] is a, listVRegs[1] is dst
+                VReg aPtr = fn.newVReg(Type::Ptr);
+                auto ldA = std::make_unique<Instruction>();
+                ldA->op = Op::Load; ldA->dst = aPtr; ldA->src1 = VReg{listVRegs[0], Type::Ptr}; ldA->intVal = 0;
+                simdBlk->instructions.push_back(std::move(ldA));
+
+                VReg dstPtr = fn.newVReg(Type::Ptr);
+                auto ldDst = std::make_unique<Instruction>();
+                ldDst->op = Op::Load; ldDst->dst = dstPtr; ldDst->src1 = VReg{listVRegs[1], Type::Ptr}; ldDst->intVal = 0;
+                simdBlk->instructions.push_back(std::move(ldDst));
+
+                auto msInst = std::make_unique<Instruction>();
+                msInst->op = Op::SimdVecMapScalar;
+                msInst->src1 = dstPtr;
+                msInst->src2 = aPtr;
+                msInst->args.push_back(VReg{scalarVReg, loadedType});
+                msInst->args.push_back(VReg{boundVReg, Type::I64});
+                msInst->intVal = mapKind;
+                simdBlk->instructions.push_back(std::move(msInst));
+
+                auto setFinalIdx = std::make_unique<Instruction>();
+                setFinalIdx->op = Op::Copy;
+                setFinalIdx->dst = VReg{idxVReg, Type::I64};
+                setFinalIdx->src1 = VReg{boundVReg, Type::I64};
+                simdBlk->instructions.push_back(std::move(setFinalIdx));
+
+                auto jmpDone = std::make_unique<Instruction>();
+                jmpDone->op = Op::Jmp;
+                jmpDone->target = exitBlk;
+                simdBlk->instructions.push_back(std::move(jmpDone));
+
                 clearOldLoop();
                 continue;
             }

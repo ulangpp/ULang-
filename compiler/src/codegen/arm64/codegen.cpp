@@ -3,7 +3,6 @@
 
 #include "codegen/arm64/codegen.h"
 #include <cstring>
-#include <stdexcept>
 
 namespace ulang::codegen::arm64 {
 
