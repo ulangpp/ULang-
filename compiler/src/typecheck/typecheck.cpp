@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "typecheck/typecheck.h"
+#include "ast/ast.h"
 #include "dunder/dunder.h"
 #include "mod/mod.h"
 
@@ -11,37 +12,39 @@ namespace {
 
 token::Token tokenOf(const ast::Node* n) {
     if (!n) return {};
-    if (auto* p = dynamic_cast<const ast::Identifier*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::IntegerLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::FloatLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::StringLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::BooleanLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::NullLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ListLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::MapLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::PrefixExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::InfixExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::CallExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::IndexExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::DotExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::AssignExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::StreamExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::PipeExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::RangeLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::StructInstantiation*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ErrExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::LambdaExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::AwaitExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::TimeoutExpression*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ConsoleLiteral*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::BreakStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ContinueStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ReturnStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ThrowStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::MatchStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ForStatement*>(n)) return p->token;
-    if (auto* p = dynamic_cast<const ast::ForEachStatement*>(n)) return p->token;
-    return token::Token{token::IDENT, n->tokenLiteral(), 1, 1};
+    switch (n->kind) {
+    case ast::NodeKind::Identifier:          return static_cast<const ast::Identifier*>(n)->token;
+    case ast::NodeKind::IntegerLiteral:      return static_cast<const ast::IntegerLiteral*>(n)->token;
+    case ast::NodeKind::FloatLiteral:        return static_cast<const ast::FloatLiteral*>(n)->token;
+    case ast::NodeKind::StringLiteral:       return static_cast<const ast::StringLiteral*>(n)->token;
+    case ast::NodeKind::BooleanLiteral:      return static_cast<const ast::BooleanLiteral*>(n)->token;
+    case ast::NodeKind::NullLiteral:         return static_cast<const ast::NullLiteral*>(n)->token;
+    case ast::NodeKind::ListLiteral:         return static_cast<const ast::ListLiteral*>(n)->token;
+    case ast::NodeKind::MapLiteral:          return static_cast<const ast::MapLiteral*>(n)->token;
+    case ast::NodeKind::PrefixExpression:    return static_cast<const ast::PrefixExpression*>(n)->token;
+    case ast::NodeKind::InfixExpression:     return static_cast<const ast::InfixExpression*>(n)->token;
+    case ast::NodeKind::CallExpression:      return static_cast<const ast::CallExpression*>(n)->token;
+    case ast::NodeKind::IndexExpression:     return static_cast<const ast::IndexExpression*>(n)->token;
+    case ast::NodeKind::DotExpression:       return static_cast<const ast::DotExpression*>(n)->token;
+    case ast::NodeKind::AssignExpression:    return static_cast<const ast::AssignExpression*>(n)->token;
+    case ast::NodeKind::StreamExpression:    return static_cast<const ast::StreamExpression*>(n)->token;
+    case ast::NodeKind::PipeExpression:      return static_cast<const ast::PipeExpression*>(n)->token;
+    case ast::NodeKind::RangeLiteral:        return static_cast<const ast::RangeLiteral*>(n)->token;
+    case ast::NodeKind::StructInstantiation: return static_cast<const ast::StructInstantiation*>(n)->token;
+    case ast::NodeKind::ErrExpression:       return static_cast<const ast::ErrExpression*>(n)->token;
+    case ast::NodeKind::LambdaExpression:    return static_cast<const ast::LambdaExpression*>(n)->token;
+    case ast::NodeKind::AwaitExpression:     return static_cast<const ast::AwaitExpression*>(n)->token;
+    case ast::NodeKind::TimeoutExpression:   return static_cast<const ast::TimeoutExpression*>(n)->token;
+    case ast::NodeKind::ConsoleLiteral:      return static_cast<const ast::ConsoleLiteral*>(n)->token;
+    case ast::NodeKind::BreakStatement:      return static_cast<const ast::BreakStatement*>(n)->token;
+    case ast::NodeKind::ContinueStatement:   return static_cast<const ast::ContinueStatement*>(n)->token;
+    case ast::NodeKind::ReturnStatement:     return static_cast<const ast::ReturnStatement*>(n)->token;
+    case ast::NodeKind::ThrowStatement:      return static_cast<const ast::ThrowStatement*>(n)->token;
+    case ast::NodeKind::MatchStatement:      return static_cast<const ast::MatchStatement*>(n)->token;
+    case ast::NodeKind::ForStatement:        return static_cast<const ast::ForStatement*>(n)->token;
+    case ast::NodeKind::ForEachStatement:    return static_cast<const ast::ForEachStatement*>(n)->token;
+    default:                                 return token::Token{token::IDENT, n->tokenLiteral(), 1, 1};
+    }
 }
 
 bool isEscapeHatch(const TypePtr& t) {
@@ -291,10 +294,12 @@ void collectNullChecks(const ast::ExpressionPtr& cond,
 
 std::pair<std::shared_ptr<Symbol>, TypePtr> Scope::lookup(const std::string& name) {
     for (Scope* sc = this; sc != nullptr; sc = sc->outer_.get()) {
-        auto itNarrow = sc->narrowed.find(name);
-        if (itNarrow != sc->narrowed.end()) {
-            auto sym = sc->lookupLocalChain(name);
-            if (sym) return {sym, itNarrow->second};
+        if (sc->narrowed) {
+            auto itNarrow = sc->narrowed->find(name);
+            if (itNarrow != sc->narrowed->end()) {
+                auto sym = sc->lookupLocalChain(name);
+                if (sym) return {sym, itNarrow->second};
+            }
         }
         auto itSym = sc->syms.find(name);
         if (itSym != sc->syms.end()) {
@@ -314,7 +319,7 @@ std::shared_ptr<Symbol> Scope::lookupLocalChain(const std::string& name) {
 
 void Scope::clearNarrow(const std::string& name) {
     for (Scope* sc = this; sc != nullptr; sc = sc->outer_.get()) {
-        sc->narrowed.erase(name);
+        if (sc->narrowed) sc->narrowed->erase(name);
         if (sc->syms.find(name) != sc->syms.end()) return;
     }
 }
@@ -676,6 +681,10 @@ TypePtr Checker::funcSig(const std::shared_ptr<ast::FuncDeclaration>& fn, const 
 }
 
 std::vector<std::shared_ptr<diag::SyntaxError>> Checker::check(const std::shared_ptr<ast::Program>& program) {
+    if (program) {
+        types_.reserve(program->statements.size() * 8 + 256);
+        global_->syms.reserve(program->statements.size() + 128);
+    }
     initGlobal();
     hoist(program->statements, global_);
     stmts(program->statements, global_);
@@ -706,11 +715,17 @@ void Checker::condition(const ast::ExpressionPtr& cond, const std::shared_ptr<Sc
 
 void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc) {
     if (!s) return;
-    if (auto vd = std::dynamic_pointer_cast<ast::VarDeclaration>(s)) {
-        varDecl(vd, sc);
-    } else if (auto es = std::dynamic_pointer_cast<ast::ExpressionStatement>(s)) {
-        expr(es->expression, sc);
-    } else if (auto ifStmt = std::dynamic_pointer_cast<ast::IfStatement>(s)) {
+    switch (s->kind) {
+    case ast::NodeKind::VarDeclaration:
+        varDecl(std::static_pointer_cast<ast::VarDeclaration>(s), sc);
+        break;
+
+    case ast::NodeKind::ExpressionStatement:
+        expr(static_cast<const ast::ExpressionStatement*>(s.get())->expression, sc);
+        break;
+
+    case ast::NodeKind::IfStatement: {
+        auto ifStmt = std::static_pointer_cast<ast::IfStatement>(s);
         condition(ifStmt->condition, sc);
         auto thenScope = std::make_shared<Scope>(sc);
         auto elseScope = std::make_shared<Scope>(sc);
@@ -719,11 +734,13 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         collectNullChecks(ifStmt->condition, nonNullVars, nullVars);
         for (const auto& name : nonNullVars) {
             auto [sym, curT] = sc->lookup(name);
-            if (sym && curT) thenScope->narrowed[name] = stripNullType(curT);
+            if (!thenScope->narrowed) thenScope->narrowed = std::make_unique<std::unordered_map<std::string, TypePtr>>();
+            (*thenScope->narrowed)[name] = stripNullType(curT);
         }
         for (const auto& name : nullVars) {
             auto [sym, curT] = sc->lookup(name);
-            if (sym && curT) elseScope->narrowed[name] = stripNullType(curT);
+            if (!elseScope->narrowed) elseScope->narrowed = std::make_unique<std::unordered_map<std::string, TypePtr>>();
+            (*elseScope->narrowed)[name] = stripNullType(curT);
         }
 
         block(ifStmt->consequence, thenScope);
@@ -735,30 +752,43 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 collectNullChecks(alt->condition, altNonNull, altNull);
                 for (const auto& name : altNonNull) {
                     auto [sym, curT] = sc->lookup(name);
-                    if (sym && curT) altScope->narrowed[name] = stripNullType(curT);
+                    if (!altScope->narrowed) altScope->narrowed = std::make_unique<std::unordered_map<std::string, TypePtr>>();
+                    (*altScope->narrowed)[name] = stripNullType(curT);
                 }
                 block(alt->body, altScope);
             }
         }
         if (ifStmt->elseBlock) block(ifStmt->elseBlock, elseScope);
 
-        // If `if x == null { return / throw }` always exits, x is non-null for the rest of the enclosing scope
         if (!ifStmt->elseBlock && ifStmt->alternatives.empty() && blockReturnsGuaranteed(ifStmt->consequence)) {
             for (const auto& name : nullVars) {
                 auto [sym, curT] = sc->lookup(name);
-                if (sym && curT) sc->narrowed[name] = stripNullType(curT);
+                if (!sc->narrowed) sc->narrowed = std::make_unique<std::unordered_map<std::string, TypePtr>>();
+                (*sc->narrowed)[name] = stripNullType(curT);
             }
         }
-    } else if (auto wh = std::dynamic_pointer_cast<ast::WhileStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::WhileStatement: {
+        auto wh = std::static_pointer_cast<ast::WhileStatement>(s);
         condition(wh->condition, sc);
         loop_++;
         block(wh->body, sc);
         loop_--;
-    } else if (auto lp = std::dynamic_pointer_cast<ast::LoopStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::LoopStatement: {
+        auto lp = std::static_pointer_cast<ast::LoopStatement>(s);
         loop_++;
         block(lp->body, sc);
         loop_--;
-    } else if (auto fs = std::dynamic_pointer_cast<ast::ForStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ForStatement: {
+        auto fs = std::static_pointer_cast<ast::ForStatement>(s);
         auto iterT = expr(fs->iterable, sc);
         auto inner = std::make_shared<Scope>(sc);
         TypePtr elemT = getAny();
@@ -782,7 +812,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         loop_++;
         block(fs->body, inner);
         loop_--;
-    } else if (auto fe = std::dynamic_pointer_cast<ast::ForEachStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ForEachStatement: {
+        auto fe = std::static_pointer_cast<ast::ForEachStatement>(s);
         auto iterT = expr(fe->iterable, sc);
         auto inner = std::make_shared<Scope>(sc);
         TypePtr elemT = getAny();
@@ -806,15 +840,27 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         loop_++;
         block(fe->body, inner);
         loop_--;
-    } else if (auto br = std::dynamic_pointer_cast<ast::BreakStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::BreakStatement: {
+        auto br = std::static_pointer_cast<ast::BreakStatement>(s);
         if (loop_ <= 0) {
             addError(br->token, "'break' used outside of a loop", "move 'break' inside a loop");
         }
-    } else if (auto ct = std::dynamic_pointer_cast<ast::ContinueStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ContinueStatement: {
+        auto ct = std::static_pointer_cast<ast::ContinueStatement>(s);
         if (loop_ <= 0) {
             addError(ct->token, "'continue' used outside of a loop", "move 'continue' inside a loop");
         }
-    } else if (auto ms = std::dynamic_pointer_cast<ast::MatchStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::MatchStatement: {
+        auto ms = std::static_pointer_cast<ast::MatchStatement>(s);
         auto subjT = expr(ms->subject, sc);
         for (const auto& c : ms->cases) {
             if (!c) continue;
@@ -833,11 +879,23 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             if (c->body) block(c->body, sc);
         }
         if (ms->defaultCase) block(ms->defaultCase, sc);
-    } else if (auto as = std::dynamic_pointer_cast<ast::AssertStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::AssertStatement: {
+        auto as = std::static_pointer_cast<ast::AssertStatement>(s);
         condition(as->condition, sc);
-    } else if (auto df = std::dynamic_pointer_cast<ast::DeferStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::DeferStatement: {
+        auto df = std::static_pointer_cast<ast::DeferStatement>(s);
         if (df->expression) expr(df->expression, sc);
-    } else if (auto th = std::dynamic_pointer_cast<ast::ThrowStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ThrowStatement: {
+        auto th = std::static_pointer_cast<ast::ThrowStatement>(s);
         if (!th->value) {
             addError(th->token, "'throw' requires a value", "provide an error or value to throw");
         } else {
@@ -846,7 +904,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 addError(th->token, "cannot throw void expression", "throw a non-void value");
             }
         }
-    } else if (auto tr = std::dynamic_pointer_cast<ast::TryStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::TryStatement: {
+        auto tr = std::static_pointer_cast<ast::TryStatement>(s);
         if (tr->tryBody) {
             auto inner = std::make_shared<Scope>(sc);
             block(tr->tryBody, inner);
@@ -879,7 +941,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             block(tr->catchBody, inner);
         }
         if (tr->finallyBody) block(tr->finallyBody, sc);
-    } else if (auto ret = std::dynamic_pointer_cast<ast::ReturnStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ReturnStatement: {
+        auto ret = std::static_pointer_cast<ast::ReturnStatement>(s);
         if (!fn_) {
             if (ret->value) expr(ret->value, sc);
             addError(ret->token, "'return' outside of a function", "move 'return' inside a function body");
@@ -894,7 +960,7 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 addError(ret->token, "missing return value in function returning " + fn_->ret->toString(),
                          "return a value of type " + fn_->ret->toString());
             }
-                } else if (auto retRef = std::dynamic_pointer_cast<RefType>(fn_->ret)) {
+        } else if (auto retRef = std::dynamic_pointer_cast<RefType>(fn_->ret)) {
             TypePtr valT = expr(ret->value, sc);
             std::string lvalErr, lifeErr;
             if (!isMutableLvalueExpr(ret->value, sc, this, lvalErr)) {
@@ -912,7 +978,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                          "change the return value or the function return type");
             }
         }
-    } else if (auto useStmt = std::dynamic_pointer_cast<ast::UseStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::UseStatement: {
+        auto useStmt = std::static_pointer_cast<ast::UseStatement>(s);
         std::string modPath = useStmt->path;
         if (modPath.front() == '"' && modPath.back() == '"' && modPath.size() >= 2) {
             modPath = modPath.substr(1, modPath.size() - 2);
@@ -939,8 +1009,6 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
             sc->syms[bindAs] = sym;
         }
 
-        // Selective import: `use std.string (trim, split)` / `#include <...>`
-        // with a symbol list brings the named members into the current scope.
         if (!useStmt->symbols.empty()) {
             auto itMod = sc->syms.find(bindAs);
             auto modT = itMod != sc->syms.end() && itMod->second
@@ -974,7 +1042,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 sc->syms[memberName] = sym;
             }
         }
-    } else if (auto sd = std::dynamic_pointer_cast<ast::StructDeclaration>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::StructDeclaration: {
+        auto sd = std::static_pointer_cast<ast::StructDeclaration>(s);
         auto st = structs_[sd->name];
         for (size_t i = 0; i < sd->fields.size(); ++i) {
             const auto& f = sd->fields[i];
@@ -987,7 +1059,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 }
             }
         }
-    } else if (auto cd = std::dynamic_pointer_cast<ast::ClassDeclaration>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ClassDeclaration: {
+        auto cd = std::static_pointer_cast<ast::ClassDeclaration>(s);
         auto ct = structs_[cd->name];
         for (size_t i = 0; i < cd->fields.size(); ++i) {
             const auto& f = cd->fields[i];
@@ -1005,7 +1081,11 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 funcBody(m->func, sc, ct);
             }
         }
-    } else if (auto ed = std::dynamic_pointer_cast<ast::EnumDeclaration>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::EnumDeclaration: {
+        auto ed = std::static_pointer_cast<ast::EnumDeclaration>(s);
         for (const auto& v : ed->variants) {
             if (v && v->value) {
                 auto vt = expr(v->value, sc);
@@ -1015,23 +1095,55 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
                 }
             }
         }
-    } else if (auto fn = std::dynamic_pointer_cast<ast::FuncDeclaration>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::FuncDeclaration: {
+        auto fn = std::static_pointer_cast<ast::FuncDeclaration>(s);
         funcBody(fn, sc, nullptr);
-    } else if (auto bs = std::dynamic_pointer_cast<ast::BlockStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::BlockStatement: {
+        auto bs = std::static_pointer_cast<ast::BlockStatement>(s);
         block(bs, sc);
-    } else if (auto ts = std::dynamic_pointer_cast<ast::ThreadsStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::ThreadsStatement: {
+        auto ts = std::static_pointer_cast<ast::ThreadsStatement>(s);
         if (ts->body) block(ts->body, sc);
-    } else if (auto ws = std::dynamic_pointer_cast<ast::WatchStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::WatchStatement: {
+        auto ws = std::static_pointer_cast<ast::WatchStatement>(s);
         if (ws->target) expr(ws->target, sc);
         if (ws->handler) block(ws->handler, sc);
-    } else if (auto testS = std::dynamic_pointer_cast<ast::TestStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::TestStatement: {
+        auto testS = std::static_pointer_cast<ast::TestStatement>(s);
         if (testS->body) block(testS->body, sc);
-    } else if (auto mockS = std::dynamic_pointer_cast<ast::MockStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::MockStatement: {
+        auto mockS = std::static_pointer_cast<ast::MockStatement>(s);
         if (mockS->target) expr(mockS->target, sc);
         if (mockS->body) block(mockS->body, sc);
-    } else if (auto ba = std::dynamic_pointer_cast<ast::BaStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::BaStatement: {
+        auto ba = std::static_pointer_cast<ast::BaStatement>(s);
         if (ba->body) block(ba->body, sc);
-    } else if (auto baf = std::dynamic_pointer_cast<ast::BaForStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::BaForStatement: {
+        auto baf = std::static_pointer_cast<ast::BaForStatement>(s);
         if (baf->iterable) expr(baf->iterable, sc);
         auto inner = std::make_shared<Scope>(sc);
         auto sym = std::make_shared<Symbol>();
@@ -1042,9 +1154,18 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         loop_++;
         if (baf->body) block(baf->body, inner);
         loop_--;
-    } else if (auto tx = std::dynamic_pointer_cast<ast::TxStatement>(s)) {
+        break;
+    }
+
+    case ast::NodeKind::TxStatement: {
+        auto tx = std::static_pointer_cast<ast::TxStatement>(s);
         if (tx->body) block(tx->body, sc);
         if (tx->rollback) block(tx->rollback, sc);
+        break;
+    }
+
+    default:
+        break;
     }
 }
 
@@ -1257,18 +1378,28 @@ TypePtr Checker::expr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>&
 }
 
 TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc) {
-    if (auto id = std::dynamic_pointer_cast<ast::Identifier>(e)) {
-        return evalIdentifier(id, sc);
-    }
-    if (auto il = std::dynamic_pointer_cast<ast::IntegerLiteral>(e)) {
-        return il->unsignedOverflow ? getU64() : getInt();
-    }
-    if (std::dynamic_pointer_cast<ast::FloatLiteral>(e)) return getFloat();
-    if (std::dynamic_pointer_cast<ast::StringLiteral>(e)) return getString();
-    if (std::dynamic_pointer_cast<ast::BooleanLiteral>(e)) return getBool();
-    if (std::dynamic_pointer_cast<ast::NullLiteral>(e)) return getNull();
+    switch (e->kind) {
+    case ast::NodeKind::Identifier:
+        return evalIdentifier(std::static_pointer_cast<ast::Identifier>(e), sc);
 
-    if (auto pre = std::dynamic_pointer_cast<ast::PrefixExpression>(e)) {
+    case ast::NodeKind::IntegerLiteral:
+        return static_cast<const ast::IntegerLiteral*>(e.get())->unsignedOverflow
+                   ? getU64() : getInt();
+
+    case ast::NodeKind::FloatLiteral:
+        return getFloat();
+
+    case ast::NodeKind::StringLiteral:
+        return getString();
+
+    case ast::NodeKind::BooleanLiteral:
+        return getBool();
+
+    case ast::NodeKind::NullLiteral:
+        return getNull();
+
+    case ast::NodeKind::PrefixExpression: {
+        auto pre = std::static_pointer_cast<ast::PrefixExpression>(e);
         auto rightT = expr(pre->right, sc);
         if (pre->op == "not" || pre->op == "!") {
             if (rightT != getBool() && !isEscapeHatch(rightT)) {
@@ -1301,37 +1432,38 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         return rightT;
     }
 
-    if (auto list = std::dynamic_pointer_cast<ast::ListLiteral>(e)) {
-        return evalListLiteral(list, sc);
-    }
-    if (auto map = std::dynamic_pointer_cast<ast::MapLiteral>(e)) {
-        return evalMapLiteral(map, sc);
-    }
-    if (auto in = std::dynamic_pointer_cast<ast::InfixExpression>(e)) {
-        return evalInfix(in, sc);
-    }
-    if (auto as = std::dynamic_pointer_cast<ast::AssignExpression>(e)) {
-        return evalAssign(as, sc);
-    }
-    if (auto idx = std::dynamic_pointer_cast<ast::IndexExpression>(e)) {
-        return evalIndex(idx, sc);
-    }
-    if (auto dot = std::dynamic_pointer_cast<ast::DotExpression>(e)) {
-        return evalDot(dot, sc);
-    }
-    if (auto call = std::dynamic_pointer_cast<ast::CallExpression>(e)) {
-        return evalCall(call, sc);
-    }
-    if (auto pipe = std::dynamic_pointer_cast<ast::PipeExpression>(e)) {
-        return evalPipe(pipe, sc);
-    }
-    if (auto lam = std::dynamic_pointer_cast<ast::LambdaExpression>(e)) {
-        return evalLambda(lam, sc);
-    }
-    if (auto si = std::dynamic_pointer_cast<ast::StructInstantiation>(e)) {
-        return evalStructInstantiation(si, sc);
-    }
-    if (auto aw = std::dynamic_pointer_cast<ast::AwaitExpression>(e)) {
+    case ast::NodeKind::ListLiteral:
+        return evalListLiteral(std::static_pointer_cast<ast::ListLiteral>(e), sc);
+
+    case ast::NodeKind::MapLiteral:
+        return evalMapLiteral(std::static_pointer_cast<ast::MapLiteral>(e), sc);
+
+    case ast::NodeKind::InfixExpression:
+        return evalInfix(std::static_pointer_cast<ast::InfixExpression>(e), sc);
+
+    case ast::NodeKind::AssignExpression:
+        return evalAssign(std::static_pointer_cast<ast::AssignExpression>(e), sc);
+
+    case ast::NodeKind::IndexExpression:
+        return evalIndex(std::static_pointer_cast<ast::IndexExpression>(e), sc);
+
+    case ast::NodeKind::DotExpression:
+        return evalDot(std::static_pointer_cast<ast::DotExpression>(e), sc);
+
+    case ast::NodeKind::CallExpression:
+        return evalCall(std::static_pointer_cast<ast::CallExpression>(e), sc);
+
+    case ast::NodeKind::PipeExpression:
+        return evalPipe(std::static_pointer_cast<ast::PipeExpression>(e), sc);
+
+    case ast::NodeKind::LambdaExpression:
+        return evalLambda(std::static_pointer_cast<ast::LambdaExpression>(e), sc);
+
+    case ast::NodeKind::StructInstantiation:
+        return evalStructInstantiation(std::static_pointer_cast<ast::StructInstantiation>(e), sc);
+
+    case ast::NodeKind::AwaitExpression: {
+        auto aw = std::static_pointer_cast<ast::AwaitExpression>(e);
         if (!inAsyncFunc_ && fn_ != nullptr) {
             addError(aw->token, "await can only be used inside async functions or at top level",
                      "mark the function as 'async'");
@@ -1353,7 +1485,9 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
                  "await an async function call or Future");
         return innerT;
     }
-    if (auto to = std::dynamic_pointer_cast<ast::TimeoutExpression>(e)) {
+
+    case ast::NodeKind::TimeoutExpression: {
+        auto to = std::static_pointer_cast<ast::TimeoutExpression>(e);
         if (to->duration) {
             auto dt = expr(to->duration, sc);
             if (!isNumeric(dt) && !isEscapeHatch(dt)) {
@@ -1363,11 +1497,15 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         }
         return to->expression ? expr(to->expression, sc) : getJSON();
     }
-    if (auto cl = std::dynamic_pointer_cast<ast::ConsoleLiteral>(e)) {
+
+    case ast::NodeKind::ConsoleLiteral: {
+        auto cl = std::static_pointer_cast<ast::ConsoleLiteral>(e);
         if (cl->prompt) expr(cl->prompt, sc);
         return getString();
     }
-    if (auto errExp = std::dynamic_pointer_cast<ast::ErrExpression>(e)) {
+
+    case ast::NodeKind::ErrExpression: {
+        auto errExp = std::static_pointer_cast<ast::ErrExpression>(e);
         if (errExp->message) {
             auto mt = expr(errExp->message, sc);
             if (mt != getString() && !isEscapeHatch(mt)) {
@@ -1384,7 +1522,9 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         }
         return getNever();
     }
-    if (auto range = std::dynamic_pointer_cast<ast::RangeLiteral>(e)) {
+
+    case ast::NodeKind::RangeLiteral: {
+        auto range = std::static_pointer_cast<ast::RangeLiteral>(e);
         if (range->start) {
             auto st = expr(range->start, sc);
             if (st != getInt() && !isEscapeHatch(st)) {
@@ -1401,7 +1541,9 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         }
         return std::make_shared<ListType>(getInt());
     }
-    if (auto stream = std::dynamic_pointer_cast<ast::StreamExpression>(e)) {
+
+    case ast::NodeKind::StreamExpression: {
+        auto stream = std::static_pointer_cast<ast::StreamExpression>(e);
         auto srcT = expr(stream->source, sc);
         if (stream->op == "?>>>") {
             if (stream->target) {
@@ -1412,8 +1554,11 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
         if (stream->target) expr(stream->target, sc);
         return srcT;
     }
-    addError(tokenOf(e.get()), "unsupported expression in typechecker", "report compiler bug");
-    return getInvalid();
+
+    default:
+        addError(tokenOf(e.get()), "unsupported expression in typechecker", "report compiler bug");
+        return getInvalid();
+    }
 }
 
 TypePtr Checker::evalIdentifier(const std::shared_ptr<ast::Identifier>& id, const std::shared_ptr<Scope>& sc) {
@@ -1498,7 +1643,8 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         auto rhsScope = std::make_shared<Scope>(sc);
         for (const auto& name : nonNullVars) {
             auto [sym, curT] = sc->lookup(name);
-            if (sym && curT) rhsScope->narrowed[name] = stripNullType(curT);
+            if (!rhsScope->narrowed) rhsScope->narrowed = std::make_unique<std::unordered_map<std::string, TypePtr>>();
+            (*rhsScope->narrowed)[name] = stripNullType(curT);
         }
 
         auto rt = expr(in->right, rhsScope);

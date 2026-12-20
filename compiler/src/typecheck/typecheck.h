@@ -46,7 +46,7 @@ public:
     std::vector<std::string> names() const;
 
     std::unordered_map<std::string, std::shared_ptr<Symbol>> syms;
-    std::unordered_map<std::string, TypePtr> narrowed;
+    std::unique_ptr<std::unordered_map<std::string, TypePtr>> narrowed;
     std::shared_ptr<Scope> outer_;
 };
 

@@ -14,23 +14,95 @@
 
 namespace ulang::ast {
 
+enum class NodeKind : std::uint8_t {
+    Unknown = 0,
+    // Statements
+    Program,
+    VarDeclaration,
+    FuncDeclaration,
+    FuncParam,
+    StructDeclaration,
+    ClassDeclaration,
+    MethodDeclaration,
+    StructField,
+    IfStatement,
+    ElifClause,
+    WhileStatement,
+    ForStatement,
+    ForEachStatement,
+    LoopStatement,
+    BlockStatement,
+    ReturnStatement,
+    BreakStatement,
+    ContinueStatement,
+    ExpressionStatement,
+    UseStatement,
+    WatchStatement,
+    TestStatement,
+    MockStatement,
+    BaStatement,
+    BaForStatement,
+    ThreadsStatement,
+    TxStatement,
+    WaitStatement,
+    AssertStatement,
+    DeferStatement,
+    ThrowStatement,
+    TryStatement,
+    Decorator,
+    MatchStatement,
+    MatchCase,
+    // Expressions
+    Identifier,
+    IntegerLiteral,
+    FloatLiteral,
+    StringLiteral,
+    BooleanLiteral,
+    NullLiteral,
+    ListLiteral,
+    MapPair,
+    MapLiteral,
+    PrefixExpression,
+    InfixExpression,
+    CallExpression,
+    IndexExpression,
+    DotExpression,
+    AssignExpression,
+    StreamExpression,
+    PipeExpression,
+    TimeoutExpression,
+    ConsoleLiteral,
+    LambdaExpression,
+    TypeAnnotation,
+    ErrExpression,
+    RangeLiteral,
+    StructInstantiation,
+    EnumVariant,
+    EnumDeclaration,
+    MethodSignature,
+    InterfaceDeclaration,
+    AwaitExpression
+};
+
 // Base interface for all AST nodes
 class Node {
 public:
+    NodeKind kind = NodeKind::Unknown;
+    explicit Node(NodeKind k = NodeKind::Unknown) : kind(k) {}
     virtual ~Node() = default;
     virtual std::string tokenLiteral() const = 0;
     virtual std::string toString() const = 0;
 };
 
-// Base interface for statement nodes
 class Statement : public Node {
 public:
+    explicit Statement(NodeKind k = NodeKind::Unknown) : Node(k) {}
     virtual void statementNode() = 0;
 };
 
-// Base interface for expression nodes
 class Expression : public Node {
 public:
+    explicit Expression(NodeKind k = NodeKind::Unknown) : Node(k) {}
     virtual void expressionNode() = 0;
 };
 
@@ -104,6 +176,7 @@ class AwaitExpression;
 // TypeAnnotation represents an explicit type annotation, which may be a union.
 class TypeAnnotation : public Expression {
 public:
+    TypeAnnotation() : Expression(NodeKind::TypeAnnotation) {}
     token::Token token;
     std::vector<std::string> types;
 
@@ -115,6 +188,7 @@ public:
 // Decorator represents an annotation (@name or @name(arg))
 class Decorator : public Statement {
 public:
+    Decorator() : Statement(NodeKind::Decorator) {}
     token::Token token;
     std::string name;
     ExpressionPtr arg;
@@ -130,6 +204,7 @@ public:
 // and any string_pool views remain valid for the lifetime of the Program.
 class Program : public Statement {
 public:
+    Program() : Statement(NodeKind::Program) {}
     token::Token token;
     std::vector<StatementPtr> statements;
 
@@ -149,6 +224,7 @@ public:
 // Identifier represents a named identifier.
 class Identifier : public Expression {
 public:
+    Identifier() : Expression(NodeKind::Identifier) {}
     token::Token token;
     std::string value;
 
@@ -160,6 +236,7 @@ public:
 // VarDeclaration represents a variable declaration and optional assignment.
 class VarDeclaration : public Statement {
 public:
+    VarDeclaration() : Statement(NodeKind::VarDeclaration) {}
     token::Token token;
     std::vector<std::shared_ptr<Decorator>> decorators;
     std::shared_ptr<Identifier> name;
@@ -177,6 +254,7 @@ public:
 // FuncParam represents a parameter in a function declaration.
 class FuncParam : public Statement {
 public:
+    FuncParam() : Statement(NodeKind::FuncParam) {}
     token::Token token;
     std::string name;
     std::shared_ptr<TypeAnnotation> typeAnnotation;
@@ -190,6 +268,7 @@ public:
 // BlockStatement represents a block of statements enclosed in braces or indentation.
 class BlockStatement : public Statement {
 public:
+    BlockStatement() : Statement(NodeKind::BlockStatement) {}
     token::Token token;
     std::vector<StatementPtr> statements;
 
@@ -201,6 +280,7 @@ public:
 // FuncDeclaration represents a named function declaration.
 class FuncDeclaration : public Statement {
 public:
+    FuncDeclaration() : Statement(NodeKind::FuncDeclaration) {}
     token::Token token;
     std::vector<std::shared_ptr<Decorator>> decorators;
     bool isPublic = false;
@@ -227,6 +307,7 @@ public:
 // StructField represents a field inside a struct or class declaration.
 class StructField : public Statement {
 public:
+    StructField() : Statement(NodeKind::StructField) {}
     token::Token token;
     std::string name;
     std::shared_ptr<TypeAnnotation> typeAnnotation;
@@ -242,6 +323,7 @@ public:
 // StructDeclaration represents a struct type declaration.
 class StructDeclaration : public Statement {
 public:
+    StructDeclaration() : Statement(NodeKind::StructDeclaration) {}
     token::Token token;
     std::vector<std::shared_ptr<Decorator>> decorators;
     bool isPublic = false;
@@ -256,6 +338,7 @@ public:
 // MethodDeclaration represents a method definition inside a class.
 class MethodDeclaration : public Node {
 public:
+    MethodDeclaration() : Node(NodeKind::MethodDeclaration) {}
     token::Token token;
     std::string visibility;
     std::shared_ptr<FuncDeclaration> func;
@@ -268,6 +351,7 @@ public:
 // ClassDeclaration represents an object-oriented class declaration.
 class ClassDeclaration : public Statement {
 public:
+    ClassDeclaration() : Statement(NodeKind::ClassDeclaration) {}
     token::Token token;
     std::vector<std::shared_ptr<Decorator>> decorators;
     bool isPublic = false;
@@ -286,6 +370,7 @@ public:
 // ElifClause represents an elif branch in an if-statement.
 class ElifClause : public Statement {
 public:
+    ElifClause() : Statement(NodeKind::ElifClause) {}
     token::Token token;
     ExpressionPtr condition;
     std::shared_ptr<BlockStatement> body;
@@ -298,6 +383,7 @@ public:
 // IfStatement represents a conditional branching statement.
 class IfStatement : public Statement {
 public:
+    IfStatement() : Statement(NodeKind::IfStatement) {}
     token::Token token;
     ExpressionPtr condition;
     std::shared_ptr<BlockStatement> consequence;
@@ -312,6 +398,7 @@ public:
 // WhileStatement represents a condition-driven while loop.
 class WhileStatement : public Statement {
 public:
+    WhileStatement() : Statement(NodeKind::WhileStatement) {}
     token::Token token;
     ExpressionPtr condition;
     std::shared_ptr<BlockStatement> body;
@@ -324,6 +411,7 @@ public:
 // ForStatement represents a loop iterating over a range or collection.
 class ForStatement : public Statement {
 public:
+    ForStatement() : Statement(NodeKind::ForStatement) {}
     token::Token token;
     std::string variable;
     ExpressionPtr iterable;
@@ -337,6 +425,7 @@ public:
 // ForEachStatement represents a foreach statement.
 class ForEachStatement : public Statement {
 public:
+    ForEachStatement() : Statement(NodeKind::ForEachStatement) {}
     token::Token token;
     std::string variable;
     ExpressionPtr iterable;
@@ -350,6 +439,7 @@ public:
 // LoopStatement represents an unconditional infinite loop statement.
 class LoopStatement : public Statement {
 public:
+    LoopStatement() : Statement(NodeKind::LoopStatement) {}
     token::Token token;
     std::shared_ptr<BlockStatement> body;
 
@@ -361,6 +451,7 @@ public:
 // ReturnStatement represents a return statement.
 class ReturnStatement : public Statement {
 public:
+    ReturnStatement() : Statement(NodeKind::ReturnStatement) {}
     token::Token token;
     ExpressionPtr value;
 
@@ -372,6 +463,7 @@ public:
 // BreakStatement represents a break statement.
 class BreakStatement : public Statement {
 public:
+    BreakStatement() : Statement(NodeKind::BreakStatement) {}
     token::Token token;
 
     void statementNode() override {}
@@ -382,6 +474,7 @@ public:
 // ContinueStatement represents a continue statement.
 class ContinueStatement : public Statement {
 public:
+    ContinueStatement() : Statement(NodeKind::ContinueStatement) {}
     token::Token token;
 
     void statementNode() override {}
@@ -392,6 +485,7 @@ public:
 // ExpressionStatement represents an expression evaluated as a statement.
 class ExpressionStatement : public Statement {
 public:
+    ExpressionStatement() : Statement(NodeKind::ExpressionStatement) {}
     token::Token token;
     ExpressionPtr expression;
 
@@ -403,6 +497,7 @@ public:
 // UseStatement represents an import statement.
 class UseStatement : public Statement {
 public:
+    UseStatement() : Statement(NodeKind::UseStatement) {}
     token::Token token;
     std::string path;
     std::string alias;
@@ -419,6 +514,7 @@ public:
 // WatchStatement represents an observable watch declaration.
 class WatchStatement : public Statement {
 public:
+    WatchStatement() : Statement(NodeKind::WatchStatement) {}
     token::Token token;
     std::shared_ptr<Identifier> target;
     std::shared_ptr<BlockStatement> handler;
@@ -431,6 +527,7 @@ public:
 // TestStatement represents a testing unit declaration.
 class TestStatement : public Statement {
 public:
+    TestStatement() : Statement(NodeKind::TestStatement) {}
     token::Token token;
     std::string name;
     std::shared_ptr<BlockStatement> body;
@@ -443,6 +540,7 @@ public:
 // MockStatement represents a test mocking declaration.
 class MockStatement : public Statement {
 public:
+    MockStatement() : Statement(NodeKind::MockStatement) {}
     token::Token token;
     std::shared_ptr<Identifier> target;
     std::shared_ptr<BlockStatement> body;
@@ -455,6 +553,7 @@ public:
 // BaStatement represents a business architecture domain declaration.
 class BaStatement : public Statement {
 public:
+    BaStatement() : Statement(NodeKind::BaStatement) {}
     token::Token token;
     std::string role;
     std::string description;
@@ -469,6 +568,7 @@ public:
 // BaForStatement represents a business-architecture iteration construct.
 class BaForStatement : public Statement {
 public:
+    BaForStatement() : Statement(NodeKind::BaForStatement) {}
     token::Token token;
     std::string variable;
     ExpressionPtr iterable;
@@ -483,6 +583,7 @@ public:
 // ThreadsStatement represents a concurrent threads statement.
 class ThreadsStatement : public Statement {
 public:
+    ThreadsStatement() : Statement(NodeKind::ThreadsStatement) {}
     token::Token token;
     std::shared_ptr<BlockStatement> body;
 
@@ -494,6 +595,7 @@ public:
 // TxStatement represents an atomic transaction block.
 class TxStatement : public Statement {
 public:
+    TxStatement() : Statement(NodeKind::TxStatement) {}
     token::Token token;
     std::string name;
     std::shared_ptr<BlockStatement> body;
@@ -507,6 +609,7 @@ public:
 // WaitStatement represents a barrier wait instruction.
 class WaitStatement : public Statement {
 public:
+    WaitStatement() : Statement(NodeKind::WaitStatement) {}
     token::Token token;
 
     void statementNode() override {}
@@ -517,6 +620,7 @@ public:
 // AssertStatement represents an invariant assertion statement.
 class AssertStatement : public Statement {
 public:
+    AssertStatement() : Statement(NodeKind::AssertStatement) {}
     token::Token token;
     ExpressionPtr condition;
 
@@ -528,6 +632,7 @@ public:
 // DeferStatement schedules an expression to run on function exit (RAII).
 class DeferStatement : public Statement {
 public:
+    DeferStatement() : Statement(NodeKind::DeferStatement) {}
     token::Token token;
     ExpressionPtr expression;
 
@@ -539,6 +644,7 @@ public:
 // ThrowStatement raises a value into the global error slot (r14).
 class ThrowStatement : public Statement {
 public:
+    ThrowStatement() : Statement(NodeKind::ThrowStatement) {}
     token::Token token;
     ExpressionPtr value;
 
@@ -550,6 +656,7 @@ public:
 // TryStatement catches a raised value and clears the error slot.
 class TryStatement : public Statement {
 public:
+    TryStatement() : Statement(NodeKind::TryStatement) {}
     token::Token token;
     std::shared_ptr<BlockStatement> tryBody;
     std::shared_ptr<BlockStatement> catchBody;
@@ -565,6 +672,7 @@ public:
 // MatchCase represents a case clause inside a match statement.
 class MatchCase : public Statement {
 public:
+    MatchCase() : Statement(NodeKind::MatchCase) {}
     token::Token token;
     ExpressionPtr pattern;
     std::shared_ptr<BlockStatement> body;
@@ -577,6 +685,7 @@ public:
 // MatchStatement represents pattern matching branching.
 class MatchStatement : public Statement {
 public:
+    MatchStatement() : Statement(NodeKind::MatchStatement) {}
     token::Token token;
     ExpressionPtr subject;
     std::vector<std::shared_ptr<MatchCase>> cases;
@@ -590,6 +699,7 @@ public:
 // IntegerLiteral represents an integer constant value.
 class IntegerLiteral : public Expression {
 public:
+    IntegerLiteral() : Expression(NodeKind::IntegerLiteral) {}
     token::Token token;
     int64_t value = 0;
     bool unsignedOverflow = false;
@@ -602,6 +712,7 @@ public:
 // FloatLiteral represents a floating-point constant value.
 class FloatLiteral : public Expression {
 public:
+    FloatLiteral() : Expression(NodeKind::FloatLiteral) {}
     token::Token token;
     double value = 0.0;
 
@@ -613,6 +724,7 @@ public:
 // StringLiteral represents a string literal value.
 class StringLiteral : public Expression {
 public:
+    StringLiteral() : Expression(NodeKind::StringLiteral) {}
     token::Token token;
     std::string value;
 
@@ -624,6 +736,7 @@ public:
 // BooleanLiteral represents a boolean true or false literal.
 class BooleanLiteral : public Expression {
 public:
+    BooleanLiteral() : Expression(NodeKind::BooleanLiteral) {}
     token::Token token;
     bool value = false;
 
@@ -635,6 +748,7 @@ public:
 // NullLiteral represents a null literal constant.
 class NullLiteral : public Expression {
 public:
+    NullLiteral() : Expression(NodeKind::NullLiteral) {}
     token::Token token;
 
     void expressionNode() override {}
@@ -645,6 +759,7 @@ public:
 // ListLiteral represents an array/list literal expression.
 class ListLiteral : public Expression {
 public:
+    ListLiteral() : Expression(NodeKind::ListLiteral) {}
     token::Token token;
     std::vector<ExpressionPtr> elements;
 
@@ -656,6 +771,7 @@ public:
 // MapPair represents a key-value entry inside a map literal.
 class MapPair : public Node {
 public:
+    MapPair() : Node(NodeKind::MapPair) {}
     token::Token token;
     ExpressionPtr key;
     ExpressionPtr value;
@@ -667,6 +783,7 @@ public:
 // MapLiteral represents a dictionary/map literal expression.
 class MapLiteral : public Expression {
 public:
+    MapLiteral() : Expression(NodeKind::MapLiteral) {}
     token::Token token;
     std::vector<std::shared_ptr<MapPair>> pairs;
 
@@ -678,6 +795,7 @@ public:
 // PrefixExpression represents a unary prefix operation (e.g. -x, not flag).
 class PrefixExpression : public Expression {
 public:
+    PrefixExpression() : Expression(NodeKind::PrefixExpression) {}
     token::Token token;
     std::string op;
     ExpressionPtr right;
@@ -690,6 +808,7 @@ public:
 // InfixExpression represents a binary infix operation (e.g. a + b, x == y).
 class InfixExpression : public Expression {
 public:
+    InfixExpression() : Expression(NodeKind::InfixExpression) {}
     token::Token token;
     ExpressionPtr left;
     std::string op;
@@ -703,6 +822,7 @@ public:
 // CallExpression represents an invocation of a callable target.
 class CallExpression : public Expression {
 public:
+    CallExpression() : Expression(NodeKind::CallExpression) {}
     token::Token token;
     ExpressionPtr function;
     std::vector<ExpressionPtr> arguments;
@@ -716,6 +836,7 @@ public:
 // IndexExpression represents indexing into a collection or string (left[index]).
 class IndexExpression : public Expression {
 public:
+    IndexExpression() : Expression(NodeKind::IndexExpression) {}
     token::Token token;
     ExpressionPtr left;
     ExpressionPtr index;
@@ -728,6 +849,7 @@ public:
 // DotExpression represents member access (left.field).
 class DotExpression : public Expression {
 public:
+    DotExpression() : Expression(NodeKind::DotExpression) {}
     token::Token token;
     ExpressionPtr left;
     std::string field;
@@ -740,6 +862,7 @@ public:
 // AssignExpression represents an assignment expression (target = value).
 class AssignExpression : public Expression {
 public:
+    AssignExpression() : Expression(NodeKind::AssignExpression) {}
     token::Token token;
     ExpressionPtr target;
     ExpressionPtr value;
@@ -752,6 +875,7 @@ public:
 // StreamExpression represents Unix-style stream redirection.
 class StreamExpression : public Expression {
 public:
+    StreamExpression() : Expression(NodeKind::StreamExpression) {}
     token::Token token;
     ExpressionPtr source;
     std::string op;
@@ -765,6 +889,7 @@ public:
 // PipeExpression represents pipeline operations (left |> right).
 class PipeExpression : public Expression {
 public:
+    PipeExpression() : Expression(NodeKind::PipeExpression) {}
     token::Token token;
     ExpressionPtr left;
     ExpressionPtr right;
@@ -777,6 +902,7 @@ public:
 // TimeoutExpression represents a timeout constraint expression.
 class TimeoutExpression : public Expression {
 public:
+    TimeoutExpression() : Expression(NodeKind::TimeoutExpression) {}
     token::Token token;
     ExpressionPtr expression;
     ExpressionPtr duration;
@@ -789,6 +915,7 @@ public:
 // ConsoleLiteral represents interactive terminal prompt expressions.
 class ConsoleLiteral : public Expression {
 public:
+    ConsoleLiteral() : Expression(NodeKind::ConsoleLiteral) {}
     token::Token token;
     ExpressionPtr prompt;
 
@@ -800,6 +927,7 @@ public:
 // LambdaExpression represents an anonymous inline function.
 class LambdaExpression : public Expression {
 public:
+    LambdaExpression() : Expression(NodeKind::LambdaExpression) {}
     token::Token token;
     std::vector<std::shared_ptr<FuncParam>> params;
     ExpressionPtr body;
@@ -812,6 +940,7 @@ public:
 // ErrExpression represents a first-class error construction expression.
 class ErrExpression : public Expression {
 public:
+    ErrExpression() : Expression(NodeKind::ErrExpression) {}
     token::Token token;
     ExpressionPtr message;
     ExpressionPtr code;
@@ -824,6 +953,7 @@ public:
 // RangeLiteral represents range definitions (0..10 or 0..=10).
 class RangeLiteral : public Expression {
 public:
+    RangeLiteral() : Expression(NodeKind::RangeLiteral) {}
     token::Token token;
     ExpressionPtr start;
     ExpressionPtr end;
@@ -837,6 +967,7 @@ public:
 // StructInstantiation represents an instance creation expression.
 class StructInstantiation : public Expression {
 public:
+    StructInstantiation() : Expression(NodeKind::StructInstantiation) {}
     token::Token token;
     std::string name;
     std::vector<ExpressionPtr> args;
@@ -849,6 +980,7 @@ public:
 // EnumVariant represents a single variant inside an enum declaration.
 class EnumVariant : public Node {
 public:
+    EnumVariant() : Node(NodeKind::EnumVariant) {}
     token::Token token;
     std::string name;
     ExpressionPtr value;
@@ -860,6 +992,7 @@ public:
 // EnumDeclaration represents an enum type declaration.
 class EnumDeclaration : public Statement {
 public:
+    EnumDeclaration() : Statement(NodeKind::EnumDeclaration) {}
     token::Token token;
     std::string name;
     std::vector<std::shared_ptr<EnumVariant>> variants;
@@ -874,6 +1007,7 @@ public:
 // MethodSignature represents an abstract method inside an interface.
 class MethodSignature : public Node {
 public:
+    MethodSignature() : Node(NodeKind::MethodSignature) {}
     token::Token token;
     std::string name;
     std::vector<std::shared_ptr<FuncParam>> params;
@@ -886,6 +1020,7 @@ public:
 // InterfaceDeclaration represents an interface/trait declaration.
 class InterfaceDeclaration : public Statement {
 public:
+    InterfaceDeclaration() : Statement(NodeKind::InterfaceDeclaration) {}
     token::Token token;
     std::string name;
     std::vector<std::shared_ptr<MethodSignature>> methods;
@@ -900,6 +1035,7 @@ public:
 // AwaitExpression represents an await operation on an async value.
 class AwaitExpression : public Expression {
 public:
+    AwaitExpression() : Expression(NodeKind::AwaitExpression) {}
     token::Token token;
     ExpressionPtr expression;
 
