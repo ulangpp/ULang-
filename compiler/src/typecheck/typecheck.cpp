@@ -3,8 +3,10 @@
 
 #include "typecheck/typecheck.h"
 #include "ast/ast.h"
+#include "attr/attr.h"
 #include "dunder/dunder.h"
 #include "mod/mod.h"
+#include <iostream>
 
 namespace ulang::typecheck {
 
@@ -359,6 +361,23 @@ void Checker::addError(const token::Token& tok, const std::string& msg, const st
     err->suggestion = suggestion;
     errors_.push_back(err);
 }
+
+attr::Attributes Checker::validateDeclAttributes(
+    const std::vector<std::shared_ptr<ast::Decorator>>& decorators,
+    attr::TargetKind target,
+    const std::string& symbolName) {
+    if (decorators.empty()) return {};
+    std::vector<attr::AttrDiagnostic> diags;
+    auto attrs = attr::extractAttributes(decorators, target, diags);
+    for (const auto& d : diags) {
+        addError(d.token, d.message, d.suggestion);
+    }
+    if (attrs.deprecated && !symbolName.empty()) {
+        deprecatedSymbols_[symbolName] = attrs.deprecatedMsg;
+    }
+    return attrs;
+}
+
 
 void Checker::initGlobal() {
     registerType("int", getInt());
@@ -716,11 +735,14 @@ void Checker::condition(const ast::ExpressionPtr& cond, const std::shared_ptr<Sc
 void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc) {
     if (!s) return;
     switch (s->kind) {
-    case ast::NodeKind::VarDeclaration:
-        varDecl(std::static_pointer_cast<ast::VarDeclaration>(s), sc);
+    case ast::NodeKind::VarDeclaration: {
+        auto vd = std::static_pointer_cast<ast::VarDeclaration>(s);
+        validateDeclAttributes(vd->decorators, attr::TargetKind::Variable, vd->name ? vd->name->value : "");
+        varDecl(vd, sc);
         break;
+    }
 
-    case ast::NodeKind::ExpressionStatement:
+    case ast::NodeKind::ExpressionStatement: 
         expr(static_cast<const ast::ExpressionStatement*>(s.get())->expression, sc);
         break;
 
@@ -1047,6 +1069,7 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
 
     case ast::NodeKind::StructDeclaration: {
         auto sd = std::static_pointer_cast<ast::StructDeclaration>(s);
+        validateDeclAttributes(sd->decorators, attr::TargetKind::Struct, sd->name);
         auto st = structs_[sd->name];
         for (size_t i = 0; i < sd->fields.size(); ++i) {
             const auto& f = sd->fields[i];
@@ -1064,6 +1087,7 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
 
     case ast::NodeKind::ClassDeclaration: {
         auto cd = std::static_pointer_cast<ast::ClassDeclaration>(s);
+        validateDeclAttributes(cd->decorators, attr::TargetKind::Class, cd->name);
         auto ct = structs_[cd->name];
         for (size_t i = 0; i < cd->fields.size(); ++i) {
             const auto& f = cd->fields[i];
@@ -1100,6 +1124,7 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
 
     case ast::NodeKind::FuncDeclaration: {
         auto fn = std::static_pointer_cast<ast::FuncDeclaration>(s);
+        validateDeclAttributes(fn->decorators, attr::TargetKind::Function, fn->name);
         funcBody(fn, sc, nullptr);
         break;
     }
@@ -2264,6 +2289,16 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
                 return getInvalid();
             }
             return t0;
+        }
+
+        auto depIt = deprecatedSymbols_.find(id->value);
+        if (depIt != deprecatedSymbols_.end()) {
+            std::cerr << filename_ << ":" << call->token.line << ":" << call->token.column
+                      << ": warning: '" << id->value << "' is deprecated";
+            if (!depIt->second.empty()) {
+                std::cerr << ": " << depIt->second;
+            }
+            std::cerr << "\n";
         }
 
         auto fnT = expr(call->function, sc);

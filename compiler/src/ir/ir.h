@@ -181,6 +181,14 @@ struct Function {
     bool isExtern{false};
     bool isAsync{false};
 
+    bool isInline{false};
+    bool isNoInline{false};
+    bool isHot{false};
+    bool isCold{false};
+    std::uint32_t align{0};
+    std::string section;
+    std::string linkName;
+
     VReg newVReg(Type t) {
         return VReg{nextVRegId++, t};
     }
@@ -199,6 +207,10 @@ struct Function {
 struct GlobalVar {
     std::string name;
     uint64_t initValue{0};
+
+    std::uint32_t align{0};
+    std::string section{};
+    std::string linkName{};
 };
 
 struct ExternImport {

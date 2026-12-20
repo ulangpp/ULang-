@@ -250,8 +250,9 @@ void CodeGenerator::emitCpuIsaGuard() {
 }
 
 void CodeGenerator::compileFunction(const ir::Function& fn) {
-    while (codeLen() % 16 != 0) {
-        emitByte(0x90); // nop
+    uint32_t alignBytes = (fn.align > 16) ? fn.align : 16;
+    while ((codeLen() % alignBytes) != 0) {
+        emitByte(0x90); // nop alignment padding
     }
     funcOffsets_[fn.name] = codeLen();
 

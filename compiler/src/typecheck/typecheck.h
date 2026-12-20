@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ast/ast.h"
+#include "attr/attr.h"
 #include "diag/diagnostic.h"
 #include "token/token.h"
 #include "typecheck/types.h"
@@ -66,6 +67,11 @@ public:
     const std::vector<std::shared_ptr<diag::SyntaxError>>& errors() const { return errors_; }
     TypePtr typeOf(const ast::ExpressionPtr& e) const;
     const std::unordered_map<const ast::Expression*, TypePtr>& types() const { return types_; }
+    std::unordered_map<std::string, std::string> deprecatedSymbols_;
+    attr::Attributes validateDeclAttributes(
+        const std::vector<std::shared_ptr<ast::Decorator>>& decorators,
+        attr::TargetKind target,
+        const std::string& symbolName = "");
 
     void addError(const token::Token& tok, const std::string& msg, const std::string& suggestion);
 

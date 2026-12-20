@@ -1150,7 +1150,7 @@ void vectorizeReductionLoops(Function& fn) {
                 continue;
             }
         }
-        
+
         // Case 4: Scalar-vector elementwise map: while i < n { dst[i] = a[i] op scalar; i = i + 1 }
         if (chkBlocks.size() == 2 && loopInsts.size() <= 20) {
             int loadedVReg = -1;
@@ -2030,7 +2030,19 @@ void inlineSmallFunctions(Program& prog, OptLevel level = OptLevel::Default) {
     std::unordered_map<std::string, const Function*> candidates;
     for (const auto& fn : prog.functions) {
         if (!fn || fn.get() == prog.entryFn || fn->isExtern || fn->isAsync || fn->blocks.empty()) continue;
-        if (fn->blocks.size() > maxBlocks) continue;
+        if (fn->isNoInline || fn->isCold) continue;
+
+        size_t fnMaxBlocks = maxBlocks;
+        size_t fnMaxInsts = maxCalleeInsts;
+        if (fn->isInline) {
+            fnMaxBlocks = 32;
+            fnMaxInsts = 400;
+        } else if (fn->isHot) {
+            fnMaxBlocks *= 2;
+            fnMaxInsts *= 2;
+        }
+
+        if (fn->blocks.size() > fnMaxBlocks) continue;
         size_t instCount = 0;
         bool ok = true;
         for (const auto& b : fn->blocks) {
@@ -2045,7 +2057,7 @@ void inlineSmallFunctions(Program& prog, OptLevel level = OptLevel::Default) {
             }
             if (!ok) break;
         }
-        if (ok && instCount > 0 && instCount <= maxCalleeInsts) {
+        if (ok && instCount > 0 && instCount <= fnMaxInsts) {
             candidates[fn->name] = fn.get();
         }
     }

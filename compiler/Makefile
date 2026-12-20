@@ -15,6 +15,7 @@ CORE_SRCS = \
 	src/lexer/lexer.cpp \
 	src/diag/diagnostic.cpp \
 	src/ast/ast.cpp \
+	src/attr/attr.cpp \
 	src/parser/parser.cpp \
 	src/dunder/dunder.cpp \
 	src/mod/mod.cpp \

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ir/lower.h"
+#include "attr/attr.h"
 #include "dunder/dunder.h"
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,8 @@ struct StructLayout {
     std::unordered_map<std::string, Type> fieldTypes; // field name -> IR type
     int64_t totalSize{0};
     std::unordered_map<std::string, int> methodVCols; // method name -> vtable index
+    bool isPacked{false};
+    uint32_t align{0};
 };
 
 class LoweringContext {
@@ -273,7 +276,7 @@ public:
                 return cached->second;
             }
 
-            declareFunc(mangled, decl->params, decl->returnType.get(), decl->isAsync);
+            declareFunc(mangled, decl->params, decl->returnType.get(), decl->isAsync, decl->decorators);
             Function* fn = functions[mangled];
             specializations[mangled] = fn;
 
@@ -358,9 +361,15 @@ public:
                 }
                 enums[s->name] = std::move(variants);
             } else if (auto* s = dynamic_cast<ast::StructDeclaration*>(stmt.get())) {
+                std::vector<ulang::attr::AttrDiagnostic> attrDiags;
+                auto attrs = ulang::attr::extractAttributes(s->decorators, ulang::attr::TargetKind::Struct, attrDiags);
+
                 StructLayout layout;
                 layout.name = s->name;
                 layout.isClass = false;
+                layout.isPacked = attrs.packed;
+                layout.align = attrs.align;
+
                 int64_t offset = 0;
                 for (const auto& f : s->fields) {
                     Type fType = Type::I64;
@@ -369,7 +378,14 @@ public:
                     }
                     layout.fields[f->name] = offset;
                     layout.fieldTypes[f->name] = fType;
-                    offset += 8;
+                    if (attrs.packed && fType == Type::I8) {
+                        offset += 1;
+                    } else {
+                        offset += 8;
+                    }
+                }
+                if (attrs.align > 1 && (offset % attrs.align) != 0) {
+                    offset += (attrs.align - (offset % attrs.align));
                 }
                 layout.totalSize = offset;
                 structLayouts[s->name] = std::move(layout);
@@ -419,7 +435,9 @@ public:
         }
     }
 
-    void declareFunc(const std::string& name, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const ast::TypeAnnotation* retAnn, bool isAsync = false) {
+    void declareFunc(const std::string& name, const std::vector<std::shared_ptr<ast::FuncParam>>& params,
+                 const ast::TypeAnnotation* retAnn, bool isAsync = false,
+                 const std::vector<std::shared_ptr<ast::Decorator>>& decorators = {}) {
         Type retType = Type::Void;
         if (retAnn && !retAnn->types.empty()) {
             retType = annotationToIR(retAnn->types[0]);
@@ -428,6 +446,17 @@ public:
         fn->name = name;
         fn->returnType = isAsync ? Type::Ptr : retType;
         fn->isAsync = isAsync;
+        if (!decorators.empty()) {
+            std::vector<ulang::attr::AttrDiagnostic> attrDiags;
+            auto attrs = ulang::attr::extractAttributes(decorators, ulang::attr::TargetKind::Function, attrDiags);
+            fn->isInline   = attrs.inlineHint;
+            fn->isNoInline = attrs.noInline;
+            fn->isHot      = attrs.hot;
+            fn->isCold     = attrs.cold;
+            fn->align      = attrs.align;
+            fn->section    = attrs.section;
+            fn->linkName   = attrs.linkName;
+        }
         std::vector<Type> origParamTypes;
         for (size_t i = 0; i < params.size(); ++i) {
             Type pType = Type::I64;
@@ -3626,7 +3655,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         for (const auto& arg : expr->args) {
             VReg ar = lowerExpression(*arg);
             emit(Instruction{Op::Store, {}, objReg, ar, offset});
-            offset += 8;
+            if (lIt->second.isPacked && ar.type == Type::I8) {
+                offset += 1;
+            } else {
+                offset += 8;
+            }
         }
         return objReg;
     }
@@ -6440,7 +6473,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                     std::string qName = s->moduleName + "." + s->name;
                     auto itQ = ctx.funcDecls.find(qName);
                     if (itQ != ctx.funcDecls.end() && itQ->second.size() == 1 && s->typeParams.empty()) {
-                        ctx.declareFunc(qName, s->params, s->returnType.get(), s->isAsync);
+                        ctx.declareFunc(qName, s->params, s->returnType.get(), s->isAsync, s->decorators);
                         Function* declared = ctx.functions[qName];
                         if (s->isExternDll && declared) {
                             declared->isExtern = true;
@@ -6465,7 +6498,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                         }
                     }
                     if (rootCount == 1 && s->typeParams.empty()) {
-                        ctx.declareFunc(s->name, s->params, s->returnType.get(), s->isAsync);
+                        ctx.declareFunc(s->name, s->params, s->returnType.get(), s->isAsync, s->decorators);
                     }
                 }
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {
