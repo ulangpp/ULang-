@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Behaviour change:** out-of-bounds access and `throw` with no active `try` / `?>>>`,
+  and failed `assert`, now terminate the program with a message and exit code 1.
+  `exit()` terminates the process (x86-64).
+- Fixed `?>>>`: it captured the error flag instead of the error value.
+- **Linux:** the stdlib is compiled from source by default (`--shared-std` opts into
+  `.so`). The `.so` build of `std.crypto` returned wrong SHA-256 digests.
+- **Behaviour change:** `ssl.wrap_socket` requires `server_hostname` when verifying.
+- Fixed weak low bits in `std.random` (seeded sequences differ from before).
+- Fixed `std.threading` lookup, parser stack overflow, `-Werror` build on GCC 13.
+
 ## ULang++ 2.5: x64 Backend Optimizations & Full Reference Semantics (`T&`)
 
 ### Compiler & Codegen Performance

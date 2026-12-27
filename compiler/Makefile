@@ -82,6 +82,9 @@ test: build/ulang_tests
 install: build/ulang++ build/libulang.so
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -d "$(DESTDIR)$(PREFIX)/lib/ulang/std"
+	install -d "$(DESTDIR)$(PREFIX)/lib/ulang/sys"
+	install -m 644 ../std/*.upp "$(DESTDIR)$(PREFIX)/lib/ulang/std/"
+	install -m 644 ../sys/*.upp "$(DESTDIR)$(PREFIX)/lib/ulang/sys/"
 	install -m 755 build/ulang++ "$(DESTDIR)$(PREFIX)/bin/ulang++"
 	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/u++"
 	ln -sf ulang++ "$(DESTDIR)$(PREFIX)/bin/upp"

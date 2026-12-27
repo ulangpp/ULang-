@@ -25,6 +25,9 @@ jobs:
           make -C compiler all lib
           bash scripts/build_std_so.sh
 
+      - name: Language regression tests
+        run: bash scripts/test_regression.sh
+
       - name: Native compiler unit tests
         run: make -C compiler test
 

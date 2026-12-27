@@ -1,0 +1,8 @@
+#include <std.crypto>
+#include <std.string>
+func main() {
+    println(crypto.sha256("abc"))
+    println(crypto.hmac_sha256("key", "msg"))
+    println(string.length(crypto.hex_decode("ff80")))
+    println(crypto.sha256(crypto.hex_decode("ff80")))
+}

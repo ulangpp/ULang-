@@ -1352,6 +1352,21 @@ bool linkPEImpl(const codegen::x64::CompiledArtifact& art,
         else if (fix.funcName == "ulang_getcwd") targetHelper = getcwdOff;
         else if (fix.funcName == "ulang_getenv") targetHelper = getenvOff;
         else if (fix.funcName == "ulang_setenv") targetHelper = setenvOff;
+        else if (fix.funcName == "ExitProcess") {
+            auto itT = dllThunkOffset.find(fix.funcName);
+            if (itT != dllThunkOffset.end()) {
+                targetHelper = itT->second;
+            } else {
+                uint32_t thunk = userCodeStart + static_cast<uint32_t>(userCodeCopy.size());
+                int32_t dispIat = static_cast<int32_t>(iatMap["ExitProcess"]) -
+                                  static_cast<int32_t>(textRVA + thunk + 6);
+                userCodeCopy.push_back(0xFF);
+                userCodeCopy.push_back(0x25);
+                put32(userCodeCopy, static_cast<uint32_t>(dispIat));
+                dllThunkOffset[fix.funcName] = thunk;
+                targetHelper = thunk;
+            }
+        }
         else {
             auto itExt = extMap.find(fix.funcName);
             if (itExt != extMap.end()) {

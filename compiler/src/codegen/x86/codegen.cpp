@@ -407,6 +407,7 @@ void CodeGenerator32::compileFunction(const ir::Function& fn) {
                     emitBytes({0x89, 0x85}); emitU32(static_cast<uint32_t>(dDst));
                 }
                 break;
+            case ir::Op::Exit: // not implemented here: falls back to return
             case ir::Op::Ret:
                 emitBytes({0x83, 0xC4, static_cast<uint8_t>(frame)});
                 emitBytes({0x5F, 0x5E, 0x5B});

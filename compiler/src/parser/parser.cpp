@@ -2302,6 +2302,19 @@ std::shared_ptr<ast::TypeAnnotation> Parser::parseTypeAnnotationWithUnion(bool a
 ast::ExpressionPtr Parser::parseExpression(int precedence) {
     skipNewlines();
 
+    // Bound recursion so hostile or generated input cannot overflow the stack.
+    constexpr int kMaxExprDepth = 1000;
+    struct DepthGuard {
+        int& depth;
+        explicit DepthGuard(int& d) : depth(d) { ++depth; }
+        ~DepthGuard() { --depth; }
+    } guard(exprDepth_);
+    if (exprDepth_ > kMaxExprDepth) {
+        reportAt(curToken_, "expression is nested too deeply", "expression is nested too deeply");
+        while (!curTokenIs(token::EOF_TOKEN)) nextToken();
+        return nullptr;
+    }
+
     auto it = prefixParseFns_.find(curToken_.type);
     if (it == prefixParseFns_.end()) {
         noPrefixParseFnError(curToken_.type);

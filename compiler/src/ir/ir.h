@@ -103,6 +103,7 @@ enum class Op {
     CpuRdmsr,
     CpuWrmsr,
     CpuUD2,
+    Exit,          // terminate the process with exit code src1
     CpuCpuid,
     CpuLidt,
     CpuIret,

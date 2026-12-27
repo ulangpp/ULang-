@@ -1,0 +1,7 @@
+func f() {
+    assert 1 == 2
+}
+func main() {
+    f()
+    println("NOT REACHED")
+}

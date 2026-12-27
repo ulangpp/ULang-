@@ -2824,6 +2824,25 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitStoreVReg(inst->dst.id, RAX);
                 break;
             }
+            case ir::Op::Exit: {
+                emitLoadVReg(RAX, inst->src1.id);
+                if (abi_ == ABI::SysV) {
+                    emitBytes({0x48, 0x89, 0xC7});                   // mov rdi, rax
+                    emitBytes({0xB8, 0xE7, 0x00, 0x00, 0x00, 0x0F, 0x05}); // exit_group
+                } else {
+                    emitBytes({0x48, 0x89, 0xC1});                   // mov rcx, rax
+                    emitBytes({0x55, 0x48, 0x89, 0xE5});             // push rbp; mov rbp, rsp
+                    emitBytes({0x48, 0x83, 0xE4, 0xF0});             // and rsp, -16
+                    emitBytes({0x48, 0x83, 0xEC, 0x20});             // shadow space
+                    emitBytes({0xE8});
+                    size_t pOff = codeLen();
+                    emitUint32(0);
+                    funcCalls_.push_back({"ExitProcess", pOff, codeLen()});
+                    // Only reached on targets without ExitProcess: keep the stack balanced.
+                    emitBytes({0x48, 0x89, 0xEC, 0x5D});             // mov rsp, rbp; pop rbp
+                }
+                break;
+            }
             case ir::Op::Ret: {
                 if (inst->src1.type != ir::Type::Void && inst->src1.id >= 0) {
                     if (curFusedRaxVReg < 0 || inst->src1.id != curFusedRaxVReg) {

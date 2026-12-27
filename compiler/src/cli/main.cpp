@@ -43,7 +43,7 @@
 
 namespace {
 
-constexpr std::string_view kVersion = "ULang++ 2.4.4";
+constexpr std::string_view kVersion = "ULang++ 2.5.0";
 static std::string gExeName = "ulang++";
 
 std::string extractProgramName(const char* argv0) {
@@ -551,7 +551,7 @@ int handleCheck(const std::vector<std::string>& args) {
     bool checkDllStd = ulang::mod::findStdDllDir(path, ".dll").has_value();
 #else
     bool checkIsWin = false;
-    bool checkDllStd = ulang::mod::findStdDllDir(path, ".so").has_value();
+    bool checkDllStd = false;
 #endif
     if (!loadImportedModules(prog, path, loadedFiles, checkDllStd, checkIsWin, modErr)) {
         std::cerr << "ulang++ check error: " << modErr << '\n';
@@ -648,6 +648,7 @@ int handleBuild(const std::vector<std::string>& args) {
     bool noConsole = false;
     bool buildDll = false;
     bool staticStd = false;
+    bool sharedStd = false;
     bool timePasses = false;
     ulang::ir::OptLevel optLevel = ulang::ir::OptLevel::Default;
     std::uint32_t cpuIsa = ulang::ir::ISA_BASE;
@@ -669,6 +670,8 @@ int handleBuild(const std::vector<std::string>& args) {
             noConsole = true;
         } else if (args[i] == "--dll" || args[i] == "--shared") {
             buildDll = true;
+        } else if (args[i] == "--shared-std") {
+            sharedStd = true;
         } else if (args[i] == "--static-std") {
             staticStd = true;
         } else if (args[i] == "--time-passes") {
@@ -763,7 +766,9 @@ int handleBuild(const std::vector<std::string>& args) {
     std::unordered_set<std::string> loadedFiles;
     loadedFiles.insert(path);
     std::string modErr;
-    bool dllOnlyStd = (!isFreestanding && !isEfi && !isArm64 && !staticStd);
+    // Linux programs compile the stdlib from source by default: they need no .so at
+    // run time, and the current ELF .so path miscompiles some modules (crypto).
+    bool dllOnlyStd = (!isFreestanding && !isEfi && !isArm64 && !staticStd && (isWin || sharedStd));
     if (!loadImportedModules(prog, path, loadedFiles, dllOnlyStd, isWin, modErr)) {
         std::cerr << "ulang++ build error: " << modErr << '\n';
         return 1;
@@ -938,7 +943,10 @@ int handleRun(const std::vector<std::string>& args) {
 #else
     {
         std::string chmodCmd = "chmod +x \"" + tmpExe + "\"";
-        (void)std::system(chmodCmd.c_str());
+        if (std::system(chmodCmd.c_str()) != 0) {
+            std::cerr << "ulang++ run: cannot make the output executable\n";
+            return 1;
+        }
     }
     {
         auto rtDirs = ulang::mod::findRuntimeDllDirs(path, ".so");
@@ -1041,7 +1049,7 @@ int main(int argc, char** argv) {
     ulang::cli::installColors();
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cout << "ULang++ Compiler v2.4.4\n\n";
+        std::cout << "ULang++ Compiler v2.5.0\n\n";
         std::cerr << "FATAL: no input file\n";
         std::cerr << "use --help to see more\n";
         return 1;
@@ -1100,7 +1108,7 @@ ULANG_API int ulang_main(int argc, char** argv) {
     }
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cout << "ULang++ Compiler v2.4.4\n\n";
+        std::cout << "ULang++ Compiler v2.5.0\n\n";
         std::cerr << "FATAL: no input file\n";
         std::cerr << "use --help to see more\n";
         return 1;

@@ -1,0 +1,13 @@
+func d(a: int) -> int {
+    if a === 0 {
+        err("Division by zero", code=1)
+        return 0
+    }
+    return 1
+}
+func main() {
+    f: error | null = null
+    d(0) ?>>> f
+    if f != null { println(f.msg) }
+    println("end")
+}

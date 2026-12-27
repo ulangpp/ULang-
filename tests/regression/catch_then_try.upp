@@ -1,0 +1,10 @@
+func ok() -> int {
+    return 1
+}
+func main() {
+    f: error | null = null
+    ok() ?>>> f
+    if f != null { println("BAD") }
+    try { throw "x" } catch (e) { println("c1") }
+    try { println(ok()) } catch (e) { println("BAD2") }
+}

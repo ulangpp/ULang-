@@ -80,6 +80,7 @@ std::string_view opToString(Op op) {
     case Op::CpuSyscallStub: return "cpu_syscall_stub";
     case Op::CpuEnterUser:   return "cpu_enter_user";
     case Op::CpuUD2:     return "cpu_ud2";
+    case Op::Exit:       return "exit";
     case Op::RawLoad:    return "raw_load";
     case Op::RawStore:   return "raw_store";
     case Op::LoadGlobal: return "load_global";

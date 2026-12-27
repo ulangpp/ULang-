@@ -1,0 +1,25 @@
+func quit() {
+    exit(7)
+}
+func get(i: int) -> int {
+    x := [1,2,3]
+    return x[i]
+}
+func inner() -> int {
+    try { return 1 } catch (e) { return 2 }
+    return 0
+}
+func main() {
+    try {
+        println(get(10))
+    } catch (e) {
+        println("caught " + string(e))
+    }
+    println(inner())
+    total := 0
+    x := [1,2,3,4]
+    for i in 0..len(x) { total = total + x[i] }
+    println(total)
+    println(get(10))
+    println("NOT REACHED")
+}

@@ -32,11 +32,13 @@ jobs:
           OUTPUT="dist/ulang++-${{ matrix.os }}-${{ matrix.arch }}"
           mkdir -p "${OUTPUT}/std" "${OUTPUT}/installer" "${OUTPUT}/scripts"
           make -C compiler all lib
+          make -C compiler test
           ULANG_COMPILER="compiler/build/ulang++" bash scripts/build_std_so.sh
           compiler/build/ulang++ build --target linux -o "${OUTPUT}/ulang-lib" tools/lib_installer.upp
           cp -f "${OUTPUT}/ulang-lib" "${OUTPUT}/ulib"
           cp -f compiler/build/ulang++ compiler/build/u++ compiler/build/upp "${OUTPUT}/"
           cp -f compiler/build/libulang.so "${OUTPUT}/"
+          cp -rf std sys "${OUTPUT}/"
           cp -f result/std/*.so "${OUTPUT}/std/"
           cp -f installer/install.sh "${OUTPUT}/installer/"
           cp -rf installer/vscode "${OUTPUT}/installer/"
@@ -52,6 +54,7 @@ jobs:
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -Icompiler/src \
             $(find compiler/src -name '*.cpp' ! -path '*/runtime/*' ! -name 'main_runner.cpp') \
             -o "${OUTPUT}/${{ matrix.bin }}"
+          cp -rf std sys "${OUTPUT}/"
           cd dist
           tar -czf "ulang++-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" "ulang++-${{ matrix.os }}-${{ matrix.arch }}"
 

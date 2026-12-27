@@ -1,0 +1,7 @@
+func t() {
+    throw "boom"
+}
+func main() {
+    t()
+    println("NOT REACHED")
+}

@@ -992,6 +992,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 storeSlot(reg::X9, inst->dst.id);
                 break;
             }
+            case ir::Op::Exit: // not implemented here: falls back to return
             case ir::Op::Ret: {
                 if (inst->src1.type != ir::Type::Void && inst->src1.id >= 0)
                     loadSlot(reg::X0, inst->src1.id);

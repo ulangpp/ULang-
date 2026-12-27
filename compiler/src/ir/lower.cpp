@@ -105,6 +105,15 @@ public:
     // Snapshot of active objects at each explicit/implicit Ret instruction.
     std::unordered_map<const Instruction*, std::vector<std::pair<std::string, std::string>>> retDestructors;
     std::vector<Block*> catchTargets;
+    // Number of try / ?>>> handlers opened lexically in the current function.
+    int openGuards{0};
+    bool hasMain{false};
+    void adjustGuard(int delta);
+    void ensureGuardGlobal(); // created on first use only
+    void emitPanic(const std::string& msg);
+    // Reads the pending error for ?>>>, wrapping thrown strings into {code, msg}.
+    void captureError(VReg target);
+    void emitFatalIfUnguarded(const std::string& msg);
     std::unordered_map<Block*, int64_t> catchTypeHashes;
     int tmpCounter{0};
 
@@ -515,6 +524,8 @@ public:
         auto savedDefers = deferredExprs;
         auto savedScopes = destructibleScopes;
         auto savedCatchTargets = catchTargets;
+        int savedGuards = openGuards;
+        openGuards = 0;
         deferredExprs.clear();
         catchTargets.clear();
         destructibleScopes.clear();
@@ -560,12 +571,15 @@ public:
         deferredExprs = std::move(savedDefers);
         destructibleScopes = std::move(savedScopes);
         catchTargets = std::move(savedCatchTargets);
+        openGuards = savedGuards;
     }
 
     void lowerFunctionBody(Function* irFn, const std::vector<std::shared_ptr<ast::FuncParam>>& params, const std::vector<ast::StatementPtr>& body, bool isMethod) {
         auto savedDefers = deferredExprs;
         auto savedScopes = destructibleScopes;
         auto savedCatchTargets = catchTargets;
+        int savedGuards = openGuards;
+        openGuards = 0;
         deferredExprs.clear();
         catchTargets.clear();
         destructibleScopes.clear();
@@ -616,6 +630,7 @@ public:
         deferredExprs = std::move(savedDefers);
         destructibleScopes = std::move(savedScopes);
         catchTargets = std::move(savedCatchTargets);
+        openGuards = savedGuards;
     }
 
     void lowerStatement(const ast::Statement& stmt);
@@ -713,6 +728,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 emit(std::move(jmp));
             }
         } else {
+            if (currentFn && val.id >= 0) emitFatalIfUnguarded("uncaught exception");
             if (currentFn && currentFn->returnType != Type::Void) {
                 VReg zero = currentFn->newVReg(currentFn->returnType);
                 emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
@@ -742,7 +758,11 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         if (!tr->catchType.empty()) catchTypeHashes[catchBlock] = typeTagHash(tr->catchType);
         catchTargets.push_back(catchBlock);
         currentBlock = tryBlock;
+        adjustGuard(1);
+        ++openGuards;
         if (tr->tryBody) lowerStatement(*tr->tryBody);
+        --openGuards;
+        adjustGuard(-1);
         Block* afterTry = currentBlock;
 
         // Insert an error check after every call made inside the try body.
@@ -808,6 +828,12 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
 
         // Catch handler: consume the raised value and clear the error slot.
         currentBlock = catchBlock;
+        adjustGuard(-1);
+        {
+            Instruction handled;
+            handled.op = Op::ClearErr;
+            emit(std::move(handled));
+        }
         emit(Instruction{Op::ClearErr});
         if (!tr->catchParam.empty()) {
             VReg err = currentFn->newVReg(Type::Ptr);
@@ -846,8 +872,19 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                     VReg noErr = currentFn->newVReg(Type::Ptr);
                     emit(Instruction{Op::ConstInt, noErr, {}, {}, 0});
                     emit(Instruction{Op::SetErr, {}, noErr});
+                    {
+                        Instruction clr;
+                        clr.op = Op::SetErrType;
+                        clr.intVal = 0;
+                        emit(std::move(clr));
+                        Instruction flag;
+                        flag.op = Op::ClearErr;
+                        emit(std::move(flag));
+                    }
                 }
+                if (se->op == "?>>>") adjustGuard(1);
                 VReg valReg = lowerExpression(*se->source);
+                if (se->op == "?>>>") adjustGuard(-1);
                 if (auto* targetIdent = dynamic_cast<ast::Identifier*>(se->target.get())) {
                     auto it = locals.find(targetIdent->value);
                     VReg tReg;
@@ -858,7 +895,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                         tReg = it->second;
                     }
                     if (se->op == "?>>>") {
-                        emit(Instruction{Op::GetErr, tReg});
+                        captureError(tReg);
                     } else {
                         emit(Instruction{Op::Copy, tReg, valReg});
                     }
@@ -929,10 +966,12 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             VReg valReg = currentReturnsRef ? lowerLvalueAddress(*s->value) : lowerExpression(*s->value);
             jsonContainerHint = 0;
             if (currentReturnsJson == 1) valReg = coerceJsonValue(valReg);
+            adjustGuard(-openGuards);
             auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, valReg});
             retDestructors[inst.get()] = std::move(snapshot);
             emit(std::move(inst));
         } else {
+            adjustGuard(-openGuards);
             if (currentFn && currentFn->returnType != Type::Void) {
                 VReg zero = currentFn->newVReg(currentFn->returnType);
                 emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
@@ -965,6 +1004,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         emit(std::move(brInst));
 
         currentBlock = failBlock;
+        if (hasMain) emitPanic("assertion failed");
         VReg errCode = currentFn->newVReg(Type::I64);
         emit(Instruction{Op::ConstInt, errCode, {}, {}, 1});
         emit(Instruction{Op::Ret, {}, errCode});
@@ -1218,8 +1258,19 @@ void LoweringContext::lowerStreamCapture(const ast::StreamExpression& se) {
         VReg noErr = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::ConstInt, noErr, {}, {}, 0});
         emit(Instruction{Op::SetErr, {}, noErr});
+        {
+            Instruction clr;
+            clr.op = Op::SetErrType;
+            clr.intVal = 0;
+            emit(std::move(clr));
+            Instruction flag;
+            flag.op = Op::ClearErr;
+            emit(std::move(flag));
+        }
     }
+    if (se.op == "?>>>") adjustGuard(1);
     VReg resReg = lowerExpression(*se.source);
+    if (se.op == "?>>>") adjustGuard(-1);
     if (se.op == ">>>") {
         auto it = locals.find(id->value);
         VReg targetReg;
@@ -1242,7 +1293,7 @@ void LoweringContext::lowerStreamCapture(const ast::StreamExpression& se) {
     } else {
         targetReg = it->second;
     }
-    emit(Instruction{Op::GetErr, targetReg});
+    captureError(targetReg);
 }
 
 void LoweringContext::lowerIfStatement(const ast::IfStatement& s) {
@@ -1741,6 +1792,116 @@ void LoweringContext::emitByteStore(VReg str, VReg index, VReg value) {
     emit(Instruction{Op::Store, {}, addr, value, 8});
 }
 
+void LoweringContext::ensureGuardGlobal() {
+    if (globalIndex.count("__ulang_guard")) return;
+    GlobalVar guard;
+    guard.name = "__ulang_guard";
+    globalIndex[guard.name] = static_cast<uint32_t>(irProg->globals.size());
+    irProg->globals.push_back(std::move(guard));
+}
+
+void LoweringContext::adjustGuard(int delta) {
+    if (!hasMain || delta == 0) return;
+    ensureGuardGlobal();
+    VReg cur = currentFn->newVReg(Type::I64);
+    Instruction load;
+    load.op = Op::LoadGlobal;
+    load.dst = cur;
+    load.callName = "__ulang_guard";
+    load.intVal = 8;
+    emit(std::move(load));
+    VReg d = emitIntConst(delta);
+    VReg next = currentFn->newVReg(Type::I64);
+    emit(Instruction{Op::Add, next, cur, d});
+    Instruction store;
+    store.op = Op::StoreGlobal;
+    store.src1 = next;
+    store.callName = "__ulang_guard";
+    store.intVal = 8;
+    emit(std::move(store));
+}
+
+void LoweringContext::captureError(VReg target) {
+    emit(Instruction{Op::GetErrValue, target});
+    {
+        Instruction done;
+        done.op = Op::ClearErr;
+        emit(std::move(done));
+    }
+    VReg tag = currentFn->newVReg(Type::I64);
+    emit(Instruction{Op::GetErrType, tag});
+    VReg want = currentFn->newVReg(Type::I64);
+    emit(Instruction{Op::ConstInt, want, {}, {}, typeTagHash("string")});
+    VReg isStr = currentFn->newVReg(Type::I8);
+    emit(Instruction{Op::Eq, isStr, tag, want});
+    Block* wrap = currentFn->newBlock("err_wrap");
+    Block* done = currentFn->newBlock("err_done");
+    Instruction br;
+    br.op = Op::Branch;
+    br.src1 = isStr;
+    br.target = wrap;
+    br.elseTgt = done;
+    emit(std::move(br));
+    currentBlock = wrap;
+    VReg obj = currentFn->newVReg(Type::Ptr);
+    VReg size = emitIntConst(16);
+    emit(Instruction{Op::Alloc, obj, size});
+    VReg code = emitIntConst(500);
+    emit(Instruction{Op::Store, {}, obj, code, 0});
+    emit(Instruction{Op::Store, {}, obj, target, 8});
+    emit(Instruction{Op::Copy, target, obj});
+    Instruction jmp;
+    jmp.op = Op::Jmp;
+    jmp.target = done;
+    emit(std::move(jmp));
+    currentBlock = done;
+}
+
+void LoweringContext::emitPanic(const std::string& msg) {
+    VReg str = currentFn->newVReg(Type::Ptr);
+    Instruction cs;
+    cs.op = Op::ConstStr;
+    cs.dst = str;
+    cs.strVal = "panic: " + msg + " (in function " + currentFn->name + ")";
+    emit(std::move(cs));
+    emit(Instruction{Op::Println, {}, str});
+    VReg one = emitIntConst(1);
+    emit(Instruction{Op::Exit, {}, one});
+}
+
+// Terminates the process unless some caller is inside try / ?>>>.
+// Libraries (no main) keep the soft-error behaviour.
+void LoweringContext::emitFatalIfUnguarded(const std::string& msg) {
+    if (!hasMain) return;
+    ensureGuardGlobal();
+    VReg depth = currentFn->newVReg(Type::I64);
+    Instruction load;
+    load.op = Op::LoadGlobal;
+    load.dst = depth;
+    load.callName = "__ulang_guard";
+    load.intVal = 8;
+    emit(std::move(load));
+    VReg zero = emitIntConst(0);
+    VReg unguarded = currentFn->newVReg(Type::I8);
+    emit(Instruction{Op::Eq, unguarded, depth, zero});
+    Block* fatal = currentFn->newBlock("fatal");
+    Block* soft = currentFn->newBlock("soft_error");
+    Instruction br;
+    br.op = Op::Branch;
+    br.src1 = unguarded;
+    br.target = fatal;
+    br.elseTgt = soft;
+    emit(std::move(br));
+    currentBlock = fatal;
+    emitPanic(msg);
+    // unreachable terminator
+    Instruction jmp;
+    jmp.op = Op::Jmp;
+    jmp.target = soft;
+    emit(std::move(jmp));
+    currentBlock = soft;
+}
+
 void LoweringContext::emitListBoundsCheck(VReg listReg, VReg idxReg) {
     if (!currentFn || !currentBlock) return;
     VReg listLen = currentFn->newVReg(Type::I64);
@@ -1807,6 +1968,7 @@ void LoweringContext::emitListBoundsCheck(VReg listReg, VReg idxReg) {
             emit(std::move(jmp));
         }
     } else {
+        emitFatalIfUnguarded("index out of bounds");
         if (currentFn->returnType != Type::Void) {
             VReg exitCode = currentFn->newVReg(currentFn->returnType);
             emit(Instruction{Op::ConstInt, exitCode, {}, {}, currentFn->name == "main" ? 1 : 0});
@@ -5537,6 +5699,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         std::vector<VReg> args = lowerCallArgs(expr->arguments, matchedDecl);
 
         if (fnName == "exit" && args.size() == 1) {
+            if (hasMain) emit(Instruction{Op::Exit, {}, args[0]});
             emit(Instruction{Op::Ret, {}, args[0]});
             return VReg{-1, Type::Void};
         }
@@ -6036,6 +6199,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::Store, {}, errObj, msgReg, 8});
 
         emit(Instruction{Op::SetErr, {}, errObj});
+        Instruction clr;
+        clr.op = Op::SetErrType;
+        clr.intVal = 0;
+        emit(std::move(clr));
         return errObj;
     }
     if (auto* expr = dynamic_cast<const ast::AwaitExpression*>(&e)) {
@@ -6243,6 +6410,10 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
         LoweringContext ctx(checker, opts);
         ctx.buildLayouts(*prog);
         ctx.collectModuleConstants(*prog);
+        for (const auto& st : prog->statements) {
+            auto* fd = st ? dynamic_cast<const ast::FuncDeclaration*>(st.get()) : nullptr;
+            if (fd && fd->name == "main" && fd->moduleName.empty()) ctx.hasMain = true;
+        }
 
         // 2a. Collect function declarations.  Overloaded and generic functions
         // are not declared eagerly; they are monomorphized at call sites.

@@ -122,6 +122,10 @@ void setBundled(const std::unordered_map<std::string, std::string>& files) {
 std::optional<Resolved> resolve(const std::string& modulePath, const std::string& fromFile) {
     std::string trimmed = trimSpace(modulePath);
     if (trimmed.empty()) return std::nullopt;
+    // Documented as std.*, but implemented under sys/.
+    if (trimmed == "std.threading" || trimmed == "std.multiprocessing") {
+        trimmed = "sys." + trimmed.substr(4);
+    }
 
     {
         std::lock_guard<std::mutex> lock(gMutex);
@@ -157,6 +161,9 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
     // Check compiler binary adjacent standard library directories:
     auto exeDir = getExecutableDir();
     dirs.push_back(exeDir / "std");
+    dirs.push_back(exeDir);                                // release layout: std/ and sys/ sources
+    dirs.push_back(exeDir.parent_path() / "lib" / "ulang"); // make install
+    dirs.push_back(exeDir.parent_path().parent_path());     // source tree: compiler/build
     dirs.push_back(exeDir / "libs");
     dirs.push_back(exeDir.parent_path() / "std");
     dirs.push_back(exeDir.parent_path() / "lib" / "ulang" / "std");

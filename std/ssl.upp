@@ -29,6 +29,7 @@ g_fn_SSL_CTX_set_verify: fnptr = null
 g_fn_SSL_new: fnptr = null
 g_fn_SSL_set_fd: fnptr = null
 g_fn_SSL_set1_host: fnptr = null
+g_fn_SSL_ctrl: fnptr = null
 g_fn_SSL_connect: fnptr = null
 g_fn_SSL_write: fnptr = null
 g_fn_SSL_read: fnptr = null
@@ -73,6 +74,7 @@ func ssl_ensure_openssl() -> bool {
     g_fn_SSL_new = __native_dlsym(g_ssl_lib, "SSL_new")
     g_fn_SSL_set_fd = __native_dlsym(g_ssl_lib, "SSL_set_fd")
     g_fn_SSL_set1_host = __native_dlsym(g_ssl_lib, "SSL_set1_host")
+    g_fn_SSL_ctrl = __native_dlsym(g_ssl_lib, "SSL_ctrl")
     g_fn_SSL_connect = __native_dlsym(g_ssl_lib, "SSL_connect")
     g_fn_SSL_write = __native_dlsym(g_ssl_lib, "SSL_write")
     g_fn_SSL_read = __native_dlsym(g_ssl_lib, "SSL_read")
@@ -85,8 +87,11 @@ pub func create_default_context() -> SSLContext {
     return SSLContext(1, true)
 }
 
-pub func wrap_socket(ctx: SSLContext, sockFd: int) -> int {
+// server_hostname is required when ctx.verify_mode is true: without it any
+// valid certificate, issued for any host, would be accepted.
+pub func wrap_socket(ctx: SSLContext, sockFd: int, server_hostname: string = "") -> int {
     if sockFd < 0 { return -1 }
+    if ctx.verify_mode and server_hostname == "" { return -1 }
     if not ssl_ensure_openssl() { return -1 }
     pMeth := g_fn_TLS_client_method
     pCtxNew := g_fn_SSL_CTX_new
@@ -113,6 +118,24 @@ pub func wrap_socket(ctx: SSLContext, sockFd: int) -> int {
     pSetFd := g_fn_SSL_set_fd
     pConn := g_fn_SSL_connect
     pSetFd(ssl, sockFd)
+    if server_hostname != "" {
+        cHost := ssl_cstr(server_hostname)
+        if g_fn_SSL_ctrl != 0 {
+            pCtrl := g_fn_SSL_ctrl
+            pCtrl(ssl, 55, 0, cHost) // SNI
+        }
+        hostOk := 0
+        if g_fn_SSL_set1_host != 0 {
+            pSetHost := g_fn_SSL_set1_host
+            hostOk = pSetHost(ssl, cHost)
+        }
+        mem.free(cHost)
+        if ctx.verify_mode and hostOk != 1 {
+            pFreeFail := g_fn_SSL_free
+            pFreeFail(ssl)
+            return -1
+        }
+    }
     if pConn(ssl) == 1 {
         return ssl
     }

@@ -564,6 +564,8 @@ pub func chacha20_xor(key32: string, nonce12: string, counter: int, data: string
     return out
 }
 
+// WARNING: the key is derived with a single SHA-256. Pass a random high-entropy
+// key here, NOT a human password (brute force would be cheap).
 pub func encrypt_aead(password_or_key: string, plaintext: string) -> string {
     nonce := random_bytes(12)
     keyHex := sha256(password_or_key + nonce)

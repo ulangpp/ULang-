@@ -15,10 +15,10 @@ func next_u32() -> int {
         if g_rng_state <= 0 { g_rng_state = 123456789 }
         g_rng_seeded = true
     }
-    // 64-bit LCG (Knuth MMIX / PCG-style high bits)
-    g_rng_state = (g_rng_state * 6364136223846793005 + 1442695040888963407) % 4294967296
-    if g_rng_state < 0 { g_rng_state = -g_rng_state }
-    return g_rng_state
+    // 64-bit LCG (wraps mod 2^64). Return the high bits: the low bits of a
+    // power-of-two LCG have very short periods.
+    g_rng_state = g_rng_state * 6364136223846793005 + 1442695040888963407
+    return __bit_and(g_rng_state >> 32, 4294967295)
 }
 
 pub func seed(s: int) {

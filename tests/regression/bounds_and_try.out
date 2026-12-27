@@ -1,0 +1,4 @@
+caught index out of bounds
+1
+10
+panic: index out of bounds (in function get)
