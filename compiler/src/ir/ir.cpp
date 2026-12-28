@@ -1235,11 +1235,170 @@ void vectorizeReductionLoops(Function& fn) {
     }
 }
 
+bool scalarReplaceAllocas(Function& fn) {
+    if (fn.blocks.empty() || fn.isExtern || fn.isAsync) return false;
+
+    std::vector<int> defCount(static_cast<size_t>(fn.nextVRegId) + 1, 0);
+    for (const auto& p : fn.params) {
+        if (p.id >= 0 && p.id < fn.nextVRegId) defCount[p.id]++;
+    }
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
+                defCount[inst->dst.id]++;
+            }
+        }
+    }
+
+    struct AllocaCandidate {
+        int rootId{-1};
+        bool escapes{false};
+        std::unordered_map<int64_t, Type> fieldTypes;
+    };
+
+    std::unordered_map<int, AllocaCandidate> cands;
+    std::unordered_map<int, int> regToRoot; // vreg id -> root alloca ptr id
+
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->op == Op::Alloc && inst->dst.id >= 0 &&
+                inst->dst.id < fn.nextVRegId && defCount[inst->dst.id] == 1) {
+                AllocaCandidate ac;
+                ac.rootId = inst->dst.id;
+                cands[ac.rootId] = std::move(ac);
+                regToRoot[inst->dst.id] = inst->dst.id;
+            }
+        }
+    }
+    if (cands.empty()) return false;
+
+    // Propagate single-def Copy aliases: `v2 = Copy v1`
+    bool aliasChanged = true;
+    while (aliasChanged) {
+        aliasChanged = false;
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->op == Op::Copy && inst->dst.id >= 0 &&
+                    inst->dst.id < fn.nextVRegId && defCount[inst->dst.id] == 1) {
+                    auto it = regToRoot.find(inst->src1.id);
+                    if (it != regToRoot.end() && regToRoot.find(inst->dst.id) == regToRoot.end()) {
+                        regToRoot[inst->dst.id] = it->second;
+                        aliasChanged = true;
+                    }
+                }
+            }
+        }
+    }
+
+    auto markEscape = [&](int id) {
+        auto it = regToRoot.find(id);
+        if (it != regToRoot.end()) {
+            cands[it->second].escapes = true;
+        }
+    };
+
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->op == Op::Alloc && regToRoot.count(inst->dst.id)) {
+                continue;
+            }
+            if (inst->op == Op::Copy && regToRoot.count(inst->src1.id) &&
+                regToRoot.count(inst->dst.id) &&
+                regToRoot[inst->src1.id] == regToRoot[inst->dst.id]) {
+                continue;
+            }
+            if (inst->op == Op::Store && regToRoot.count(inst->src1.id)) {
+                markEscape(inst->src2.id);
+                for (const auto& a : inst->args) markEscape(a.id);
+                int root = regToRoot[inst->src1.id];
+                auto& ac = cands[root];
+                if (ac.fieldTypes.find(inst->intVal) == ac.fieldTypes.end()) {
+                    ac.fieldTypes[inst->intVal] = (inst->src2.type != Type::Void) ? inst->src2.type : Type::I64;
+                }
+                continue;
+            }
+            if (inst->op == Op::Load && regToRoot.count(inst->src1.id)) {
+                markEscape(inst->src2.id);
+                for (const auto& a : inst->args) markEscape(a.id);
+                int root = regToRoot[inst->src1.id];
+                auto& ac = cands[root];
+                Type lt = (inst->dst.type != Type::Void) ? inst->dst.type : Type::I64;
+                ac.fieldTypes[inst->intVal] = lt;
+                continue;
+            }
+            markEscape(inst->src1.id);
+            markEscape(inst->src2.id);
+            for (const auto& a : inst->args) markEscape(a.id);
+        }
+    }
+
+    std::unordered_map<int, std::unordered_map<int64_t, VReg>> scalarMap;
+    std::vector<Instruction> initZeroInsts;
+    for (auto& [rootId, ac] : cands) {
+        if (ac.escapes || ac.fieldTypes.empty()) continue;
+        for (const auto& [off, fType] : ac.fieldTypes) {
+            VReg sr = fn.newVReg(fType);
+            scalarMap[rootId][off] = sr;
+            Instruction z;
+            z.op = (fType == Type::F64) ? Op::ConstFloat : Op::ConstInt;
+            z.dst = sr;
+            z.intVal = 0;
+            z.floatVal = 0.0;
+            initZeroInsts.push_back(std::move(z));
+        }
+    }
+    if (scalarMap.empty()) return false;
+
+    for (auto it = initZeroInsts.rbegin(); it != initZeroInsts.rend(); ++it) {
+        auto ins = std::make_unique<Instruction>(std::move(*it));
+        fn.blocks[0]->instructions.insert(fn.blocks[0]->instructions.begin(), std::move(ins));
+    }
+
+    for (auto& b : fn.blocks) {
+        for (auto& inst : b->instructions) {
+            if (inst->op == Op::Alloc && scalarMap.count(inst->dst.id)) {
+                inst->op = Op::ConstInt;
+                inst->src1 = VReg{};
+                inst->src2 = VReg{};
+                inst->intVal = 0;
+            } else if (inst->op == Op::Copy && regToRoot.count(inst->dst.id) &&
+                       scalarMap.count(regToRoot[inst->dst.id])) {
+                inst->op = Op::ConstInt;
+                inst->src1 = VReg{};
+                inst->src2 = VReg{};
+                inst->intVal = 0;
+            } else if (inst->op == Op::Store && regToRoot.count(inst->src1.id) &&
+                       scalarMap.count(regToRoot[inst->src1.id])) {
+                int root = regToRoot[inst->src1.id];
+                VReg targetReg = scalarMap[root][inst->intVal];
+                VReg valReg = inst->src2;
+                inst->op = Op::Copy;
+                inst->dst = targetReg;
+                inst->src1 = valReg;
+                inst->src2 = VReg{};
+                inst->intVal = 0;
+            } else if (inst->op == Op::Load && regToRoot.count(inst->src1.id) &&
+                       scalarMap.count(regToRoot[inst->src1.id])) {
+                int root = regToRoot[inst->src1.id];
+                VReg srcReg = scalarMap[root][inst->intVal];
+                inst->op = Op::Copy;
+                inst->src1 = srcReg;
+                inst->src2 = VReg{};
+                inst->intVal = 0;
+            }
+        }
+    }
+
+    return true;
+}
+
 void optimizeFunction(Function& fn) {
     for (int iter = 0; iter < 4; ++iter) {
         bool changed = false;
 
         removeUnreachableBlocks(fn);
+
+        if (scalarReplaceAllocas(fn)) changed = true;
 
         // Count definitions per VReg to identify immutable (single-def) values.
         std::vector<int> defCount(static_cast<size_t>(fn.nextVRegId) + 1, 0);
