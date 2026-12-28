@@ -1683,6 +1683,96 @@ void optimizeFunction(Function& fn) {
         }
     }
 
+    // Direct Tail Call Optimization (TCO):
+    // Converts tail-recursive calls `return fn(a0, a1, ...)` (including void tail calls
+    // and calls followed by a Copy or jump to a pure Ret block) into parameter updates + Jmp to entry.
+    if (!fn.blocks.empty() && !fn.isAsync && !fn.isExtern) {
+        bool hasSlotAddr = false;
+        for (const auto& b : fn.blocks) {
+            for (const auto& inst : b->instructions) {
+                if (inst->op == Op::SlotAddr) {
+                    hasSlotAddr = true;
+                    break;
+                }
+            }
+            if (hasSlotAddr) break;
+        }
+
+        if (!hasSlotAddr) {
+            Block* loopTarget = fn.blocks[0].get();
+            bool didDirectTco = false;
+
+            for (auto& b : fn.blocks) {
+                size_t n = b->instructions.size();
+                if (n < 2) continue;
+
+                // Resolve effective terminator (either b ends with Ret, or jumps to a single-instruction Ret block)
+                const Instruction* term = b->instructions[n - 1].get();
+                const Instruction* effectiveRet = nullptr;
+                size_t callSearchEnd = n - 1;
+                if (term->op == Op::Ret) {
+                    effectiveRet = term;
+                } else if (term->op == Op::Jmp && term->target &&
+                           term->target->instructions.size() == 1 &&
+                           term->target->instructions[0]->op == Op::Ret) {
+                    effectiveRet = term->target->instructions[0].get();
+                }
+                if (!effectiveRet) continue;
+
+                // Check for optional Copy between Call and Ret: Call -> [Copy] -> Ret
+                size_t callIdx = callSearchEnd - 1;
+                int expectedRetId = effectiveRet->src1.id;
+                if (callIdx >= 1 && b->instructions[callIdx]->op == Op::Copy &&
+                    b->instructions[callIdx]->dst.id == expectedRetId) {
+                    expectedRetId = b->instructions[callIdx]->src1.id;
+                    --callIdx;
+                }
+
+                auto& iCall = b->instructions[callIdx];
+                if (iCall->op != Op::Call || iCall->callName != fn.name ||
+                    iCall->args.size() != fn.params.size()) {
+                    continue;
+                }
+
+                bool isTailMatch = false;
+                if (fn.returnType == Type::Void && expectedRetId < 0) {
+                    isTailMatch = true;
+                } else if (iCall->dst.id >= 0 && iCall->dst.id == expectedRetId) {
+                    isTailMatch = true;
+                }
+                if (!isTailMatch) continue;
+
+                std::vector<VReg> callArgs = std::move(iCall->args);
+                b->instructions.resize(callIdx);
+
+                std::vector<VReg> temps;
+                temps.reserve(callArgs.size());
+                for (size_t i = 0; i < callArgs.size(); ++i) {
+                    VReg tmp = fn.newVReg(fn.params[i].type);
+                    auto cp = std::make_unique<Instruction>();
+                    cp->op = Op::Copy;
+                    cp->dst = tmp;
+                    cp->src1 = callArgs[i];
+                    b->instructions.push_back(std::move(cp));
+                    temps.push_back(tmp);
+                }
+                for (size_t i = 0; i < temps.size(); ++i) {
+                    auto cp = std::make_unique<Instruction>();
+                    cp->op = Op::Copy;
+                    cp->dst = fn.params[i];
+                    cp->src1 = temps[i];
+                    b->instructions.push_back(std::move(cp));
+                }
+                auto jmp = std::make_unique<Instruction>();
+                jmp->op = Op::Jmp;
+                jmp->target = loopTarget;
+                b->instructions.push_back(std::move(jmp));
+                didDirectTco = true;
+            }
+            (void)didDirectTco;
+        }
+    }
+
     // Tail Recursion Modulo Addition: convert `return other + fn(args)` / `return fn(args) + other`
     // into an accumulator loop so tree/linear recursions (e.g. fib, sum) halve their call depth.
     if (!fn.blocks.empty() && !fn.isAsync && !fn.isExtern &&
@@ -2024,6 +2114,141 @@ void optimizeFunction(Function& fn) {
 } // namespace
 
 void inlineSmallFunctions(Program& prog, OptLevel level = OptLevel::Default) {
+    // In -OM (OptLevel::Max), unroll one level of self-recursion for tiny recursive functions
+    // (e.g., fib(n) -> expands fib(n-1) + fib(n-2) once so CSE deduplicates fib(n-2) and cuts calls by >60%).
+    if (level == OptLevel::Max) {
+        for (auto& fn : prog.functions) {
+            if (!fn || fn.get() == prog.entryFn || fn->isExtern || fn->isAsync || fn->blocks.empty()) continue;
+            if (fn->isNoInline || fn->isCold || fn->blocks.size() > 5) continue;
+
+            size_t instCount = 0;
+            int selfCalls = 0;
+            bool eligible = true;
+            for (const auto& b : fn->blocks) {
+                instCount += b->instructions.size();
+                for (const auto& inst : b->instructions) {
+                    if (inst->op == Op::Call && inst->callName == fn->name) {
+                        ++selfCalls;
+                    } else if (inst->op == Op::SlotAddr || inst->op == Op::CpuIsrStub ||
+                               inst->op == Op::CpuSyscallStub || inst->op == Op::AsyncSpawn) {
+                        eligible = false;
+                        break;
+                    }
+                }
+                if (!eligible) break;
+            }
+            if (!eligible || selfCalls == 0 || instCount > 28) continue;
+
+            // Snapshot original blocks before mutating `fn`
+            struct SnapBlock {
+                std::string name;
+                std::vector<Instruction> insts;
+            };
+            std::vector<SnapBlock> snapBlocks;
+            std::unordered_map<const Block*, size_t> snapIdx;
+            snapBlocks.reserve(fn->blocks.size());
+            for (size_t i = 0; i < fn->blocks.size(); ++i) {
+                snapIdx[fn->blocks[i].get()] = i;
+                SnapBlock sb;
+                sb.name = fn->blocks[i]->name;
+                sb.insts.reserve(fn->blocks[i]->instructions.size());
+                for (const auto& ins : fn->blocks[i]->instructions) {
+                    sb.insts.push_back(*ins);
+                }
+                snapBlocks.push_back(std::move(sb));
+            }
+            std::vector<VReg> snapParams = fn->params;
+            int snapVRegCount = fn->nextVRegId;
+            size_t origBlockCount = fn->blocks.size();
+
+            bool unrolledAny = false;
+            // Visit only original blocks so newly cloned recursive calls are not unrolled infinitely
+            for (size_t bi = 0; bi < origBlockCount; ++bi) {
+                Block* blk = fn->blocks[bi].get();
+                for (size_t ii = 0; ii < blk->instructions.size(); ++ii) {
+                    Instruction* inst = blk->instructions[ii].get();
+                    if (inst->op != Op::Call || inst->callName != fn->name) continue;
+                    if (inst->args.size() != snapParams.size()) continue;
+
+                    VReg callDst = inst->dst;
+                    std::vector<VReg> callArgs = inst->args;
+                    int vregBase = fn->nextVRegId;
+                    fn->nextVRegId += snapVRegCount;
+
+                    auto shiftVReg = [&](VReg r) -> VReg {
+                        if (r.id >= 0) r.id += vregBase;
+                        return r;
+                    };
+
+                    Block* afterBlk = fn->newBlock(blk->name + "_rec_cont");
+                    for (size_t k = ii + 1; k < blk->instructions.size(); ++k) {
+                        afterBlk->instructions.push_back(std::move(blk->instructions[k]));
+                    }
+                    blk->instructions.resize(ii);
+
+                    for (size_t pi = 0; pi < snapParams.size(); ++pi) {
+                        auto cp = std::make_unique<Instruction>();
+                        cp->op = Op::Copy;
+                        cp->dst = shiftVReg(snapParams[pi]);
+                        cp->src1 = callArgs[pi];
+                        blk->instructions.push_back(std::move(cp));
+                    }
+
+                    std::vector<Block*> clonedBlocks;
+                    clonedBlocks.reserve(snapBlocks.size());
+                    for (const auto& sb : snapBlocks) {
+                        clonedBlocks.push_back(fn->newBlock("rec_" + sb.name));
+                    }
+
+                    auto entryJmp = std::make_unique<Instruction>();
+                    entryJmp->op = Op::Jmp;
+                    entryJmp->target = clonedBlocks[0];
+                    blk->instructions.push_back(std::move(entryJmp));
+
+                    for (size_t sbi = 0; sbi < snapBlocks.size(); ++sbi) {
+                        Block* dstB = clonedBlocks[sbi];
+                        for (const auto& srcInst : snapBlocks[sbi].insts) {
+                            if (srcInst.op == Op::Ret) {
+                                if (callDst.type != Type::Void && callDst.id >= 0 && srcInst.src1.id >= 0) {
+                                    auto retCp = std::make_unique<Instruction>();
+                                    retCp->op = Op::Copy;
+                                    retCp->dst = callDst;
+                                    retCp->src1 = shiftVReg(srcInst.src1);
+                                    dstB->instructions.push_back(std::move(retCp));
+                                }
+                                auto retJmp = std::make_unique<Instruction>();
+                                retJmp->op = Op::Jmp;
+                                retJmp->target = afterBlk;
+                                dstB->instructions.push_back(std::move(retJmp));
+                                continue;
+                            }
+                            auto ni = std::make_unique<Instruction>(srcInst);
+                            ni->dst = shiftVReg(ni->dst);
+                            ni->src1 = shiftVReg(ni->src1);
+                            ni->src2 = shiftVReg(ni->src2);
+                            for (auto& a : ni->args) a = shiftVReg(a);
+                            if (ni->target && snapIdx.count(ni->target)) {
+                                ni->target = clonedBlocks[snapIdx[ni->target]];
+                            }
+                            if (ni->elseTgt && snapIdx.count(ni->elseTgt)) {
+                                ni->elseTgt = clonedBlocks[snapIdx[ni->elseTgt]];
+                            }
+                            dstB->instructions.push_back(std::move(ni));
+                        }
+                    }
+
+                    unrolledAny = true;
+                    blk = afterBlk;
+                    ii = static_cast<size_t>(-1); // restart scan at index 0 of `afterBlk`
+                }
+            }
+
+            if (unrolledAny) {
+                optimizeFunction(*fn);
+                optimizeFunction(*fn);
+            }
+        }
+    }
     const size_t maxBlocks = (level == OptLevel::Max) ? 18 : (level == OptLevel::High ? 10 : 4);
     const size_t maxCalleeInsts = (level == OptLevel::Max) ? 160 : (level == OptLevel::High ? 85 : 35);
     const size_t maxCallerInsts = (level == OptLevel::Max) ? 1200 : (level == OptLevel::High ? 640 : 320);
