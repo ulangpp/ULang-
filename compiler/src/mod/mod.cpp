@@ -154,6 +154,7 @@ std::optional<Resolved> resolve(const std::string& modulePath, const std::string
         }
     }
     dirs.push_back(std::filesystem::current_path());
+    dirs.push_back(std::filesystem::current_path() / ".ulang_packages");
 
     // Custom library path overrides (ULANG_LIB_PATH)
     appendEnvSearchPaths(dirs, "ULANG_LIB_PATH");

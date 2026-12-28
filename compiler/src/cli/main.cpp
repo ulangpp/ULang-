@@ -34,6 +34,7 @@
 #include "link/elf/elf32_writer.h"
 #include "link/elf/elf64_arm64_writer.h"
 #include "parser/parser.h"
+#include "pkg/pkg.h"
 #include "token/token.h"
 #include "typecheck/typecheck.h"
 #include "mod/mod.h"
@@ -1089,6 +1090,11 @@ int main(int argc, char** argv) {
     if (command == "lib") {
         return handleLib(args, argv[0]);
     }
+    if (command == "install" || command == "update" || command == "uninstall" ||
+       command == "list" || command == "freeze" || command == "info" ||
+       command == "cache" || command == "search") {
+       return ulang::pkg::handleCommand(command, args);
+   }
 
     std::cerr << gExeName << ": unknown command '" << command << "'\n";
     return usage();
@@ -1143,6 +1149,11 @@ ULANG_API int ulang_main(int argc, char** argv) {
     if (command == "lib") {
         return handleLib(args, argv[0]);
     }
+    if (command == "install" || command == "update" || command == "uninstall" ||
+       command == "list" || command == "freeze" || command == "info" ||
+       command == "cache" || command == "search") {
+       return ulang::pkg::handleCommand(command, args);
+   }
     std::cerr << gExeName << ": unknown command '" << command << "'\n";
     return usage();
 }
