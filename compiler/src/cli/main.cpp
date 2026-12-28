@@ -246,6 +246,15 @@ int usage() {
         << "  ir <file>                             emit ULang++ IR for a .upp file\n"
         << "  lib <cmd> [args...]                   manage local ULang++ libraries (init, build, install, ...)\n"
         << "  version                               print compiler version\n"
+        << "  init [<name>]                        Initialize a new ulang.toml package manifest\n"
+        << "  install [<pkg>[@ver]... | -r <file>] Install packages or dependencies from ulang.toml\n"
+        << "  update [<pkg>...] [--dry-run]        Update installed packages to latest tags\n"
+        << "  uninstall <pkg>... [--purge]         Remove installed packages (and cache with --purge)\n"
+        << "  list [--tree | --outdated]           List installed packages or dependency tree\n"
+        << "  freeze [-o <file>]                   Output installed packages in pkg@ver format\n"
+        << "  info <pkg>[@ver] [-c <repo>]         Show remote package metadata without cloning\n"
+        << "  cache (clean | path | verify)        Manage global package cache\n"
+        << "  search <query> [-o <off>] [-l <lim>] Search packages on GitHub (topic: ulang-package)\n"
         << "  --help-all                            show detailed help for all commands and options\n";
     return 2;
 }
@@ -1149,11 +1158,11 @@ ULANG_API int ulang_main(int argc, char** argv) {
     if (command == "lib") {
         return handleLib(args, argv[0]);
     }
-    if (command == "install" || command == "update" || command == "uninstall" ||
-       command == "list" || command == "freeze" || command == "info" ||
-       command == "cache" || command == "search") {
-       return ulang::pkg::handleCommand(command, args);
-   }
+    if (command == "init" || command == "install" || command == "update" ||
+        command == "uninstall" || command == "list" || command == "freeze" ||
+        command == "info" || command == "cache" || command == "search") {
+        return ulang::pkg::handleCommand(command, args);
+    }
     std::cerr << gExeName << ": unknown command '" << command << "'\n";
     return usage();
 }

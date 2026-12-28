@@ -539,6 +539,63 @@ bool installSinglePackage(const std::string& spec,
     return true;
 }
 
+int cmdInit(const std::vector<std::string>& args) {
+    std::error_code ec;
+    fs::path cwd = fs::current_path(ec);
+    if (ec) {
+        std::cerr << "ulang++ init: cannot determine current directory\n";
+        return 1;
+    }
+
+    std::string pkgName = cwd.filename().string();
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        if ((a == "-n" || a == "--name") && i + 1 < args.size()) {
+            pkgName = args[++i];
+        } else if (!a.empty() && a[0] != '-') {
+            pkgName = a;
+        } else {
+            std::cerr << "ulang++ init: unknown option '" << a << "'\n";
+            return 2;
+        }
+    }
+    if (pkgName.empty()) pkgName = "my_package";
+
+    fs::path manifestPath = cwd / "ulang.toml";
+    if (fs::exists(manifestPath, ec)) {
+        std::cerr << "ulang++ init: 'ulang.toml' already exists in " << cwd.string() << "\n";
+        return 1;
+    }
+
+    std::ofstream out(manifestPath);
+    if (!out) {
+        std::cerr << "ulang++ init: failed to write 'ulang.toml'\n";
+        return 1;
+    }
+    out << "[package]\n"
+        << "name = \"" << pkgName << "\"\n"
+        << "version = \"0.1.0\"\n"
+        << "description = \"A ULang++ package\"\n"
+        << "author = \"\"\n\n"
+        << "[dependencies]\n"
+        << "# json = \"v1.0.0\"\n";
+    out.close();
+
+    fs::path entryFile = cwd / (pkgName + ".upp");
+    if (!fs::exists(entryFile, ec) && !fs::exists(cwd / "main.upp", ec)) {
+        std::ofstream src(entryFile);
+        if (src) {
+            src << "func hello() -> string {\n"
+                << "    return \"hello from " << pkgName << "\"\n"
+                << "}\n";
+        }
+        std::cout << "[OK] initialized package '" << pkgName << "' (created ulang.toml and " << pkgName << ".upp)\n";
+    } else {
+        std::cout << "[OK] initialized package '" << pkgName << "' (created ulang.toml)\n";
+    }
+    return 0;
+}
+
 int cmdInstall(const std::vector<std::string>& args) {
     std::vector<std::string> specs;
     std::string reqFile;
@@ -580,8 +637,27 @@ int cmdInstall(const std::vector<std::string>& args) {
     }
 
     if (specs.empty()) {
-        std::cerr << "ulang++ install: specify at least one package or -r <requirements_file>\n";
-        return 2;
+        std::error_code ec;
+        fs::path localManifest = fs::current_path(ec) / "ulang.toml";
+        if (!ec && fs::exists(localManifest, ec)) {
+            std::ifstream mf(localManifest);
+            std::stringstream buf;
+            buf << mf.rdbuf();
+            PackageManifest pm = parseManifestText(buf.str(), "");
+            if (pm.dependencies.empty()) {
+                std::cout << "No dependencies listed in ulang.toml.\n";
+                return 0;
+            }
+            std::cout << "Installing " << pm.dependencies.size() << " dependencies from ulang.toml...\n";
+            specs = std::move(pm.dependencies);
+            // If -p wasn't explicitly overridden, install into project-local .ulang_packages
+            if (installDir != fs::current_path(ec) / ".ulang_packages") {
+                installDir = fs::current_path(ec) / ".ulang_packages";
+            }
+        } else {
+            std::cerr << "ulang++ install: specify packages, -r <requirements_file>, or run inside a directory with 'ulang.toml'\n";
+            return 2;
+        }
     }
 
     fs::path lockPath = lockFilePath(installDir);
@@ -966,6 +1042,7 @@ int cmdSearch(const std::vector<std::string>& args) {
 
 } // namespace
 int handleCommand(const std::string& command, const std::vector<std::string>& args) {
+    if (command == "init")      return cmdInit(args);
     if (command == "install")   return cmdInstall(args);
     if (command == "update")    return cmdUpdate(args);
     if (command == "uninstall") return cmdUninstall(args);
