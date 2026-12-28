@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ir/lower.h"
+#include "ast/ast.h"
 #include "attr/attr.h"
 #include "dunder/dunder.h"
 #include <algorithm>
@@ -710,70 +711,74 @@ public:
 };
 
 void LoweringContext::lowerStatement(const ast::Statement& stmt) {
-    if (auto* blk = dynamic_cast<const ast::BlockStatement*>(&stmt)) {
-        auto savedLocals = locals;
-        auto savedRefLocals = refLocals;
-        for (const auto& sub : blk->statements) {
-            if (sub) lowerStatement(*sub);
-        }
-        locals = std::move(savedLocals);
-        refLocals = std::move(savedRefLocals);
-        return;
-    }
-    if (auto* th = dynamic_cast<const ast::ThrowStatement*>(&stmt)) {
-        VReg val = th->value ? lowerExpression(*th->value) : VReg{-1, Type::Void};
-        if (val.id >= 0) {
-            emit(Instruction{Op::SetErr, {}, val});
-            std::string typeName = "string";
-            auto it = checker.types().find(th->value.get());
-            if (it != checker.types().end()) typeName = it->second->toString();
-            Instruction tag;
-            tag.op = Op::SetErrType;
-            tag.intVal = typeTagHash(typeName);
-            emit(std::move(tag));
-        }
-        auto snapshot = snapshotActiveDestructors();
-        if (!catchTargets.empty()) {
-            emitDestructorCalls(snapshot);
-            Block* target = catchTargets.back();
-            auto thIt = catchTypeHashes.find(target);
-            if (thIt != catchTypeHashes.end()) {
-                VReg tag = currentFn->newVReg(Type::I64);
-                VReg want = currentFn->newVReg(Type::I64);
-                VReg match = currentFn->newVReg(Type::I8);
-                emit(Instruction{Op::GetErrType, tag});
-                emit(Instruction{Op::ConstInt, want, {}, {}, thIt->second});
-                emit(Instruction{Op::Eq, match, tag, want});
-                Instruction branch;
-                branch.op = Op::Branch;
-                branch.src1 = match;
-                branch.target = target;
-                branch.elseTgt = currentFn->newBlock("unhandled");
-                emit(std::move(branch));
-            } else {
-                Instruction jmp;
-                jmp.op = Op::Jmp;
-                jmp.target = target;
-                emit(std::move(jmp));
+    switch (stmt.kind) {
+        case ast::NodeKind::BlockStatement: {
+            auto* blk = dynamic_cast<const ast::BlockStatement*>(&stmt);
+            auto savedLocals = locals;
+            auto savedRefLocals = refLocals;
+            for (const auto& sub : blk->statements) {
+                if (sub) lowerStatement(*sub);
             }
-        } else {
-            if (currentFn && val.id >= 0) emitFatalIfUnguarded("uncaught exception");
-            if (currentFn && currentFn->returnType != Type::Void) {
-                VReg zero = currentFn->newVReg(currentFn->returnType);
-                emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
-                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
-                retDestructors[inst.get()] = std::move(snapshot);
-                emit(std::move(inst));
-            } else {
-                auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
-                retDestructors[inst.get()] = std::move(snapshot);
-                emit(std::move(inst));
-            }
+            locals = std::move(savedLocals);
+            refLocals = std::move(savedRefLocals);
+            return;
         }
-        if (currentFn) currentBlock = currentFn->newBlock("after_throw");
-        return;
-    }
-    if (auto* tr = dynamic_cast<const ast::TryStatement*>(&stmt)) {
+        case ast::NodeKind::ThrowStatement: {
+            auto* th = dynamic_cast<const ast::ThrowStatement*>(&stmt);
+            VReg val = th->value ? lowerExpression(*th->value) : VReg{-1, Type::Void};
+            if (val.id >= 0) {
+                emit(Instruction{Op::SetErr, {}, val});
+                std::string typeName = "string";
+                auto it = checker.types().find(th->value.get());
+                if (it != checker.types().end()) typeName = it->second->toString();
+                Instruction tag;
+                tag.op = Op::SetErrType;
+                tag.intVal = typeTagHash(typeName);
+                emit(std::move(tag));
+            }
+            auto snapshot = snapshotActiveDestructors();
+            if (!catchTargets.empty()) {
+                emitDestructorCalls(snapshot);
+                Block* target = catchTargets.back();
+                auto thIt = catchTypeHashes.find(target);
+                if (thIt != catchTypeHashes.end()) {
+                    VReg tag = currentFn->newVReg(Type::I64);
+                    VReg want = currentFn->newVReg(Type::I64);
+                    VReg match = currentFn->newVReg(Type::I8);
+                    emit(Instruction{Op::GetErrType, tag});
+                    emit(Instruction{Op::ConstInt, want, {}, {}, thIt->second});
+                    emit(Instruction{Op::Eq, match, tag, want});
+                    Instruction branch;
+                    branch.op = Op::Branch;
+                    branch.src1 = match;
+                    branch.target = target;
+                    branch.elseTgt = currentFn->newBlock("unhandled");
+                    emit(std::move(branch));
+                } else {
+                    Instruction jmp;
+                    jmp.op = Op::Jmp;
+                    jmp.target = target;
+                    emit(std::move(jmp));
+                }
+            } else {
+                if (currentFn && val.id >= 0) emitFatalIfUnguarded("uncaught exception");
+                if (currentFn && currentFn->returnType != Type::Void) {
+                    VReg zero = currentFn->newVReg(currentFn->returnType);
+                    emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+                    auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, zero});
+                    retDestructors[inst.get()] = std::move(snapshot);
+                    emit(std::move(inst));
+                } else {
+                    auto inst = std::make_unique<Instruction>(Instruction{Op::Ret, {}, VReg{-1, Type::Void}});
+                    retDestructors[inst.get()] = std::move(snapshot);
+                    emit(std::move(inst));
+                }
+            }
+            if (currentFn) currentBlock = currentFn->newBlock("after_throw");
+            return;
+        }
+    case ast::NodeKind::TryStatement: {
+        const auto* tr = static_cast<const ast::TryStatement*>(&stmt);
         size_t firstTryBlock = currentFn->blocks.size();
         Block* tryBlock = currentFn->newBlock("try_body");
         Block* catchBlock = currentFn->newBlock("catch_body");
@@ -890,11 +895,13 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         currentBlock = endBlock;
         return;
     }
-    if (auto* df = dynamic_cast<const ast::DeferStatement*>(&stmt)) {
+    case ast::NodeKind::DeferStatement: {
+        const auto* df = static_cast<const ast::DeferStatement*>(&stmt);
         if (df->expression && !loweringDeferred) deferredExprs.push_back(df->expression);
         return;
     }
-    if (auto* s = dynamic_cast<const ast::VarDeclaration*>(&stmt)) {
+    case ast::NodeKind::VarDeclaration: {
+        const auto* s = static_cast<const ast::VarDeclaration*>(&stmt);
         if (auto* se = dynamic_cast<ast::StreamExpression*>(s->value.get())) {
             if (se->op == ">>>" || se->op == "?>>>") {
                 if (se->op == "?>>>") {
@@ -986,7 +993,9 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 destructibleScopes.back().push_back({s->name->value, typeName});
             }
         }
-    } else if (auto* s = dynamic_cast<const ast::ReturnStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::ReturnStatement: {
+        const auto* s = static_cast<const ast::ReturnStatement*>(&stmt);
         auto snapshot = snapshotActiveDestructors();
         if (s->value) {
             jsonContainerHint = 0;
@@ -1013,7 +1022,9 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 emit(std::move(inst));
             }
         }
-    } else if (auto* s = dynamic_cast<const ast::ExpressionStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::ExpressionStatement: {
+        const auto* s = static_cast<const ast::ExpressionStatement*>(&stmt);
         if (auto* se = dynamic_cast<ast::StreamExpression*>(s->expression.get())) {
             if (se->op == ">>>" || se->op == "?>>>") {
                 lowerStreamCapture(*se);
@@ -1021,7 +1032,9 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             }
         }
         lowerExpression(*s->expression);
-    } else if (auto* s = dynamic_cast<const ast::AssertStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::AssertStatement: {
+        const auto* s = static_cast<const ast::AssertStatement*>(&stmt);
         VReg condReg = lowerExpression(*s->condition);
         Block* okBlock = currentFn->newBlock("assert_ok");
         Block* failBlock = currentFn->newBlock("assert_fail");
@@ -1039,21 +1052,17 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         emit(Instruction{Op::Ret, {}, errCode});
 
         currentBlock = okBlock;
-    } else if (auto* s = dynamic_cast<const ast::BlockStatement*>(&stmt)) {
-        destructibleScopes.push_back({});
-        for (const auto& inner : s->statements) {
-            lowerStatement(*inner);
-        }
-        // Objects declared in this block are destroyed at its end, in reverse
-        // construction order (whether the block falls through or returns).
-        auto frame = std::move(destructibleScopes.back());
-        destructibleScopes.pop_back();
-        emitDestructorCalls(frame);
-    } else if (auto* s = dynamic_cast<const ast::IfStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::IfStatement: {
+        const auto* s = static_cast<const ast::IfStatement*>(&stmt);
         lowerIfStatement(*s);
-    } else if (auto* s = dynamic_cast<const ast::WhileStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::WhileStatement: {
+        const auto* s = static_cast<const ast::WhileStatement*>(&stmt);
         lowerWhileStatement(*s);
-    } else if (auto* s = dynamic_cast<const ast::LoopStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::LoopStatement: {
+        const auto* s = static_cast<const ast::LoopStatement*>(&stmt);
         Block* bodyBlock = currentFn->newBlock("loop_body");
         Block* afterBlock = currentFn->newBlock("loop_after");
 
@@ -1079,13 +1088,21 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         loopContinue.pop_back();
         loopBreak.pop_back();
         currentBlock = afterBlock;
-    } else if (auto* s = dynamic_cast<const ast::ForStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::ForStatement: {
+        const auto* s = static_cast<const ast::ForStatement*>(&stmt);
         lowerForStatement(*s);
-    } else if (auto* s = dynamic_cast<const ast::ForEachStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::ForEachStatement: {
+        const auto* s = static_cast<const ast::ForEachStatement*>(&stmt);
         lowerIterableLoop(s->variable, *s->iterable, s->body.get());
-    } else if (auto* s = dynamic_cast<const ast::BaForStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::BaForStatement: {
+        const auto* s = static_cast<const ast::BaForStatement*>(&stmt);
         lowerIterableLoop(s->variable, *s->iterable, s->body.get());
-    } else if (auto* s = dynamic_cast<const ast::BaStatement*>(&stmt)) {
+        break;
+    } case ast::NodeKind::BaStatement: {
+        const auto* s = static_cast<const ast::BaStatement*>(&stmt);
         if (s->body) {
             // Spawn background fiber if body does not mutate outer locals;
             // capture any read outer locals by value into the fiber argument buffer.
@@ -1232,21 +1249,36 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 loopBreak = std::move(savedBrk);
             }
         }
-    } else if (auto* s = dynamic_cast<const ast::ThreadsStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::ThreadsStatement: {
+        const auto* s = static_cast<const ast::ThreadsStatement*>(&stmt);
         // Threads blocks execute sequentially unless explicit OS threads are spawned.
         if (s->body) lowerStatement(*s->body);
-    } else if (auto* s = dynamic_cast<const ast::TxStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::TxStatement: {
+        const auto* s = static_cast<const ast::TxStatement*>(&stmt);
         if (s->body) lowerStatement(*s->body);
-    } else if (dynamic_cast<const ast::WaitStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::WaitStatement: {
         usesAsync = true;
         emit(Instruction{Op::AsyncWaitAll});
-    } else if (dynamic_cast<const ast::WatchStatement*>(&stmt) ||
-               dynamic_cast<const ast::TestStatement*>(&stmt) ||
-               dynamic_cast<const ast::MockStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::WatchStatement:
+    case ast::NodeKind::TestStatement:
+    case ast::NodeKind::MockStatement: {
         // Declarations consumed by the test runner / observability runtime.
-    } else if (auto* s = dynamic_cast<const ast::MatchStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::MatchStatement: {
+        const auto* s = static_cast<const ast::MatchStatement*>(&stmt);
         lowerMatchStatement(*s);
-    } else if (dynamic_cast<const ast::BreakStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::BreakStatement: {
         if (loopBreak.empty()) {
             throw std::runtime_error("break outside of loop");
         }
@@ -1256,7 +1288,9 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         jmpInst.target = target;
         emit(std::move(jmpInst));
         currentBlock = currentFn->newBlock("after_break");
-    } else if (dynamic_cast<const ast::ContinueStatement*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::ContinueStatement: {
         if (loopContinue.empty()) {
             throw std::runtime_error("continue outside of loop");
         }
@@ -1266,13 +1300,17 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         jmpInst.target = target;
         emit(std::move(jmpInst));
         currentBlock = currentFn->newBlock("after_continue");
-    } else if (dynamic_cast<const ast::EnumDeclaration*>(&stmt) ||
-               dynamic_cast<const ast::StructDeclaration*>(&stmt) ||
-               dynamic_cast<const ast::ClassDeclaration*>(&stmt) ||
-               dynamic_cast<const ast::UseStatement*>(&stmt) ||
-               dynamic_cast<const ast::FuncDeclaration*>(&stmt)) {
+        break;
+    }
+    case ast::NodeKind::EnumDeclaration:
+    case ast::NodeKind::StructDeclaration:
+    case ast::NodeKind::ClassDeclaration:
+    case ast::NodeKind::UseStatement:
+    case ast::NodeKind::FuncDeclaration: {
         // Handled in layout / declaration passes or imports
-    } else {
+        break;
+    }
+    default:
         throw std::runtime_error("statement not supported yet in native backend");
     }
 }
@@ -3263,7 +3301,9 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
         }
     }
-    if (auto* se = dynamic_cast<const ast::StreamExpression*>(&e)) {
+    switch (e.kind) {
+    case ast::NodeKind::StreamExpression: {
+    const auto* se = static_cast<const ast::StreamExpression*>(&e);
         if ((se->op == "<<" || se->op == ">>") && se->source && se->target) {
             auto isIntOrUInt = [&](const ast::Expression* x) {
                 auto it = checker.types().find(x);
@@ -3279,8 +3319,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 return dst;
             }
         }
+        break;
     }
-    if (auto* expr = dynamic_cast<const ast::IntegerLiteral*>(&e)) {
+    case ast::NodeKind::IntegerLiteral: {
+    const auto* expr = static_cast<const ast::IntegerLiteral*>(&e);
         Type irT = Type::I64;
         auto itT = checker.types().find(&e);
         if (itT != checker.types().end() && itT->second) {
@@ -3293,12 +3335,13 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::ConstInt, dst, {}, {}, val});
         return dst;
     }
-    if (dynamic_cast<const ast::NullLiteral*>(&e)) {
+    case ast::NodeKind::NullLiteral: {
         VReg dst = currentFn->newVReg(Type::Ptr);
         emit(Instruction{Op::ConstInt, dst, {}, {}, 0});
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::StringLiteral*>(&e)) {
+    case ast::NodeKind::StringLiteral: {
+    const auto* expr = static_cast<const ast::StringLiteral*>(&e);
         VReg dst = currentFn->newVReg(Type::Ptr);
         Instruction inst;
         inst.op = Op::ConstStr;
@@ -3307,7 +3350,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(std::move(inst));
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::FloatLiteral*>(&e)) {
+    case ast::NodeKind::FloatLiteral: {
+    const auto* expr = static_cast<const ast::FloatLiteral*>(&e);
         VReg dst = currentFn->newVReg(Type::F64);
         Instruction inst;
         inst.op = Op::ConstFloat;
@@ -3316,12 +3360,14 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(std::move(inst));
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::BooleanLiteral*>(&e)) {
+    case ast::NodeKind::BooleanLiteral: {
+    const auto* expr = static_cast<const ast::BooleanLiteral*>(&e);
         VReg dst = currentFn->newVReg(Type::I8);
         emit(Instruction{Op::ConstBool, dst, {}, {}, expr->value ? 1 : 0});
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::Identifier*>(&e)) {
+    case ast::NodeKind::Identifier: {
+    const auto* expr = static_cast<const ast::Identifier*>(&e);
         auto it = locals.find(expr->value);
         if (it == locals.end()) {
             auto cv = constexprValues.find(expr->value);
@@ -3375,7 +3421,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
         return it->second;
     }
-    if (auto* expr = dynamic_cast<const ast::ListLiteral*>(&e)) {
+    case ast::NodeKind::ListLiteral: {
+    const auto* expr = static_cast<const ast::ListLiteral*>(&e);
         int64_t n = static_cast<int64_t>(expr->elements.size());
         int64_t capVal = n < 4 ? 4 : n;
 
@@ -3412,7 +3459,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::Store, {}, listHdr, capReg, 16});
         return listHdr;
     }
-    if (auto* expr = dynamic_cast<const ast::MapLiteral*>(&e)) {
+    case ast::NodeKind::MapLiteral: {
+    const auto* expr = static_cast<const ast::MapLiteral*>(&e);
         int64_t n = static_cast<int64_t>(expr->pairs.size());
         int64_t capVal = n < 4 ? 4 : n;
 
@@ -3451,7 +3499,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::Store, {}, mapHdr, capReg, 16});
         return mapHdr;
     }
-    if (auto* expr = dynamic_cast<const ast::IndexExpression*>(&e)) {
+    case ast::NodeKind::IndexExpression: {
+    const auto* expr = static_cast<const ast::IndexExpression*>(&e);
         VReg leftReg = lowerExpression(*expr->left);
         VReg idxReg = lowerExpression(*expr->index);
 
@@ -3573,7 +3622,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::Load, resReg, addrReg, {}, 0});
         return resReg;
     }
-    if (auto* expr = dynamic_cast<const ast::DotExpression*>(&e)) {
+    case ast::NodeKind::DotExpression: {
+    const auto* expr = static_cast<const ast::DotExpression*>(&e);
         if (auto* ident = dynamic_cast<ast::Identifier*>(expr->left.get())) {
             if (ident->value == "math") {
                 if (expr->field == "PI" || expr->field == "pi") {
@@ -3641,7 +3691,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{Op::Load, resReg, leftReg, {}, fIt->second});
         return resReg;
     }
-    if (auto* expr = dynamic_cast<const ast::StructInstantiation*>(&e)) {
+    case ast::NodeKind::StructInstantiation: {
+    const auto* expr = static_cast<const ast::StructInstantiation*>(&e);
         auto lIt = structLayouts.find(expr->name);
         if (lIt == structLayouts.end()) {
             throw std::runtime_error("unknown struct/class " + expr->name);
@@ -3663,7 +3714,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
         return objReg;
     }
-    if (auto* expr = dynamic_cast<const ast::AssignExpression*>(&e)) {
+    case ast::NodeKind::AssignExpression: {
+    const auto* expr = static_cast<const ast::AssignExpression*>(&e);
         jsonContainerHint = 0;
         bool assignIsJson = false;
         if (auto tgtIt = checker.types().find(expr->target.get()); tgtIt != checker.types().end()) {
@@ -3942,7 +3994,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
         throw std::runtime_error("assignment to target not supported");
     }
-    if (auto* expr = dynamic_cast<const ast::PrefixExpression*>(&e)) {
+    case ast::NodeKind::PrefixExpression: {
+    const auto* expr = static_cast<const ast::PrefixExpression*>(&e);
         VReg r = lowerExpression(*expr->right);
         VReg dst = currentFn->newVReg(r.type);
         if (expr->op == "-") {
@@ -3956,7 +4009,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::InfixExpression*>(&e)) {
+    case ast::NodeKind::InfixExpression: {
+    const auto* expr = static_cast<const ast::InfixExpression*>(&e);
         // Logical operators short-circuit, so the right operand must only be
         // lowered in the branch that actually evaluates it.
         if (expr->op == "and" || expr->op == "or") {
@@ -4292,7 +4346,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(Instruction{op, dst, leftReg, rightReg});
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::CallExpression*>(&e)) {
+    case ast::NodeKind::CallExpression: {
+    const auto* expr = static_cast<const ast::CallExpression*>(&e);
         // 1. Stdlib module calls: module.func(...)
         if (auto* dot = dynamic_cast<ast::DotExpression*>(expr->function.get())) {
             if (auto* ident = dynamic_cast<ast::Identifier*>(dot->left.get())) {
@@ -6202,7 +6257,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(std::move(callInst));
         return dst;
     }
-    if (auto* expr = dynamic_cast<const ast::ErrExpression*>(&e)) {
+    case ast::NodeKind::ErrExpression: {
+    const auto* expr = static_cast<const ast::ErrExpression*>(&e);
         VReg msgReg;
         if (expr->message) {
             msgReg = lowerExpression(*expr->message);
@@ -6238,7 +6294,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         emit(std::move(clr));
         return errObj;
     }
-    if (auto* expr = dynamic_cast<const ast::AwaitExpression*>(&e)) {
+    case ast::NodeKind::AwaitExpression: {
+    const auto* expr = static_cast<const ast::AwaitExpression*>(&e);
         usesAsync = true;
         VReg awaitable = lowerExpression(*expr->expression);
         Type resIR = awaitable.type;
@@ -6277,6 +6334,9 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         awaitInst.src1 = awaitable;
         emit(std::move(awaitInst));
         return result;
+    }
+    default:
+        break;
     }
 
     throw std::runtime_error("expression not supported in native backend yet");
