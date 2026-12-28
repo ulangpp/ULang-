@@ -586,7 +586,7 @@ MT_TEST(ir, list_bounds_check_and_from_bytes) {
     MT_CHECK_EQ(irRes.ok(), true);
 
     std::string irStr = irRes.program->toString();
-    MT_CHECK(irStr.find("list_chk_upper") != std::string::npos);
+    MT_CHECK(irStr.find("list_ok") != std::string::npos);
     MT_CHECK(irStr.find("list_oob") != std::string::npos);
     MT_CHECK(irStr.find("index out of bounds") != std::string::npos);
     MT_CHECK(irStr.find("fb_cond") != std::string::npos);
