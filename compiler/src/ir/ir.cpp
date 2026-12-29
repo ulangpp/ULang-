@@ -709,6 +709,178 @@ void unrollConstantLoops(Function& fn) {
     }
 }
 
+void unrollLargeScalarLoops(Function& fn) {
+    if (fn.blocks.size() < 3) return;
+
+    std::vector<bool> isConst(fn.nextVRegId, false);
+    std::vector<int64_t> constVal(fn.nextVRegId, 0);
+    std::vector<int> defCount(fn.nextVRegId, 0);
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
+                defCount[inst->dst.id]++;
+                if (inst->op == Op::ConstInt) {
+                    isConst[inst->dst.id] = true;
+                    constVal[inst->dst.id] = inst->intVal;
+                }
+            }
+        }
+    }
+    for (int v = 0; v < fn.nextVRegId; ++v) {
+        if (defCount[v] != 1) isConst[v] = false;
+    }
+
+    std::unordered_map<const Block*, std::vector<Block*>> preds;
+    for (const auto& b : fn.blocks) {
+        if (b->instructions.empty()) continue;
+        const Instruction* term = b->instructions.back().get();
+        if (term->op == Op::Jmp && term->target) preds[term->target].push_back(b.get());
+        else if (term->op == Op::Branch) {
+            if (term->target) preds[term->target].push_back(b.get());
+            if (term->elseTgt) preds[term->elseTgt].push_back(b.get());
+        }
+    }
+
+    size_t origSize = fn.blocks.size();
+    for (size_t bi = 0; bi < origSize; ++bi) {
+        Block* header = fn.blocks[bi].get();
+        if (header->instructions.size() < 2) continue;
+        const Instruction* br = header->instructions.back().get();
+        const Instruction* cmp = header->instructions[header->instructions.size() - 2].get();
+        if (br->op != Op::Branch || !br->target || !br->elseTgt) continue;
+        if (cmp->op != Op::Lt && cmp->op != Op::Le) continue;
+        if (cmp->dst.id != br->src1.id || cmp->src1.type != Type::I64) continue;
+
+        int idxVReg = cmp->src1.id;
+        int limitVReg = cmp->src2.id;
+        if (idxVReg < 0 || limitVReg < 0 || limitVReg >= fn.nextVRegId) continue;
+        if (defCount[limitVReg] != 1) continue;
+        if (isConst[limitVReg] && constVal[limitVReg] <= 16) continue;
+
+        auto itPreds = preds.find(header);
+        if (itPreds == preds.end() || itPreds->second.size() != 2) continue;
+        Block* bodyBlk = br->target;
+        Block* exitBlk = br->elseTgt;
+        if (bodyBlk == header || bodyBlk == exitBlk) continue;
+        if (preds[bodyBlk].size() != 1 || preds[bodyBlk][0] != header) continue;
+        if (bodyBlk->instructions.size() < 2) continue;
+
+        const Instruction* term = bodyBlk->instructions.back().get();
+        if (term->op != Op::Jmp || term->target != header) continue;
+
+        std::vector<const Instruction*> bodyInsts;
+        for (size_t k = 0; k + 1 < bodyBlk->instructions.size(); ++k) {
+            bodyInsts.push_back(bodyBlk->instructions[k].get());
+        }
+        if (bodyInsts.empty() || bodyInsts.size() > 32) continue;
+
+        Block* preheader = (itPreds->second[0] == bodyBlk) ? itPreds->second[1]
+                         : (itPreds->second[1] == bodyBlk ? itPreds->second[0] : nullptr);
+        if (!preheader || preheader->instructions.empty() || preheader->instructions.back()->op != Op::Jmp) continue;
+
+        int stepIdx = -1;
+        bool bodyClean = true;
+        for (size_t k = 0; k < bodyInsts.size(); ++k) {
+            const Instruction* biInst = bodyInsts[k];
+            if (biInst->op == Op::Call || biInst->op == Op::CallPtr ||
+                biInst->op == Op::Branch || biInst->op == Op::Jmp ||
+                biInst->op == Op::Ret || biInst->op == Op::SetErr ||
+                biInst->op == Op::Alloc || biInst->op == Op::Load ||
+                biInst->op == Op::Store || biInst->op == Op::SlotAddr) {
+                bodyClean = false;
+                break;
+            }
+            if (biInst->dst.id == idxVReg) {
+                if (stepIdx != -1) { bodyClean = false; break; }
+                if (biInst->op == Op::Add && biInst->src1.id == idxVReg &&
+                    biInst->src2.id >= 0 && biInst->src2.id < fn.nextVRegId &&
+                    isConst[biInst->src2.id] && constVal[biInst->src2.id] == 1) {
+                    stepIdx = static_cast<int>(k);
+                } else if (biInst->op == Op::Copy && k > 0 &&
+                           bodyInsts[k - 1]->op == Op::Add &&
+                           bodyInsts[k - 1]->dst.id == biInst->src1.id &&
+                           bodyInsts[k - 1]->src1.id == idxVReg &&
+                           bodyInsts[k - 1]->src2.id >= 0 &&
+                           bodyInsts[k - 1]->src2.id < fn.nextVRegId &&
+                           isConst[bodyInsts[k - 1]->src2.id] &&
+                           constVal[bodyInsts[k - 1]->src2.id] == 1) {
+                    stepIdx = static_cast<int>(k);
+                } else {
+                    bodyClean = false;
+                    break;
+                }
+            }
+        }
+        if (!bodyClean || stepIdx < 0) continue;
+
+        // Build 4x unrolled loop before `header` (which remains as the 0..3 tail loop)
+        Block* unrollCond = fn.newBlock(header->name + "_u4_cond");
+        Block* unrollBody = fn.newBlock(bodyBlk->name + "_u4_body");
+
+        // Redirect preheader -> unrollCond
+        preheader->instructions.back()->target = unrollCond;
+
+        // unrollCond: uLimit = limit - (cmp->op == Op::Lt ? 3 : 4); if (idx < uLimit) goto unrollBody else goto header
+        VReg subConst = fn.newVReg(Type::I64);
+        auto cInst = std::make_unique<Instruction>();
+        cInst->op = Op::ConstInt;
+        cInst->dst = subConst;
+        cInst->intVal = (cmp->op == Op::Lt) ? 3 : 4;
+        unrollCond->instructions.push_back(std::move(cInst));
+
+        VReg uLimit = fn.newVReg(Type::I64);
+        auto subInst = std::make_unique<Instruction>();
+        subInst->op = Op::Sub;
+        subInst->dst = uLimit;
+        subInst->src1 = cmp->src2;
+        subInst->src2 = subConst;
+        unrollCond->instructions.push_back(std::move(subInst));
+
+        VReg uCondReg = fn.newVReg(cmp->dst.type);
+        auto uCmp = std::make_unique<Instruction>();
+        uCmp->op = Op::Lt;
+        uCmp->dst = uCondReg;
+        uCmp->src1 = cmp->src1;
+        uCmp->src2 = uLimit;
+        unrollCond->instructions.push_back(std::move(uCmp));
+
+        auto uBr = std::make_unique<Instruction>();
+        uBr->op = Op::Branch;
+        uBr->src1 = uCondReg;
+        uBr->target = unrollBody;
+        uBr->elseTgt = header;
+        unrollCond->instructions.push_back(std::move(uBr));
+
+        // Populate unrollBody with 4 copies of bodyInsts
+        for (int lane = 0; lane < 4; ++lane) {
+            std::unordered_map<int, int> localMap;
+            for (const Instruction* src : bodyInsts) {
+                if (src->dst.id >= 0 && src->dst.id != idxVReg && defCount[src->dst.id] == 1) {
+                    localMap[src->dst.id] = fn.nextVRegId++;
+                }
+            }
+            auto remap = [&](VReg r) -> VReg {
+                auto it = localMap.find(r.id);
+                if (it != localMap.end()) r.id = it->second;
+                return r;
+            };
+            for (const Instruction* src : bodyInsts) {
+                auto cloned = std::make_unique<Instruction>(*src);
+                cloned->dst = remap(cloned->dst);
+                cloned->src1 = remap(cloned->src1);
+                cloned->src2 = remap(cloned->src2);
+                for (auto& a : cloned->args) a = remap(a);
+                unrollBody->instructions.push_back(std::move(cloned));
+            }
+        }
+
+        auto backJmp = std::make_unique<Instruction>();
+        backJmp->op = Op::Jmp;
+        backJmp->target = unrollCond;
+        unrollBody->instructions.push_back(std::move(backJmp));
+    }
+}
+
 // Vectorizes simple array reduction loops: while i < n { acc = acc + arr[i]; i = i + 1 }
 void vectorizeReductionLoops(Function& fn) {
     if (fn.blocks.size() < 4) return;
@@ -2554,12 +2726,16 @@ void optimize(Program& prog, const OptimizeOptions& opts) {
     for (auto& fn : prog.functions) {
         if (fn) optimizeFunction(*fn);
     }
-    if (opts.level >= OptLevel::Max) {
+    if (opts.level == OptLevel::Max) {
         for (auto& fn : prog.functions) {
-            if (fn) {
-                vectorizeReductionLoops(*fn);
+            if (fn && !fn->isExtern) {
+                unrollLargeScalarLoops(*fn);
                 optimizeFunction(*fn);
             }
+        }
+        if (prog.entryFn) {
+            unrollLargeScalarLoops(*prog.entryFn);
+            optimizeFunction(*prog.entryFn);
         }
     }
     inlineSmallFunctions(prog, opts.level);
