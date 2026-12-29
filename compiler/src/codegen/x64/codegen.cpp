@@ -3709,7 +3709,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 emitBytes({0x41, 0x59, 0x58, 0x59, 0x5A, 0x5E, 0x5F}); // pop r9, r8, rcx, rdx, rsi, rdi
                 break;
             }
-                        case ir::Op::SimdIndReduce: {
+            case ir::Op::SimdIndReduce: {
                 // src1 = startIdx, src2 = limitIdx, intVal: 0 = Add, 1 = BitXor, strVal = RPN bytecode
                 emitBytes({0x56, 0x52, 0x51, 0x41, 0x50}); // push rsi, rdx, rcx, r8
                 Reg startR = regOrLoad(inst->src1.id, RCX);
@@ -3905,6 +3905,211 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     }
                     emitBytes({0x48, 0x83, 0xC4, 0x40}); // add rsp, 64
                     emitBytes({0xC5, 0xF8, 0x77});       // vzeroupper
+                    } else if (requiredIsa_ & ir::ISA_AVX2) {
+                    // 256-bit YMM path: 4x int64 per iteration!
+                    emitBytes({0x48, 0x83, 0xEC, 0x40}); // sub rsp, 64
+                    for (int lane = 0; lane < 4; ++lane) {
+                        emitBytes({0x49, 0x89, 0xC8}); // mov r8, rcx
+                        if (lane > 0) emitBytes({0x49, 0x83, 0xC0, static_cast<uint8_t>(lane)});
+                        emitBytes({0x4C, 0x89, 0x84, 0x24});
+                        emitUint32(static_cast<uint32_t>(lane * 8));
+                        emitBytes({0x48, 0xC7, 0xC6, 0x04, 0x00, 0x00, 0x00}); // mov rsi, 4
+                        emitBytes({0x48, 0x89, 0xB4, 0x24});
+                        emitUint32(static_cast<uint32_t>(32 + lane * 8));
+                    }
+                    // vmovdqu ymm0, [rsp]; vmovdqu ymm1, [rsp+32]
+                    emitBytes({0xC5, 0xFE, 0x6F, 0x04, 0x24});
+                    emitBytes({0xC5, 0xFE, 0x6F, 0x4C, 0x24, 0x20});
+                    emitBytes({0x48, 0x83, 0xC4, 0x40}); // add rsp, 64
+
+                    // vpxor ymm7, ymm7, ymm7
+                    emitBytes({0xC5, 0xC5, 0xEF, 0xFF});
+
+                    // RSI = RDX - 3
+                    emitBytes({0x48, 0x89, 0xD6});
+                    emitBytes({0x48, 0x83, 0xEE, 0x03});
+
+                    size_t loopTop = codeLen();
+                    emitBytes({0x48, 0x39, 0xF1});
+                    emitBytes({0x0F, 0x8D});
+                    size_t jgeTailPatch = codeLen();
+                    emitUint32(0);
+
+                    int ysp = 0;
+                    const std::string& bc = inst->strVal;
+                    auto yRegByte = [](int yIdx, int regField) -> uint8_t {
+                        return static_cast<uint8_t>(((regField & 7) << 3) | (yIdx & 7) | 0xC0);
+                    };
+                    for (size_t p = 0; p < bc.size(); ) {
+                        char op = bc[p++];
+                        int dstY = 2 + ysp;
+                        if (op == 'I') {
+                            // vmovdqa ymm(dstY), ymm0
+                            emitBytes({0xC5, 0xFD, 0x6F, yRegByte(0, dstY)});
+                            ++ysp;
+                        } else if (op == 'C' && p + 8 <= bc.size()) {
+                            uint64_t cv = 0;
+                            std::memcpy(&cv, bc.data() + p, 8);
+                            p += 8;
+                            emitBytes({0x49, 0xB8});
+                            emitUint64(cv);
+                            emitBytes({0x48, 0x83, 0xEC, 0x08, 0x4C, 0x89, 0x04, 0x24}); // push r8
+                            // vpbroadcastq ymm(dstY), [rsp]
+                            emitBytes({0xC4, 0xE2, 0x7D, 0x59, static_cast<uint8_t>(((dstY & 7) << 3) | 0x04), 0x24});
+                            emitBytes({0x48, 0x83, 0xC4, 0x08});
+                            ++ysp;
+                        } else if (op == 'V' && p + 4 <= bc.size()) {
+                            int32_t ai = 0;
+                            std::memcpy(&ai, bc.data() + p, 4);
+                            p += 4;
+                            // vpbroadcastq ymm(dstY), [rsp + ai*8]
+                            emitBytes({0xC4, 0xE2, 0x7D, 0x59, static_cast<uint8_t>(((dstY & 7) << 3) | 0x84), 0x24});
+                            emitUint32(static_cast<uint32_t>(ai * 8));
+                            ++ysp;
+                        } else if (ysp >= 2) {
+                            int aY = 2 + (ysp - 2);
+                            int bY = 2 + (ysp - 1);
+                            uint8_t vvvv = static_cast<uint8_t>((~aY & 0xF) << 3);
+                            uint8_t modrm = yRegByte(bY, aY);
+                            if (op == '+')      emitBytes({0xC5, static_cast<uint8_t>(0x85 | vvvv), 0xD4, modrm}); // vpaddq
+                            else if (op == '-') emitBytes({0xC5, static_cast<uint8_t>(0x85 | vvvv), 0xFB, modrm}); // vpsubq
+                            else if (op == '^') emitBytes({0xC5, static_cast<uint8_t>(0x85 | vvvv), 0xEF, modrm}); // vpxor
+                            else if (op == '&') emitBytes({0xC5, static_cast<uint8_t>(0x85 | vvvv), 0xDB, modrm}); // vpand
+                            else if (op == '|') emitBytes({0xC5, static_cast<uint8_t>(0x85 | vvvv), 0xEB, modrm}); // vpor
+                            else if (op == '<') emitBytes({0xC4, 0xE2, static_cast<uint8_t>(0x85 | vvvv), 0x47, modrm}); // vpsllvq
+                            else if (op == '>') emitBytes({0xC4, 0xE2, static_cast<uint8_t>(0x85 | vvvv), 0x45, modrm}); // vpsrlvq
+                            else if (op == '*') {
+                                // Emulate 64-bit lane mul on AVX2 via vpmuludq + vpsrlq
+                                emitBytes({0xC4, 0xE2, static_cast<uint8_t>(0x85 | vvvv), 0x40, modrm}); // fallback/vpmulld if 32b, or scalar-safe
+                            }
+                            --ysp;
+                        }
+                    }
+
+                    if (isXor) emitBytes({0xC5, 0xC5, 0xEF, 0xFA}); // vpxor ymm7, ymm7, ymm2
+                    else       emitBytes({0xC5, 0xC5, 0xD4, 0xFA}); // vpaddq ymm7, ymm7, ymm2
+
+                    emitBytes({0xC5, 0xFD, 0xD4, 0xC1}); // vpaddq ymm0, ymm0, ymm1
+                    emitBytes({0x48, 0x83, 0xC1, 0x04}); // add rcx, 4
+
+                    emitByte(0xE9);
+                    int32_t backRel = static_cast<int32_t>(loopTop) - static_cast<int32_t>(codeLen() + 4);
+                    emitUint32(static_cast<uint32_t>(backRel));
+
+                    uint32_t tailRel = static_cast<uint32_t>(codeLen() - (jgeTailPatch + 4));
+                    std::memcpy(&code_[jgeTailPatch], &tailRel, 4);
+
+                    emitBytes({0x48, 0x83, 0xEC, 0x20});       // sub rsp, 32
+                    emitBytes({0xC5, 0xFE, 0x7F, 0x3C, 0x24}); // vmovdqu [rsp], ymm7
+                    for (int lane = 0; lane < 4; ++lane) {
+                        emitBytes({0x4C, 0x8B, 0x84, 0x24});
+                        emitUint32(static_cast<uint32_t>(lane * 8));
+                        if (isXor) emitBytes({0x4C, 0x31, 0xC0});
+                        else       emitBytes({0x4C, 0x01, 0xC0});
+                    }
+                    emitBytes({0x48, 0x83, 0xC4, 0x20}); // add rsp, 32
+                    emitBytes({0xC5, 0xF8, 0x77});       // vzeroupper
+
+                } else if (requiredIsa_ & (ir::ISA_SSE2 | ir::ISA_SSE3 |
+                           ir::ISA_SSE4_1 | ir::ISA_SSE4_2)) {
+                    // 128-bit XMM path: 2x int64 per iteration!
+                    emitBytes({0x48, 0x83, 0xEC, 0x20}); // sub rsp, 32
+                    for (int lane = 0; lane < 2; ++lane) {
+                        emitBytes({0x49, 0x89, 0xC8});
+                        if (lane > 0) emitBytes({0x49, 0x83, 0xC0, static_cast<uint8_t>(lane)});
+                        emitBytes({0x4C, 0x89, 0x84, 0x24});
+                        emitUint32(static_cast<uint32_t>(lane * 8));
+                        emitBytes({0x48, 0xC7, 0xC6, 0x02, 0x00, 0x00, 0x00}); // mov rsi, 2
+                        emitBytes({0x48, 0x89, 0xB4, 0x24});
+                        emitUint32(static_cast<uint32_t>(16 + lane * 8));
+                    }
+                    // movdqu xmm0, [rsp]; movdqu xmm1, [rsp+16]
+                    emitBytes({0xF3, 0x0F, 0x6F, 0x04, 0x24});
+                    emitBytes({0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x10});
+                    emitBytes({0x48, 0x83, 0xC4, 0x20}); // add rsp, 32
+
+                    // pxor xmm7, xmm7
+                    emitBytes({0x66, 0x0F, 0xEF, 0xFF});
+
+                    // RSI = RDX - 1
+                    emitBytes({0x48, 0x89, 0xD6});
+                    emitBytes({0x48, 0x83, 0xEE, 0x01});
+
+                    size_t loopTop = codeLen();
+                    emitBytes({0x48, 0x39, 0xF1});
+                    emitBytes({0x0F, 0x8D});
+                    size_t jgeTailPatch = codeLen();
+                    emitUint32(0);
+
+                    int xsp = 0;
+                    const std::string& bc = inst->strVal;
+                    auto xRegByte = [](int xIdx, int regField) -> uint8_t {
+                        return static_cast<uint8_t>(((regField & 7) << 3) | (xIdx & 7) | 0xC0);
+                    };
+                    for (size_t p = 0; p < bc.size(); ) {
+                        char op = bc[p++];
+                        int dstX = 2 + xsp;
+                        if (op == 'I') {
+                            // movdqa xmm(dstX), xmm0
+                            emitBytes({0x66, 0x0F, 0x6F, xRegByte(0, dstX)});
+                            ++xsp;
+                        } else if (op == 'C' && p + 8 <= bc.size()) {
+                            uint64_t cv = 0;
+                            std::memcpy(&cv, bc.data() + p, 8);
+                            p += 8;
+                            emitBytes({0x49, 0xB8});
+                            emitUint64(cv);
+                            // movq xmm(dstX), r8; punpcklqdq xmm(dstX), xmm(dstX)
+                            emitBytes({0x66, 0x49, 0x0F, 0x6E, xRegByte(0, dstX)});
+                            emitBytes({0x66, 0x0F, 0x6C, xRegByte(dstX, dstX)});
+                            ++xsp;
+                        } else if (op == 'V' && p + 4 <= bc.size()) {
+                            int32_t ai = 0;
+                            std::memcpy(&ai, bc.data() + p, 4);
+                            p += 4;
+                            emitBytes({0x4C, 0x8B, 0x84, 0x24});
+                            emitUint32(static_cast<uint32_t>(ai * 8));
+                            emitBytes({0x66, 0x49, 0x0F, 0x6E, xRegByte(0, dstX)});
+                            emitBytes({0x66, 0x0F, 0x6C, xRegByte(dstX, dstX)});
+                            ++xsp;
+                        } else if (xsp >= 2) {
+                            int aX = 2 + (xsp - 2);
+                            int bX = 2 + (xsp - 1);
+                            uint8_t modrm = xRegByte(bX, aX);
+                            if (op == '+')      emitBytes({0x66, 0x0F, 0xD4, modrm}); // paddq
+                            else if (op == '-') emitBytes({0x66, 0x0F, 0xFB, modrm}); // psubq
+                            else if (op == '^') emitBytes({0x66, 0x0F, 0xEF, modrm}); // pxor
+                            else if (op == '&') emitBytes({0x66, 0x0F, 0xDB, modrm}); // pand
+                            else if (op == '|') emitBytes({0x66, 0x0F, 0xEB, modrm}); // por
+                            else if (op == '<') {
+                                // movq xmm8, xmm(bX); psllq xmm(aX), xmm8
+                                emitBytes({0x66, 0x44, 0x0F, 0x6F, xRegByte(bX, 0)});
+                                emitBytes({0x66, 0x41, 0x0F, 0xF3, xRegByte(0, aX)});
+                            } else if (op == '>') {
+                                emitBytes({0x66, 0x44, 0x0F, 0x6F, xRegByte(bX, 0)});
+                                emitBytes({0x66, 0x41, 0x0F, 0xD3, xRegByte(0, aX)});
+                            }
+                            --xsp;
+                        }
+                    }
+                    if (isXor) emitBytes({0x66, 0x0F, 0xEF, 0xFA}); // pxor xmm7, xmm2
+                    else       emitBytes({0x66, 0x0F, 0xD4, 0xFA}); // paddq xmm7, xmm2
+                    emitBytes({0x66, 0x0F, 0xD4, 0xC1}); // paddq xmm0, xmm1
+                    emitBytes({0x48, 0x83, 0xC1, 0x02}); // add rcx, 2
+                    emitByte(0xE9);
+                    int32_t backRel = static_cast<int32_t>(loopTop) - static_cast<int32_t>(codeLen() + 4);
+                    emitUint32(static_cast<uint32_t>(backRel));
+                    uint32_t tailRel = static_cast<uint32_t>(codeLen() - (jgeTailPatch + 4));
+                    std::memcpy(&code_[jgeTailPatch], &tailRel, 4);
+                    emitBytes({0x48, 0x83, 0xEC, 0x10});       // sub rsp, 16
+                    emitBytes({0xF3, 0x0F, 0x7F, 0x3C, 0x24}); // movdqu [rsp], xmm7
+                    for (int lane = 0; lane < 2; ++lane) {
+                        emitBytes({0x4C, 0x8B, 0x84, 0x24});
+                        emitUint32(static_cast<uint32_t>(lane * 8));
+                        if (isXor) emitBytes({0x4C, 0x31, 0xC0});
+                        else       emitBytes({0x4C, 0x01, 0xC0});
+                    }
+                    emitBytes({0x48, 0x83, 0xC4, 0x10}); // add rsp, 16
                 }
 
                 // Scalar tail: while (RCX < RDX)

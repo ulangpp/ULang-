@@ -2995,28 +2995,24 @@ void optimize(Program& prog, const OptimizeOptions& opts) {
     for (auto& fn : prog.functions) {
         if (fn) optimizeFunction(*fn);
     }
-    if (opts.level == OptLevel::Max) {
-        for (auto& fn : prog.functions) {
-            if (fn && !fn->isExtern) {
-                unrollLargeScalarLoops(*fn);
-                optimizeFunction(*fn);
-            }
+    bool wantSimd = (opts.level >= OptLevel::Max) || (opts.cpuIsa != 0);
+    if (opts.level >= OptLevel::High || wantSimd) {
+        if (opts.level < OptLevel::High && wantSimd) {
+            inlineSmallFunctions(prog, OptLevel::High);
         }
-        if (prog.entryFn) {
-            unrollLargeScalarLoops(*prog.entryFn);
-            optimizeFunction(*prog.entryFn);
-        }
-    }
-    inlineSmallFunctions(prog, opts.level);
-    if (opts.level >= OptLevel::High) {
         for (auto& fn : prog.functions) {
             if (fn) {
-                unrollConstantLoops(*fn);
+                if (opts.level >= OptLevel::High) {
+                    unrollConstantLoops(*fn);
+                    unrollLargeScalarLoops(*fn);
+                }
                 optimizeFunction(*fn);
             }
         }
-        inlineSmallFunctions(prog, opts.level);
-        if (opts.level >= OptLevel::Max) {
+        if (opts.level >= OptLevel::High) {
+            inlineSmallFunctions(prog, opts.level);
+        }
+        if (wantSimd) {
             for (auto& fn : prog.functions) {
                 if (fn) {
                     vectorizeReductionLoops(*fn);
