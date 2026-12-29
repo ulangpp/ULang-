@@ -105,6 +105,7 @@ std::string_view opToString(Op op) {
     case Op::SimdVecMap:    return "simd_vec_map";
     case Op::SimdVecMinMax:  return "simd_vec_minmax";
     case Op::SimdVecMapScalar: return "simd_vec_map_scalar";
+    case Op::SimdIndReduce: return "simd_ind_reduce";
     case Op::Copy:       return "copy";
     case Op::Add:        return "add";
     case Op::Sub:        return "sub";
@@ -881,6 +882,273 @@ void unrollLargeScalarLoops(Function& fn) {
     }
 }
 
+static void vectorizeInductionLoopsInFunc(Function& fn) {
+    if (fn.blocks.size() < 3 || fn.isExtern || fn.isAsync) return;
+
+    std::vector<bool> isConst(fn.nextVRegId, false);
+    std::vector<int64_t> constVal(fn.nextVRegId, 0);
+    std::vector<int> defCount(fn.nextVRegId, 0);
+    std::vector<const Instruction*> singleDef(fn.nextVRegId, nullptr);
+
+    for (const auto& b : fn.blocks) {
+        for (const auto& inst : b->instructions) {
+            if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
+                defCount[inst->dst.id]++;
+                singleDef[inst->dst.id] = inst.get();
+                if (inst->op == Op::ConstInt) {
+                    isConst[inst->dst.id] = true;
+                    constVal[inst->dst.id] = inst->intVal;
+                }
+            }
+        }
+    }
+    for (int v = 0; v < fn.nextVRegId; ++v) {
+        if (defCount[v] != 1) {
+            isConst[v] = false;
+            singleDef[v] = nullptr;
+        }
+    }
+
+    std::unordered_map<const Block*, std::vector<Block*>> preds;
+    for (const auto& b : fn.blocks) {
+        if (b->instructions.empty()) continue;
+        const Instruction* term = b->instructions.back().get();
+        if (term->op == Op::Jmp && term->target) preds[term->target].push_back(b.get());
+        else if (term->op == Op::Branch) {
+            if (term->target) preds[term->target].push_back(b.get());
+            if (term->elseTgt) preds[term->elseTgt].push_back(b.get());
+        }
+    }
+
+    for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
+        Block* header = fn.blocks[bi].get();
+        if (header->instructions.size() < 2) continue;
+        const Instruction* br = header->instructions.back().get();
+        const Instruction* cmp = header->instructions[header->instructions.size() - 2].get();
+        if (br->op != Op::Branch || !br->target || !br->elseTgt) continue;
+        if (cmp->op != Op::Lt) continue;
+        if (cmp->dst.id != br->src1.id || cmp->src1.type != Type::I64) continue;
+
+        int idxVReg = cmp->src1.id;
+        int limitVReg = cmp->src2.id;
+        if (idxVReg < 0 || limitVReg < 0 || limitVReg >= fn.nextVRegId) continue;
+        if (defCount[limitVReg] != 1) continue;
+
+        auto itPreds = preds.find(header);
+        if (itPreds == preds.end() || itPreds->second.size() != 2) continue;
+        Block* bodyBlk = br->target;
+        Block* exitBlk = br->elseTgt;
+        if (bodyBlk == header || bodyBlk == exitBlk) continue;
+        if (preds[bodyBlk].size() != 1 || preds[bodyBlk][0] != header) continue;
+
+        // Follow linear chain of single-predecessor Jmp blocks back to `header`
+        std::vector<Block*> chainBlocks;
+        std::vector<const Instruction*> chainInsts;
+        Block* curB = bodyBlk;
+        bool validChain = false;
+        for (int hops = 0; hops < 8 && curB; ++hops) {
+            if (curB->instructions.empty()) break;
+            if (curB != bodyBlk && (preds[curB].size() != 1 || preds[curB][0] != chainBlocks.back())) break;
+            chainBlocks.push_back(curB);
+            for (size_t k = 0; k + 1 < curB->instructions.size(); ++k) {
+                chainInsts.push_back(curB->instructions[k].get());
+            }
+            const Instruction* term = curB->instructions.back().get();
+            if (term->op != Op::Jmp || !term->target) break;
+            if (term->target == header) {
+                validChain = true;
+                break;
+            }
+            curB = term->target;
+        }
+
+        if (!validChain || chainInsts.size() < 2) continue;
+
+        Block* latchBlk = chainBlocks.back();
+        Block* preheader = (itPreds->second[0] == latchBlk) ? itPreds->second[1]
+                         : (itPreds->second[1] == latchBlk ? itPreds->second[0] : nullptr);
+        if (!preheader || preheader->instructions.empty() || preheader->instructions.back()->op != Op::Jmp) continue;
+
+        // Verify body has only pure arithmetic, idx += 1, and acc = acc + val (or acc ^ val)
+        int accVReg = -1;
+        int accOp = -1; // 0 = Add, 1 = BitXor
+        int accValVReg = -1;
+        bool hasStep = false;
+        bool ok = true;
+        std::unordered_map<int, const Instruction*> bodyDefs;
+
+        for (size_t k = 0; k < chainInsts.size(); ++k) {
+            const Instruction* ins = chainInsts[k];
+            if (ins->op == Op::Call || ins->op == Op::CallPtr || ins->op == Op::Load ||
+                ins->op == Op::Store || ins->op == Op::Alloc || ins->op == Op::SlotAddr ||
+                ins->op == Op::Branch || ins->op == Op::Jmp || ins->op == Op::Ret ||
+                ins->op == Op::SetErr) {
+                ok = false;
+                break;
+            }
+            if (ins->dst.id == idxVReg) {
+                if (ins->op == Op::Add && ins->src1.id == idxVReg &&
+                    ins->src2.id >= 0 && ins->src2.id < fn.nextVRegId &&
+                    isConst[ins->src2.id] && constVal[ins->src2.id] == 1) {
+                    hasStep = true;
+                } else if (ins->op == Op::Copy && k > 0 &&
+                           chainInsts[k - 1]->op == Op::Add &&
+                           chainInsts[k - 1]->dst.id == ins->src1.id &&
+                           chainInsts[k - 1]->src1.id == idxVReg &&
+                           chainInsts[k - 1]->src2.id >= 0 &&
+                           chainInsts[k - 1]->src2.id < fn.nextVRegId &&
+                           isConst[chainInsts[k - 1]->src2.id] &&
+                           constVal[chainInsts[k - 1]->src2.id] == 1) {
+                    hasStep = true;
+                } else {
+                    ok = false;
+                    break;
+                }
+            } else if ((ins->op == Op::Add || ins->op == Op::BitXor) &&
+                       (ins->src1.id == ins->dst.id || ins->src2.id == ins->dst.id) &&
+                       defCount[ins->dst.id] == 2) {
+                if (accVReg != -1) { ok = false; break; }
+                accVReg = ins->dst.id;
+                accOp = (ins->op == Op::Add) ? 0 : 1;
+                accValVReg = (ins->src1.id == accVReg) ? ins->src2.id : ins->src1.id;
+            } else if (ins->op == Op::Copy && ins->dst.id >= 0 &&
+                       bodyDefs.count(ins->src1.id) &&
+                       (bodyDefs[ins->src1.id]->op == Op::Add ||
+                        bodyDefs[ins->src1.id]->op == Op::BitXor) &&
+                       (bodyDefs[ins->src1.id]->src1.id == ins->dst.id ||
+                        bodyDefs[ins->src1.id]->src2.id == ins->dst.id)) {
+                const Instruction* srcAdd = bodyDefs[ins->src1.id];
+                if (accVReg != -1) { ok = false; break; }
+                accVReg = ins->dst.id;
+                accOp = (srcAdd->op == Op::Add) ? 0 : 1;
+                accValVReg = (srcAdd->src1.id == accVReg) ? srcAdd->src2.id : srcAdd->src1.id;
+                bodyDefs.erase(ins->src1.id);
+            } else if (ins->dst.id >= 0 && ins->dst.id != limitVReg) {
+                if (defCount[ins->dst.id] > 2) { ok = false; break; }
+                bodyDefs[ins->dst.id] = ins;
+            }
+        }
+        if (!ok || !hasStep || accVReg < 0 || accValVReg < 0) continue;
+
+        // Serialize expression DAG rooted at `accValVReg` into RPN bytecode
+        std::string rpn;
+        std::vector<VReg> invArgs;
+        std::unordered_map<int, int> invArgIdx;
+
+        auto emitConst = [&](int64_t c) {
+            rpn.push_back('C');
+            const char* p = reinterpret_cast<const char*>(&c);
+            rpn.append(p, 8);
+        };
+        auto emitInv = [&](VReg r) {
+            int idx = 0;
+            auto it = invArgIdx.find(r.id);
+            if (it != invArgIdx.end()) idx = it->second;
+            else {
+                idx = static_cast<int>(invArgs.size());
+                invArgIdx[r.id] = idx;
+                invArgs.push_back(r);
+            }
+            rpn.push_back('V');
+            const char* p = reinterpret_cast<const char*>(&idx);
+            rpn.append(p, 4);
+        };
+
+        auto serialize = [&](auto& self, int vId, int depth) -> bool {
+            if (depth > 32 || vId < 0 || vId >= fn.nextVRegId) return false;
+            if (vId == idxVReg) {
+                rpn.push_back('I');
+                return true;
+            }
+            if (isConst[vId]) {
+                emitConst(constVal[vId]);
+                return true;
+            }
+            auto bIt = bodyDefs.find(vId);
+            if (bIt == bodyDefs.end()) {
+                if (defCount[vId] == 1) {
+                    emitInv(VReg{vId, Type::I64});
+                    return true;
+                }
+                return false;
+            }
+            const Instruction* d = bIt->second;
+            if (d->op == Op::ConstInt) {
+                emitConst(d->intVal);
+                return true;
+            }
+            if (d->op == Op::Copy) {
+                return self(self, d->src1.id, depth + 1);
+            }
+            char opCh = 0;
+            if (d->op == Op::Add) opCh = '+';
+            else if (d->op == Op::Sub) opCh = '-';
+            else if (d->op == Op::Mul) opCh = '*';
+            else if (d->op == Op::BitXor) opCh = '^';
+            else if (d->op == Op::BitAnd) opCh = '&';
+            else if (d->op == Op::BitOr) opCh = '|';
+            else if (d->op == Op::Shl) opCh = '<';
+            else if (d->op == Op::Shr) opCh = '>';
+            else return false;
+
+            if (!self(self, d->src1.id, depth + 1)) return false;
+            if (!self(self, d->src2.id, depth + 1)) return false;
+            rpn.push_back(opCh);
+            return true;
+        };
+
+        if (!serialize(serialize, accValVReg, 0)) continue;
+
+        // Ensure limitVReg is defined in `preheader` if it lived inside `header`
+        if (singleDef[limitVReg]) {
+            for (const auto& hi : header->instructions) {
+                if (hi.get() == singleDef[limitVReg]) {
+                    preheader->instructions.insert(
+                        preheader->instructions.end() - 1,
+                        std::make_unique<Instruction>(*hi));
+                    break;
+                }
+            }
+        }
+
+        // Replace loop with Op::SimdIndReduce in preheader
+        preheader->instructions.pop_back(); // remove Jmp header
+
+        VReg deltaReg = fn.newVReg(Type::I64);
+        auto simdInst = std::make_unique<Instruction>();
+        simdInst->op = Op::SimdIndReduce;
+        simdInst->dst = deltaReg;
+        simdInst->src1 = VReg{idxVReg, Type::I64};
+        simdInst->src2 = VReg{limitVReg, Type::I64};
+        simdInst->intVal = accOp;
+        simdInst->strVal = std::move(rpn);
+        simdInst->args = std::move(invArgs);
+        preheader->instructions.push_back(std::move(simdInst));
+
+        auto combineAcc = std::make_unique<Instruction>();
+        combineAcc->op = (accOp == 0) ? Op::Add : Op::BitXor;
+        combineAcc->dst = VReg{accVReg, Type::I64};
+        combineAcc->src1 = VReg{accVReg, Type::I64};
+        combineAcc->src2 = deltaReg;
+        preheader->instructions.push_back(std::move(combineAcc));
+
+        auto setIdxDone = std::make_unique<Instruction>();
+        setIdxDone->op = Op::Copy;
+        setIdxDone->dst = VReg{idxVReg, Type::I64};
+        setIdxDone->src1 = VReg{limitVReg, Type::I64};
+        preheader->instructions.push_back(std::move(setIdxDone));
+
+        auto jmpExit = std::make_unique<Instruction>();
+        jmpExit->op = Op::Jmp;
+        jmpExit->target = exitBlk;
+        preheader->instructions.push_back(std::move(jmpExit));
+
+        header->instructions.clear();
+        for (Block* cb : chainBlocks) cb->instructions.clear();
+        bodyBlk->instructions.clear();
+    }
+}
+
 // Vectorizes simple array reduction loops: while i < n { acc = acc + arr[i]; i = i + 1 }
 void vectorizeReductionLoops(Function& fn) {
     if (fn.blocks.size() < 4) return;
@@ -1404,6 +1672,7 @@ void vectorizeReductionLoops(Function& fn) {
                 continue;
             }
         }
+        vectorizeInductionLoopsInFunc(fn);
     }
 }
 
@@ -2749,7 +3018,10 @@ void optimize(Program& prog, const OptimizeOptions& opts) {
         inlineSmallFunctions(prog, opts.level);
         if (opts.level >= OptLevel::Max) {
             for (auto& fn : prog.functions) {
-                if (fn) vectorizeReductionLoops(*fn);
+                if (fn) {
+                    vectorizeReductionLoops(*fn);
+                    vectorizeInductionLoopsInFunc(*fn);
+                }
             }
         }
         for (auto& fn : prog.functions) {

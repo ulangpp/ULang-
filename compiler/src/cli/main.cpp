@@ -660,6 +660,7 @@ int handleBuild(const std::vector<std::string>& args) {
     bool staticStd = false;
     bool sharedStd = false;
     bool timePasses = false;
+    bool dumpIr = false;
     ulang::ir::OptLevel optLevel = ulang::ir::OptLevel::Default;
     std::uint32_t cpuIsa = ulang::ir::ISA_BASE;
 #ifndef _WIN32
@@ -686,7 +687,9 @@ int handleBuild(const std::vector<std::string>& args) {
             staticStd = true;
         } else if (args[i] == "--time-passes") {
             timePasses = true;
-                } else if (args[i] == "-OH" || args[i] == "--opt-high") {
+        } else if (args[i] == "--dump-ir") {
+            dumpIr = true;
+        } else if (args[i] == "-OH" || args[i] == "--opt-high") {
             optLevel = ulang::ir::OptLevel::High;
         } else if (args[i] == "-OM" || args[i] == "--opt-max") {
             optLevel = ulang::ir::OptLevel::Max;
@@ -813,6 +816,10 @@ int handleBuild(const std::vector<std::string>& args) {
     ulang::ir::OptimizeOptions optOpts{optLevel, cpuIsa};
     ulang::ir::optimize(*irRes.program, optOpts);
     timer.end("6. IR Optimize");
+
+    if (dumpIr) {
+        std::cout << "=== Optimized IR ===\n" << irRes.program->toString() << "====================\n";
+    }
 
     timer.begin();
     if (isArm64) {

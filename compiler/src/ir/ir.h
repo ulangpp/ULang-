@@ -144,7 +144,8 @@ enum class Op {
     SimdVecDotF64,
     SimdVecMap,
     SimdVecMinMax,
-    SimdVecMapScalar
+    SimdVecMapScalar,
+    SimdIndReduce
 };
 
 std::string_view opToString(Op op);
