@@ -6343,7 +6343,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         break;
     }
 
-    throw std::runtime_error("expression not supported in native backend yet");
+    throw std::runtime_error("expression " + e.toString() + " not supported in native backend yet");
 }
 
 const ast::FuncDeclaration* LoweringContext::findFuncDeclForArgs(const std::string& name, size_t argCount) const {

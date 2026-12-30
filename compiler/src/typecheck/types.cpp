@@ -267,6 +267,7 @@ bool equal(const TypePtr& a, const TypePtr& b) {
         }
         return true;
     }
+    if (a->toString() == "ptr" && b->toString() == "ptr") return true;
     if (auto ea = std::dynamic_pointer_cast<EnumType>(a)) {
         if (auto eb = std::dynamic_pointer_cast<EnumType>(b)) {
             return ea->name == eb->name;
@@ -391,6 +392,9 @@ bool assignable(const TypePtr& dst, const TypePtr& src) {
             }
             return true;
         }
+    }
+    if (dst->toString() == "ptr" && (src->toString() == "ptr" || src == getString() || src == getInt() || src == getNull())) {
+        return true;
     }
     return false;
 }

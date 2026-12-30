@@ -7,6 +7,11 @@
 #include "dunder/dunder.h"
 #include "mod/mod.h"
 #include <iostream>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace ulang::typecheck {
 
@@ -703,6 +708,13 @@ std::vector<std::shared_ptr<diag::SyntaxError>> Checker::check(const std::shared
     if (program) {
         currentProgram_ = program;
         activeExternLibs_.clear();
+        for (const auto& s : program->statements) {
+            if (auto extDir = std::dynamic_pointer_cast<ast::ExternDirectiveStatement>(s)) {
+                if (!extDir->libraryName.empty()) {
+                    activeExternLibs_.push_back(extDir->libraryName);
+                }
+            }
+        }
         types_.reserve(program->statements.size() * 8 + 256);
         global_->syms.reserve(program->statements.size() + 128);
     }
@@ -717,8 +729,18 @@ std::vector<std::shared_ptr<diag::SyntaxError>> Checker::check(const std::shared
 }
 
 void Checker::stmts(const std::vector<ast::StatementPtr>& statements, const std::shared_ptr<Scope>& sc) {
-    for (const auto& s : statements) {
-        stmt(s, sc);
+    for (size_t i = 0; i < statements.size(); ++i) {
+        if (auto extDir = std::dynamic_pointer_cast<ast::ExternDirectiveStatement>(statements[i])) {
+            if (extDir->singleLine && i + 1 < statements.size()) {
+                auto saved = activeExternLibs_;
+                if (!extDir->libraryName.empty()) activeExternLibs_.push_back(extDir->libraryName);
+                stmt(statements[i + 1], sc);
+                activeExternLibs_ = std::move(saved);
+                ++i;
+                continue;
+            }
+        }
+        stmt(statements[i], sc);
     }
 }
 
@@ -1388,6 +1410,7 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
         }
     }
 
+    activeExternLibs_ = std::move(savedExterns);
     class_ = oldClass;
     fn_ = oldFn;
     inAsyncFunc_ = oldAsync;
@@ -2329,14 +2352,37 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
         }
 
         auto [existingSym, _] = sc->lookup(id->value);
-        const auto& gb = globalBuiltins();
-        if (!existingSym && gb.find(id->value) == gb.end() && !activeExternLibs_.empty()) {
+        if (!existingSym && !activeExternLibs_.empty()) {
+            std::string resolvedLib = activeExternLibs_.back();
+            for (auto it = activeExternLibs_.rbegin(); it != activeExternLibs_.rend(); ++it) {
+#ifdef _WIN32
+                HMODULE h = LoadLibraryA(it->c_str());
+                if (h) {
+                    bool found = (GetProcAddress(h, id->value.c_str()) != nullptr);
+                    FreeLibrary(h);
+                    if (found) { resolvedLib = *it; break; }
+                }
+#else
+                void* h = dlopen(it->c_str(), RTLD_LAZY | RTLD_LOCAL);
+                if (h) {
+                    dlerror();
+                    void* sym = dlsym(h, id->value.c_str());
+                    const char* err = dlerror();
+                    dlclose(h);
+                    if (sym != nullptr && err == nullptr) {
+                        resolvedLib = *it;
+                        break;
+                    }
+                }
+#endif
+            }
+
             auto extFn = std::make_shared<ast::FuncDeclaration>();
             extFn->token = call->token;
             extFn->name = id->value;
             extFn->isExternDll = true;
             extFn->isAutoExtern = true;
-            extFn->externDllName = activeExternLibs_.back();
+            extFn->externDllName = resolvedLib;
 
             std::vector<Param> paramInfos;
             for (size_t i = 0; i < call->arguments.size(); ++i) {

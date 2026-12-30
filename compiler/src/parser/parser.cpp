@@ -514,27 +514,30 @@ ast::StatementPtr Parser::parseStatementInternal() {
             return parseThreadsStatement();
         }
         auto dec = parseDecorator();
-        if (dec) decorators.push_back(dec);
-        skipNewlines();
-    }
-
-    if (!decorators.empty() && decorators[0]->name == "extern") {
-        bool isDeclFollow = curTokenIs(token::FUNC) || curTokenIs(token::STRUCT) ||
-                            curTokenIs(token::CLASS) || curTokenIs(token::ENUM) ||
-                            curTokenIs(token::INTERFACE) || curTokenIs(token::PUB) ||
-                            curTokenIs(token::CONST) || curTokenIs(token::CONSTEXPR) ||
-                            curTokenIs(token::ASYNC) ||
-                            (curTokenIs(token::IDENT) && (peekTokenIs(token::COLON)));
-        if (!isDeclFollow) {
-            auto extStmt = std::make_shared<ast::ExternDirectiveStatement>();
-            extStmt->token = decorators[0]->token;
-            if (decorators[0]->arg) {
-                if (auto sl = std::dynamic_pointer_cast<ast::StringLiteral>(decorators[0]->arg)) {
-                    extStmt->libraryName = sl->value;
+        if (dec) {
+            decorators.push_back(dec);
+            bool hadNewline = curTokenIs(token::NEWLINE);
+            skipNewlines();
+            if (dec->name == "extern") {
+                bool isDeclFollow = curTokenIs(token::FUNC) || curTokenIs(token::STRUCT) ||
+                                    curTokenIs(token::CLASS) || curTokenIs(token::ENUM) ||
+                                    curTokenIs(token::INTERFACE) || curTokenIs(token::PUB) ||
+                                    curTokenIs(token::ASYNC);
+                if (!isDeclFollow) {
+                    auto extStmt = std::make_shared<ast::ExternDirectiveStatement>();
+                    extStmt->token = dec->token;
+                    extStmt->singleLine = !hadNewline;
+                    if (dec->arg) {
+                        if (auto sl = std::dynamic_pointer_cast<ast::StringLiteral>(dec->arg)) {
+                            extStmt->libraryName = sl->value;
+                        }
+                    }
+                    return extStmt;
                 }
             }
-            return extStmt;
+            continue;
         }
+        skipNewlines();
     }
 
     std::string visibility;

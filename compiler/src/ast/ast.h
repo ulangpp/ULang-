@@ -206,6 +206,8 @@ public:
     token::Token token;
     std::string libraryName;
 
+    bool singleLine = false;
+
     void statementNode() override {}
     std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override { return "@extern(\"" + libraryName + "\")"; }

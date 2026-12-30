@@ -1379,6 +1379,59 @@ MT_TEST(codegen, auto_extern_headerless_ffi) {
 #endif
 }
 
+MT_TEST(codegen, auto_extern_scoping_rules) {
+    ensureBuildDir();
+    // 1. Valid function-scoped and single-line @extern usage
+    const std::string okSource =
+        "@extern(\"libm.so.6\")\n"
+        "func only_math() -> float {\n"
+        "    r: float = sqrt(x: float = 16.0)\n"
+        "    return r\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    @extern(\"libc.so.6\") a: int = labs(-77)\n"
+        "    if a != 77 { return 1 }\n"
+        "    m := only_math()\n"
+        "    if m < 3.99 or m > 4.01 { return 2 }\n"
+        "    println(a)\n"
+        "    return 0\n"
+        "}\n";
+
+    {
+        auto lex = std::make_unique<lexer::Lexer>(okSource);
+        parser::Parser p(std::move(lex));
+        auto astProg = p.parseProgram();
+        MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+        typecheck::Checker tc("extern_scope_ok.upp", okSource);
+        MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+    }
+
+    // 2. Verify @extern on function and single line does not leak to subsequent statements
+    const std::string leakSource =
+        "@extern(\"libm.so.6\")\n"
+        "func only_math() -> float {\n"
+        "    r: float = sqrt(x: float = 9.0)\n"
+        "    return r\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    @extern(\"libc.so.6\") a: int = labs(-10)\n"
+        "    b: int = strlen(s: ptr = \"abc\")\n"
+        "    return a + b\n"
+        "}\n";
+
+    {
+        auto lex = std::make_unique<lexer::Lexer>(leakSource);
+        parser::Parser p(std::move(lex));
+        auto astProg = p.parseProgram();
+        MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+        typecheck::Checker tc("extern_scope_leak.upp", leakSource);
+        auto errs = tc.check(astProg);
+        MT_CHECK(!errs.empty());
+    }
+}
+
 MT_TEST(codegen, optimizer_tco_cse_bounds_and_heap_growth_execution) {
     ensureBuildDir();
     std::string source =
