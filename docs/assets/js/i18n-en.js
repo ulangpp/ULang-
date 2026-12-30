@@ -29,7 +29,7 @@ window.ULANG_I18N_EN = {
         "Writes a 64-bit float"
       ]
     },
-    "std.os": {
+    "sys.os": {
       desc: "Cross-platform operating system interface: environment variables, current working directory management, basic file/directory operations, process PID, and immediate exit.",
       docs: [
         "Reads environment variable k (empty string if unset)",
@@ -46,7 +46,7 @@ window.ULANG_I18N_EN = {
         "Terminates the process with exit code"
       ]
     },
-    "std.environ": {
+    "sys.environ": {
       desc: "Minimalist environment variable wrapper with default fallback value support.",
       docs: [
         "Reads environment variable name",
@@ -73,7 +73,7 @@ window.ULANG_I18N_EN = {
       ]
     },
     "std.system": {
-      desc: "High-level file and system utilities built on std.fs: recursive directory creation/removal, tree walk, and binary lookup in PATH.",
+      desc: "High-level file and system utilities built on sys.fs: recursive directory creation/removal, tree walk, and binary lookup in PATH.",
       docs: [
         "Copies file src to dst",
         "Moves or renames a file",
@@ -128,8 +128,8 @@ window.ULANG_I18N_EN = {
         "Memory consumption and uptime of a process"
       ]
     },
-    "std.ring3": {
-      desc: "User-mode (Ring 3) interface: a unified facade over std.env, std.fs, std.process, std.multiprocessing, std.threading, and std.time for process, thread, environment, and file operations.",
+    "hw.ring3": {
+      desc: "User-mode (Ring 3) interface: a unified facade over std.env, sys.fs, std.process, sys.multiprocessing, sys.threading, and std.time for process, thread, environment, and file operations.",
       docs: [
         "PID of the current process",
         "Terminates the process with the given exit code",
@@ -147,7 +147,7 @@ window.ULANG_I18N_EN = {
         "Number of available CPU cores"
       ]
     },
-    "std.udll": {
+    "sys.udll": {
       desc: "Dynamic loading of native shared libraries (.dll on Windows, .so on Linux) and runtime symbol address resolution.",
       docs: [
         "Loads a shared library by name or path",
@@ -157,7 +157,7 @@ window.ULANG_I18N_EN = {
         "Checks that the resolved symbol address is non-zero"
       ]
     },
-    "std.mmap": {
+    "sys.mmap": {
       desc: "Anonymous OS virtual memory page mapping (VirtualAlloc / mmap) with protection flags (RW / RWX) and direct byte/64-bit word access.",
       docs: [
         "Allocates an anonymous memory region of length bytes (prot: 3=RW, 7=RWX)",
@@ -202,13 +202,13 @@ window.ULANG_I18N_EN = {
         "Slash conversion, glob matching, and command lookup"
       ]
     },
-    "std.errno": {
+    "sys.errno": {
       desc: "Decodes numeric OS error codes (POSIX errno) into human-readable messages.",
       docs: [
         "Returns human-readable error message for code err"
       ]
     },
-    "std.signal": {
+    "sys.signal": {
       desc: "Standard POSIX signal numbers, handler registration, and raising signals in the current process.",
       docs: [
         "Constants SIGHUP (1), SIGINT (2), SIGQUIT (3)",
@@ -244,7 +244,7 @@ window.ULANG_I18N_EN = {
         "Watches device events"
       ]
     },
-    "std.win32": {
+    "sys.win32": {
       desc: "Windows OS integration: system registry, Windows services, WMI queries, and Windows edition/version detection.",
       docs: [
         "Windows version and edition info",
@@ -289,7 +289,7 @@ window.ULANG_I18N_EN = {
         "User-space file I/O operations"
       ]
     },
-    "std.idt": {
+    "hw.idt": {
       desc: "Constructs x86-64 Interrupt Descriptor Table (IDT) gates and loads IDTR.",
       docs: [
         "Builds a 16-byte interrupt gate descriptor",
@@ -300,7 +300,7 @@ window.ULANG_I18N_EN = {
         "Executes iret instruction"
       ]
     },
-    "std.pic": {
+    "hw.pic": {
       desc: "Intel 8259 Programmable Interrupt Controller driver (master and slave PICs).",
       docs: [
         "Remaps hardware IRQ vectors (typically 32 and 40 to avoid CPU exceptions)",
@@ -309,13 +309,13 @@ window.ULANG_I18N_EN = {
         "Unmasks (enables) IRQ line irq"
       ]
     },
-    "std.pit": {
+    "hw.pit": {
       desc: "Initializes the 8253/8254 Programmable Interval Timer (1,193,182 Hz base clock).",
       docs: [
         "Programs PIT channel 0 in square-wave rate generator mode at freqHz Hz"
       ]
     },
-    "std.vga": {
+    "hw.vga": {
       desc: "VGA 80x25 text-mode driver (linear framebuffer at 0xB8000 and CRTC cursor ports 0x3D4/0x3D5).",
       docs: [
         "Packs 8-bit VGA color attribute (foreground 0..15, background 0..15)",
@@ -324,7 +324,7 @@ window.ULANG_I18N_EN = {
         "Clears the entire screen with the specified attribute"
       ]
     },
-    "std.serial": {
+    "hw.serial": {
       desc: "16550 UART serial port driver for kernel debugging and I/O over COM1-COM4.",
       docs: [
         "Initializes UART (e.g. port=1016 / 0x3F8, baud=115200)",
@@ -332,7 +332,7 @@ window.ULANG_I18N_EN = {
         "Waits for incoming data and reads a byte"
       ]
     },
-    "std.keyboard": {
+    "hw.keyboard": {
       desc: "i8042 PS/2 keyboard controller access (ports 0x60/0x64) and Set-1 scancode decoding.",
       docs: [
         "Checks output buffer ready flag (port 0x64)",
@@ -340,7 +340,7 @@ window.ULANG_I18N_EN = {
         "Translates Set-1 make scancode to ASCII (or 0)"
       ]
     },
-    "std.pci": {
+    "hw.pci": {
       desc: "PCI Configuration Space Mechanism #1 probing via ports 0xCF8 and 0xCFC.",
       docs: [
         "Reads a 32-bit PCI configuration register",
@@ -348,7 +348,7 @@ window.ULANG_I18N_EN = {
         "Returns 16-bit Device ID"
       ]
     },
-    "std.bitmap": {
+    "hw.bitmap": {
       desc: "Bitset / bitmap helper for physical page allocators (PMM) and free block tracking.",
       docs: [
         "Tests state of bit bitIndex",
@@ -357,20 +357,20 @@ window.ULANG_I18N_EN = {
         "Finds index of first zero bit (or -1)"
       ]
     },
-    "std.fat32": {
+    "hw.fat32": {
       desc: "FAT32 boot sector (BIOS Parameter Block) parser and cluster-to-LBA offset calculator.",
       docs: [
         "Parses 512-byte BPB sector into a struct",
         "Calculates starting LBA sector for cluster"
       ]
     },
-    "std.iso9660": {
+    "hw.iso9660": {
       desc: "ISO 9660 (CD-ROM) image header decoder for OS bootloaders.",
       docs: [
         "Parses Primary Volume Descriptor (sector 16)"
       ]
     },
-    "std.elf_loader": {
+    "hw.elf_loader": {
       desc: "Reads and validates ELF64 executable headers in kernel memory.",
       docs: [
         "Parses ELF64 header (magic, type, machine, entry point, phoff)"
@@ -675,7 +675,7 @@ window.ULANG_I18N_EN = {
         "Extracts machine / login / password entries"
       ]
     },
-    "std.ethernet": {
+    "hw.ethernet": {
       desc: "Ethernet II link-layer frame header parser and MAC address formatter.",
       docs: [
         "EtherType constants (0x0800, 0x0806, 0x86DD)",
@@ -683,21 +683,21 @@ window.ULANG_I18N_EN = {
         "Formats 6 MAC bytes as aa:bb:cc:dd:ee:ff"
       ]
     },
-    "std.arp": {
+    "hw.arp": {
       desc: "Operation constants and parser for Address Resolution Protocol (ARP) packets.",
       docs: [
         "ARP Request (1) and Reply (2) operation codes",
         "Parses ARP packet starting at offset"
       ]
     },
-    "std.icmp": {
+    "hw.icmp": {
       desc: "Message type constants and parser for ICMP protocol headers (ping echo request/reply).",
       docs: [
         "ICMP Echo Reply (0) and Echo Request (8) type codes",
         "Parses 8-byte ICMP header"
       ]
     },
-    "std.fs": {
+    "sys.fs": {
       desc: "Core cross-platform filesystem module (Win32 / POSIX): path manipulation, existence/size checks, directory creation/removal, text read/write, line-by-line I/O, and stdin reading.",
       docs: [
         "Filesystem path operations",
@@ -713,7 +713,7 @@ window.ULANG_I18N_EN = {
       ]
     },
     "std.files": {
-      desc: "Simplified facade over std.fs for concise file and directory handling.",
+      desc: "Simplified facade over sys.fs for concise file and directory handling.",
       docs: [
         "Path metadata checks",
         "Reading and writing file contents",
@@ -814,7 +814,7 @@ window.ULANG_I18N_EN = {
         "Lists entries (name, size) inside archive"
       ]
     },
-    "std.threading": {
+    "sys.threading": {
       desc: "Native OS threads (Win32 CreateThread / POSIX pthread) with function-pointer argument passing, mutexes (Lock), and events (Event).",
       docs: [
         "Current OS thread ID and timeslice yield",
@@ -844,7 +844,7 @@ window.ULANG_I18N_EN = {
         "Task/EventLoop compatibility API"
       ]
     },
-    "std.multiprocessing": {
+    "sys.multiprocessing": {
       desc: "Spawning child processes, capturing stdout, status checks, waiting, and termination.",
       docs: [
         "Number of available CPU cores",
@@ -912,7 +912,7 @@ window.ULANG_I18N_EN = {
         "Number of nodes in tree"
       ]
     },
-    "std.ringbuf": {
+    "hw.ringbuf": {
       desc: "Fixed-capacity circular ring buffer without reallocations.",
       docs: [
         "Creates buffer for capacity elements",
@@ -1076,7 +1076,7 @@ window.ULANG_I18N_EN = {
       ]
     },
     "std.curses": {
-      desc: "Minimal text terminal UI built over std.vga and std.serial.",
+      desc: "Minimal text terminal UI built over hw.vga and hw.serial.",
       docs: [
         "Initializes and tears down screen",
         "Cursor positioning and output on VGA",
@@ -1212,7 +1212,7 @@ window.ULANG_I18N_EN = {
       desc: "Issuing HTTP/HTTPS GET and POST requests with timeouts and TLS certificate verification."
     },
     "threading-lock-workers": {
-      title: "29. Multithreading with OS Threads & Mutexes (std.threading)",
+      title: "29. Multithreading with OS Threads & Mutexes (sys.threading)",
       desc: "Spawning native OS threads via function pointers and awaiting completion with join_thread."
     },
     "asyncio-channels": {
@@ -1229,11 +1229,11 @@ window.ULANG_I18N_EN = {
     },
     "uefi-efi-app": {
       title: "33. UEFI Application (--efi) for Bare-Metal Boot",
-      desc: "Building a native EFI_APPLICATION (bootx64.efi) for UEFI firmware using std.mem and std.bitmap."
+      desc: "Building a native EFI_APPLICATION (bootx64.efi) for UEFI firmware using std.mem and hw.bitmap."
     }
   },
   stdlibExamples: {
-    "std.idt": `#include <std.idt>
+    "hw.idt": `#include <hw.idt>
 
 func isr_stub() { }
 
@@ -1243,19 +1243,19 @@ func setup_idt() {
     idt.write_pointer(524288, 256, 524272)
     idt.load(524272)
 }`,
-    "std.pic": `#include <std.pic>
+    "hw.pic": `#include <hw.pic>
 
 func init_irqs() {
     pic.remap(32, 40)
     pic.unmask_irq(0)   // Enable PIT timer IRQ
     pic.send_eoi(0)
 }`,
-    "std.pit": `#include <std.pit>
+    "hw.pit": `#include <hw.pit>
 
 func init_timer() {
     pit.init(100) // 100 Hz (1 tick every 10 ms)
 }`,
-    "std.vga": `#include <std.vga>
+    "hw.vga": `#include <hw.vga>
 
 func draw_banner() {
     attr := vga.make_color(15, 1) // White on blue

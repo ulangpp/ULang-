@@ -1,326 +1,237 @@
 # ULang++ 2.4.4 Complete Language & Architecture Specification (LLM Reference)
 
-> **Target Audience: Large Language Models (LLMs), AI code assistants, compiler engineers.**
-> **Language Name:** ULang++ (version 2.4.4)
+> **Audience:** LLMs, AI coding assistants, compiler engineers.
+> **Version:** 2.4.4 (working tree)
+> **Canonical executable:** `ulang++` (installer aliases: `u++`, `upp`)
+> **Source extension:** `.upp`
+> **Shared libraries:** `.dll` (Windows PE) / `.so` (Linux ELF)
 > **Repository:** https://github.com/ulangpp/ULang-
-> **Primary Executable:** `u++` (alias `ulang++`)
-> **Source File Extension:** `.upp`
-> **Dynamic Library Extension:** `.dll` (PE x64 on Windows) / `.so` (ELF on Linux)
-> **Default Custom Libs Location:** `ProgramData/ULangLibs/libs/` (Windows) or `/var/lib/ULangLibs/libs/` (Linux)
+
+This file is a compact, corrected reference. See `docs/language_EN.md`, `docs/cli_EN.md`, `docs/stdlib_EN.md`, `OPTIMIZATIONS.md`, and `docs/architecture_EN.md` for full details.
 
 ---
 
-## 1. Quick Syntax & Grammar Cheat Sheet for Code Generation
+## 1. Quick Syntax Cheat Sheet
 
-### 1.1 Program Entry & Statements
-- Files have `.upp` extension.
-- Functions are declared using `func name(params) -> returnType { body }` or `pub func ...` for module exports.
-- Top-level executable scripts can have loose statements or a `func main()`.
-- Variables are declared with `:=` (type-inferred assignment) or assigned with `=`.
-- Dynamic and loose equality (`==` for structural/value comparison, `===` for strict reference/identity equality).
+### Program and declarations
+- Blocks use **curly braces only** (`{ ... }`). Colon/indentation blocks are rejected.
+- Statements are newline-separated; a trailing `;` is accepted after statements/includes, but empty `;` statements are rejected.
+- Comments: `// ...` and `/* ... */`.
+- Functions: `func name(params) -> ReturnType { ... }` or `pub func ...`. `fn` is an alias for `func`.
+- Variables: `x: int = 42`, `x := 42`, assignment `x = 50`.
+- Top-level loose statements and `func main()` are supported.
 
-### 1.2 Primitive Types
-- `int` (64-bit signed integer)
-- `float` (floating-point number)
-- `string` (UTF-8 immutable byte slice with length)
-- `bool` (`true`, `false`)
-- `null` (absence of value)
-- `list[T]` (resizable dynamic array)
-- `map[K, V]` (hash map)
-- `void` (unit / no value)
+### Types
+`int` (64-bit signed), `float` (f64), `u32`, `u64`, `uint`, `string`, `bool`, `null`, `list[T]`, `map[K, V]`, `blob`, `secret`, `json`, `error`, `FileHandle`, `void`, `func`/function values, `T&` references, `T?` nullable, `T | U` unions.
 
-### 1.3 Control Flow
-- `if condition { ... } else if condition { ... } else { ... }`
-- `while condition { ... }`
-- `loop { ... break ... }`
-- `for item in collection { ... }`
-- `for i in 1..=10 { }` (inclusive range) or `1..10` (half-open)
-- Pattern matching: `match val { pattern => { ... }, _ => { ... } }`
+### Literals and strings
+- Numbers: decimal, `0x` hex, `0b` binary, `0o` octal, `_` separators; float fractions/exponents and `ms` timeout suffix.
+- Strings: `'...'`, `"..."`, triple `"""..."""`/`'''...'''`, raw `r"..."`/`` `...` ``.
+- F-strings: `f"Hello, {name}! {{brace}}"` — expressions are `string(...)`-converted.
+- Lists `[1, 2, 3]`, maps `{"a": 1}`.
 
-### 1.4 Module System & Imports
-- `#include <std.io>` - Automatically searches adjacent compiler `result/` and system `ULangLibs` directories.
-- `#include <mymodule>` - Imports `mymodule.upp` in the local directory or custom library path.
-- `#include <./relative/path/mod.upp>` - Explicit relative path.
+### Control flow
+- `if cond { ... } elif cond { ... } else { ... }` — use `elif`; there is no `else if` token sequence.
+- `while cond { ... }`, `loop { ... break ... }`, `for x in 1..10 { }` (half-open), `1..=10` (inclusive), `for x in collection`, `foreach`.
+- `break`, `continue`.
+- `match val { case Pattern { ... } else { ... } }` — NOT `pattern =>`.
+- `try { ... } catch (e) { ... } finally { ... }`, typed `catch (e: Type)`.
+- `throw value`, `defer expr`, `assert(cond)`.
 
-### 1.5 Low-Level Bare-Metal & OS Development Features
-- `std.cpu`: `cpu.in8(port)`, `cpu.out8(port, val)`, `cpu.cli()`, `cpu.sti()`, `cpu.hlt()`.
-- `std.mem`: `mem.read_u8(addr, offset)`, `mem.write_u8(addr, offset, val)`.
-- VGA buffer base: `0xB8000` (753664). COM1 base port: `0x3F8` (1016).
+### Functions and OOP
+- Defaults: `func greet(name: string, prefix: string = "Hello")`.
+- Generics: `func identity[T](x: T) -> T` (monomorphized).
+- Overloads by parameter types; operator overloads `func +(a: Vec, b: Vec) -> Vec`.
+- Structs with defaults, classes with single `extends` inheritance, enums, destructors `func ~Foo(self: Foo)`.
+- Interfaces/traits are parsed and type-level assignability exists, but interface member/method dispatch is not fully implemented; avoid relying on it.
+- Function values: `f := add; f(1, 2)`.
+
+### Operators
+- Arithmetic `+ - * / % **`; comparison `== === != < <= > >=` (`===` currently mostly same as `==`, not reference identity); logical `and or not`; bitwise `& | ^ ~ << >>`.
+- `..`, `..=` ranges; `|` union types; `|>` pipe (`5 |> add_one`).
+- Streams: `expr >> path` append, `expr >! path` overwrite, `expr >>> var` capture.
+- Error capture: `call() ?>>> errVar`, `call() ?>> valueOrErr`.
+- Timeout: expression followed by duration (`call() 500ms`).
+- Blocks: `@ba { ... }`, `@threads(N) { ... }`, `tx { ... }`.
+- No `!==` token.
+
+### Modules
+```ulang
+#include <std.math>
+#include <io>                 // bare angle include resolves to std.io if available
+#include <std.path> as p
+#include <./local_module.upp>
+use std.string
+use std.io as io
+```
+- Standard modules: `std.*` (60 files in `std/`).
+- OS modules: `sys.*` (`sys.fs`, `sys.os`, `sys.environ`, `sys.errno`, `sys.signal`, `sys.mmap`, `sys.time`, `sys.threading`, `sys.multiprocessing`, `sys.udll`, `sys.win32`).
+- Hardware modules: `hw.*` (`hw.idt`, `hw.pic`, `hw.pit`, `hw.vga`, `hw.serial`, `hw.keyboard`, `hw.pci`, `hw.fat32`, `hw.iso9660`, `hw.elf_loader`, `hw.ringbuf`, `hw.bitmap`, `hw.arp`, `hw.ethernet`, `hw.icmp`, `hw.ring3`).
+- Only `std.threading` and `std.multiprocessing` remap to `sys.*`; `std.idt`/`std.ring3`/`std.fs` etc. are wrong names.
 
 ---
 
-## 2. CLI Toolchain Reference (`u++` / `ulang++`)
+## 2. New and Important Features (Recent)
+
+### Compiler attributes (`@...`)
+- `@inline` / `@always_inline` — function, no args; `@noinline` — function, no args.
+- `@hot` — function; increases inline budget. `@cold` — function; inhibits inlining.
+- `@packed` — struct/class; packed layout (enforced for structs).
+- `@align(N)` — function/struct/class/variable; single integer literal, positive power of two 1..65536.
+- `@section("name")` — function/variable; non-empty string.
+- `@link_name("name")` — function/variable; non-empty string.
+- `@deprecated` / `@deprecated("reason")` — any; warning at call/use sites.
+- Unknown decorators (including `@version`) are silently ignored. `@inline` + `@noinline` produces a diagnostic.
+
+### Headerless FFI: `@extern("lib")`
+- Standalone `@extern("lib")` directive activates implicit FFI for unresolved calls that follow (until end of scope/program). As a declaration decorator it applies to that declaration.
+- Typechecker synthesizes an extern function (`isExternDll`, `isAutoExtern`) from call arguments: parameter types from call args (`arg: u32 = value` FFI-typed args allowed), return type from call context or default `int` (i64). Unknown arg conversions emit warnings (`implicit FFI conversion of argument N ...`).
+- Lowering adds `externImports {dllName, exportName}`; PE/ELF writers generate imports/relocations. x64 passes f64 args in XMM registers and returns external f64 in XMM0→RAX.
+
+### Dunder constants
+`__file__` (string), `__dir__`, `__dirname__`, `__name__`, `__version__` (`"2.4.4"`), `__line__` (int, positional), `__column__` (int, positional), `__os__`, `__arch__`, `__exe__`, `__argv__` (`list[string]`), `__compiled__` (bool). Names `__...__` are reserved.
+
+### Package manager (`ulang.toml` + `ulang.lock`)
+- Commands: `init`, `install`, `update`, `uninstall`, `list`, `freeze`, `info`, `cache`, `search`. Requires `git`; remote GitHub lookups use `curl` with clone fallback (`ULang++-Pkg/2.5`).
+- Manifest subset: `[package]` (`name`, `version` default `0.1.0`, `description`, `author`, `repository`/`repo`), `[dependencies]` (`name = "version"` → `name@version`; `""`/`*` → latest tag; no SemVer ranges).
+- Cache: `$ULANG_CACHE_DIR` or `%USERPROFILE%/.ulang/cache` / `$HOME/.ulang/cache`; install default: `./.ulang_packages` when project files exist, otherwise `%LOCALAPPDATA%/ULangLibs/libs` (fallback `%USERPROFILE%/.ulang/libs`) or `$HOME/.ulang/libs`.
+- Lockfile `<installDir>/ulang.lock` with `[[package]]` entries: `name`, `version`, `source`, `commit`, `deps` (comma-separated string).
+
+### Optimization and CLI additions
+- `-OH`/`--opt-high`, `-OM`/`--opt-max`, `-e <sse2|sse3|sse4|sse4.1|sse4.2|avx2|avx512>`, `--dump-ir`, `--time-passes`.
+- `ir --no-opt`; `run --time-passes`.
+- Optimizer passes: constant folding (non-float), algebraic identities, strength reduction (`x * 2^n` → shift, right operand constant only), SROA, copy propagation, DCE, CFG simplification, local CSE (not GVN), LICM, direct TCO + tail-recursion-modulo-addition, small-function inlining, self-recursive inlining at `-OM`, constant-trip full loop unrolling, 4x large scalar loop unrolling, SIMD vectorization (`SimdVecReduce`, `SimdVecDotF64`, `SimdVecMap`, `SimdVecMapScalar`, `SimdIndReduce`). See `OPTIMIZATIONS.md`.
+
+---
+
+## 3. CLI Reference
 
 ```bash
-ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] [--static-std] <file.upp>
-ulang++ run <file.upp>
-ulang++ check <file.upp>
-ulang++ parse <file.upp>
-ulang++ lex [--dump] <file.upp>
-ulang++ ir <file.upp>
-ulang++ lib <cmd> [options]    # delegated to external 'ulang-lib' tool
-ulang++ version
-ulang++ --help-all             # show detailed help for all commands and options
+ulang++ build [options] <file>
+ulang++ run [--time-passes] <file>
+ulang++ lex [--dump] <file>
+ulang++ parse <file>
+ulang++ check <file>
+ulang++ ir [--no-opt] <file>
+ulang++ lib <cmd> [options]      # external ulang-lib/ulib
+ulang++ init|install|update|uninstall|list|freeze|info|cache|search ...
+ulang++ version | --version | -v | --help-all
 ```
 
-### Build Targets
-**Hosted (with standard library):**
-- `windows/amd64` (default on Windows)
-- `windows/arm64` (Windows ARM64)
-- `linux/amd64` (default on Linux)
-- `linux/arm64` (Linux ARM64)
-
-**Bare-metal / OS Development:**
-- `windows/amd64/multiboot` / `linux/amd64/multiboot` (Multiboot 1+2 kernel, x86_64)
-- `windows/arm64/multiboot` / `linux/arm64/multiboot` (Multiboot kernel, ARM64)
-- `windows/amd64/freestanding` / `linux/amd64/freestanding` (Freestanding, no stdlib/CRT, x86_64)
-- `windows/arm64/freestanding` / `linux/arm64/freestanding` (Freestanding, ARM64)
-
-**UEFI Firmware:**
-- `windows/amd64/efi` / `linux/amd64/efi` (UEFI application, x86_64)
-- `windows/arm64/efi` / `linux/arm64/efi` (UEFI application, ARM64)
-
-**Raw Binary:**
-- `raw` / `bin` (raw binary, architecture from `--arch`)
-
-- DLL/Shared library with `--dll` or `-o *.dll` / `-o *.so`
-
-### Architectures
-- `x86_64` (default)
-- `x86_32` / `i386`
-- `arm64` / `aarch64`
+- Build options: `-o`, `--target`, `--arch`, `--gui`/`--no-console`, `--dll`/`--shared`, `--static-std`, `--shared-std`, `-OH`/`--opt-high`, `-OM`/`--opt-max`, `-e <isa>`, `--dump-ir`, `--time-passes`.
+- **No** `--efi`, `--multiboot`, `--freestanding` flags exist; use `--target`.
+- Targets are substring-matched: `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`; targets containing `efi`/`uefi` are UEFI; targets containing `freestanding`/`baremetal`/`kernel` enter the freestanding branch (x86-64 calls `linkMultibootELF`; ARM64 writes freestanding ELF; `raw`/`bin` in the target emits raw inside that branch). `linux/amd64/multiboot` alone currently falls through to normal ELF because `multiboot` is not in the freestanding check.
+- `lex --dump` prints `kind<TAB>line<TAB>column<TAB>hex`; without it prints human-readable tokens.
+- Exit codes: 0 success, 1 compile/runtime/file error, 2 CLI usage error.
 
 ---
 
-## 3. Language Features (ACTUALLY IMPLEMENTED)
+## 4. Standard Library Summary
 
-### Working Features
-- ✅ Static typing with type inference
-- ✅ Union types (`int | string | null`)
-- ✅ Structs with default values
-- ✅ Class inheritance with method overriding
-- ✅ Generics (monomorphized at call sites)
-- ✅ Function overloading
-- ✅ Operator overloading (`func +(a: Vec, b: Vec)`)
-- ✅ Destructors (`func ~Foo(self: Foo)`)
-- ✅ Defer statements
-- ✅ Error handling with `err()`, `?>>>`, `try/catch/finally`, `throw`
-- ✅ Match expressions
-- ✅ Enums
-- ✅ Interfaces (declarative)
-- ✅ Decorators
-- ✅ Const/constexpr
-- ✅ Public/private visibility
-- ✅ Module system with `#include <module>`
-- ✅ All standard control flow (if/elif/else, while, for, loop)
-- ✅ Break/continue
-- ✅ Lambda functions
-- ✅ Assert statements
+Tracked `.upp` modules: **87 total** — 60 in `std/`, 16 in `hw/`, 11 in `sys/`. Builtin signature table: 46 keys. Pure built-ins: `std.cpu`, `std.mem`, `std.math`, `std.list`, `std.env`, `std.process`, `std.cli`. Aliases: `regex → re`, `str → string`, `zip → archive`.
 
-### Partial/Stub Implementation
-- ⚠️ `std.math` - Defined in builtins_table.cpp but NO .upp file exists. Use your own constants/functions.
-- ⚠️ Many stdlib modules - Defined in builtins_table with signatures but may be stubs.
-- ⚠️ AI/ML features - Type signatures exist but unclear if actual integration works.
-
-### Not Working / Missing
-- ❌ Garbage collection (mark-sweep GC exists in runtime/ but not linked)
-- ❌ Green-thread scheduler (exists but not linked)
-- ❌ Real filesystems (bare-metal)
-- ⚠️ Ring 3: `std.ring3` covers hosted user-mode programs (process, threads, env, files); bare-metal user-mode entry exists via `cpu.enter_userspace`, but there is no syscall/ISR runtime
-- ❌ Separate object files/relocations
-- ❌ Value semantics (`T&` references)
-- ❌ Coroutines/atomics (beyond basic atomics in `std.cpu`)
-- ❌ `float` values in `println()`
-- ⚠️ **async/await**: syntax exists and IR ops defined, but codegen is stubbed (returns task ID only); full async runtime not implemented
-- ⚠️ **Interfaces**: declared in parser/AST but not fully implemented in typechecker
+- `std.crypto`: SHA-256, ChaCha20, AEAD, HMAC-SHA256, PBKDF2-HMAC-SHA256, hex/base64, CRC32, Adler32, FNV1a64, RC4, CSPRNG/random sources; built-in signatures also list MD5/SHA-1/SHA-512/AES/HMAC variants.
+- `std.json`: source helpers + built-in `encode`/`parse`/`prettify`/`query`/`stringify`/`validate`.
+- `std.io`: VGA/serial bare-metal I/O; `std.fmt`: `format_hex64`/`write_hex_digit` (no `fmt.hex`); `std.stdlib.atoi(addr: int)`.
+- `std.time` built-in API differs from `sys.time` (`time_ms`, `monotonic_us/ns`, `sleep_ms`, `sleep_sec`, `format_duration`).
+- Compression caveats: `std.bz2` (`UBZ1` RLE), `std.lzma` (wrapper over zstd), `std.zstd` (`UZS1`) are custom limited formats, not real bzip2/LZMA/Zstandard.
+- `sys.signal` is no-op stubs; `sys.mmap.map_anonymous` returns a fake fixed address.
+- Many built-in-only modules (`std.gui`, `std.image`, `std.audio`, `std.db`, `std.devices`, `std.embed`, `std.encoding`, `std.ffi`, `std.formats`, `std.libtorch`, `std.metrics`, `std.mtproto`, `std.platform`, `std.power`, etc.) expose typechecker signatures, some partial/signature-only.
 
 ---
 
-## 4. Standard Library Modules (85+ modules)
+## 5. Built-in Functions (No Import)
 
-### Bare-metal / Low-level (with .upp files)
-- `std.io` - VGA console, serial port I/O
-- `std.cpu` - x86/ARM intrinsics (cli, sti, hlt, pause, in/out, cr0, lidt, iret, etc.)
-- `std.mem` - Memory allocation (bump allocator), read/write
-- `std.string` - strlen, strcmp, memcpy, memset (C-style)
-- `std.fmt` - Hex formatting
-- `std.stdlib` - abs, atoi, rand, srand
-- `std.ctype` - is_digit, is_alpha, etc.
-- `std.idt` - Interrupt Descriptor Table
-- `std.pic` - Programmable Interrupt Controller
-- `std.pit` - Programmable Interval Timer
-- `std.vga`, `std.serial`, `std.keyboard`, `std.pci` - Hardware primitives
-- `std.fat32`, `std.iso9660`, `std.elf_loader` - Header parsers only
-
-### Cross-platform (via native DLL loading)
-- `std.time` - time_ms, monotonic_us/ns, sleep_ms
-- `std.fs` - File operations via Win32/POSIX
-- `std.crypto` - SHA-256, HMAC, RC4, ChaCha20, base64, hex, CSPRNG
-- `std.json` - JSON parsing, serialization, field extraction
-- `std.csv` - CSV parsing
-- `std.ini` - INI parsing
-- `std.base64` - Base64 encode/decode
-- `std.bytes` - Byte operations
-- `std.random` - Random number generation
-- `std.tempfile` - Temporary file operations
-- `std.os` - OS operations
-- `std.ring3` - Ring 3 user-mode facade (process, threads, env, files, time)
-- `std.environ` - Environment variables
-- `std.system` - System operations
-- `std.libpath` - Library path operations
-- `std.files` - File operations
-
-### Compression/Archives
-- `std.zipfile`, `std.tarfile`, `std.gzip`, `std.zlib`, `std.bz2`, `std.lzma`, `std.zstd`
-
-### Networking
-- `std.net`, `std.socket`, `std.http`, `std.ssl`, `std.arp`, `std.ethernet`, `std.icmp`
-
-### Data Structures
-- `std.heap`, `std.queue`, `std.rbtree`, `std.ringbuf`, `std.cache`, `std.itertools`
-
-### Utilities
-- `std.argparse`, `std.logging`, `std.testing`, `std.uuid`, `std.glob`, `std.grep`, `std.regex`, `std.xml`, `std.html`, `std.email`, `std.datetime`, `std.path`, `std.marshal`, `std.mmap`, `std.functools`, `std.fractions`, `std.statistics`, `std.colorsys`, `std.unicodedata`, `std.endian`, `std.errno`, `std.signal`, `std.udll`, `std.hmac`, `std.secrets`, `std.multiprocessing`, `std.threading`, `std.asyncio`, `std.sqlite3`, `std.urllib2`, `std.netrc`, `std.numulang`, `std.bitmap`, `std.wave`, `std.curses`, `std.sched`
-
-### Builtin/Stub Modules (in builtins_table.cpp only)
-These have type signatures but may not have actual implementations:
-- `std.math` - PI, E, sin, cos, sqrt, etc. (NO .upp file exists!)
-- `std.libtorch` - PyTorch integration (AI/ML)
-- `std.audio` - Audio processing
-- `std.gui` - GUI operations
-- `std.image` - Image processing
-- `std.db` - Database operations
-- `std.devices` - Device operations
-- `std.embed` - Embedded resources
-- `std.encoding` - Text encoding
-- `std.ffi` - Foreign Function Interface
-- `std.formats` - Format parsers
-- `std.http` - HTTP (has both .upp and builtin)
-- `std.metrics` - Metrics/prometheus
-- `std.mtproto` - Telegram protocol
-- `std.compress` - Compression (duplicate of individual modules)
-- `std.list` - List operations (builtin, but list is a primitive type)
-- `std.map` - Map operations (builtin, but map is a primitive type)
-- `std.log` - Logging (has both .upp and builtin)
+- I/O: `print(...)`, `println(...)` (strings/ints/floats supported), `input(prompt?)`, `console(...)`.
+- Conversion/strings: `len(x)`, `string(x)`, `int(x)`, `float(x)`, `bool(x)`.
+- Collections: `append(list, elem)`, `push(list, elem)`, `pop(list)`, `keys(map)`, `values(map)`.
+- Math/system: `abs(x)`, `min(a, b)`, `max(a, b)`, `sleep(ms)`, `exit(code)`, `assert(cond)`.
+- `__async_*` and `__native_*` helpers are exposed in the built-in signature table.
 
 ---
 
-## 5. Built-in Functions (No Import Required)
+## 6. What Actually Works vs Limitations
 
-### I/O
-- `print(...)` - output without newline
-- `println(...)` - output with newline
-- `input(prompt?)` - console input
+### Works
+- C++17 AOT compiler to native PE32+/PE ARM64/ELF64/ELF64 ARM64/ELF32/EFI/Multiboot-direct writers.
+- Static typing, inference, unions/nullable, structs/classes/inheritance, generics, overloading, operator overloading, destructors, defer, exceptions, enums, match, const/constexpr, module system, function values, lambdas, attributes, headerless FFI, package manager.
+- async/await lowering + x64 runtime helpers/cooperative scheduler; `@ba`/`@threads`/`tx` blocks; `std.asyncio`, OS threads via `sys.threading`/`std.threading`.
+- `float` in `println` via float-to-string helpers.
+- `T&` references to locals/params/list elements.
+- `blob`, `secret`, `json`, `error`, `FileHandle`, `Future[T]` types; f-strings; streams/pipes/timeouts.
 
-### Strings and Types
-- `len(x)` - length
-- `string(x)` - convert to string
-- `int(x)` - convert to int
-- `float(x)` - convert to float
-- `bool(x)` - convert to bool
-
-### Collections
-- `append(list, elem)` - append element
-- `push(list, elem)` - push to end
-- `pop(list)` - pop last element
-- `keys(map)` - map keys
-- `values(map)` - map values
-
-### Math
-- `abs(x)` - absolute value
-- `min(a, b)` - minimum
-- `max(a, b)` - maximum
-
-### System
-- `sleep(ms)` - sleep
-- `exit(code)` - exit
+### Limitations
+- No separate linker/object files/relocations (direct container writers only); POB object format is only an ADR.
+- No mark-sweep GC or green-thread scheduler linked into generated programs.
+- Interfaces/traits: parsing/type-level assignability only; member dispatch incomplete.
+- Rethrowing and multiple sequential typed catch handlers unsupported.
+- Returning `T&` unsupported; list element references dangle on reallocation.
+- Bare-metal: no full IDT handler dispatch, preemptive scheduler, VM manager, real filesystems, or syscall runtime; Ring 3 entry via `cpu.enter_userspace` only.
+- SIMD codegen only on x86-64; ARM64/x86-32 lack SIMD ops. Some x64 SIMD paths have known caveats (see `OPTIMIZATIONS.md`).
+- `@section`/`@link_name` metadata stored but not consumed by all linkers/codegen.
+- `sys.signal` stubs; compression modules limited as noted above; some built-in signatures have no native implementation.
+- `init` is implemented in `pkg.cpp` and listed in usage; dispatch must include it (fixed in current working tree).
 
 ---
 
-## 6. Example Code
+## 7. Example Code
 
-### Hello World
 ```ulang
-func main() {
-    println("Hello from ULang++!")
-}
-```
+#include <std.math>
+#include <std.crypto>
 
-### Bare-metal Kernel
-```ulang
-#include <std.cpu>
-#include <std.idt>
-
-func kernel_main() {
-    println("Hello from ring 0")
-    idt.write_gate(524288, 0, 4096, 8, 142)
-    idt.write_pointer(524288, 256, 524272)
-    idt.load(524272)
-    loop {
-        cpu.hlt()
-    }
-}
-```
-
-### Generics
-```ulang
-func identity[T](x: T) -> T {
-    return x
+@inline
+func area(r: float) -> float {
+    return math.PI * r * r
 }
 
-i := identity(42)       // identity_int
-s := identity("text")   // identity_string
-```
+func identity[T](x: T) -> T { return x }
 
-### Error Handling
-```ulang
 func safe_div(a: int, b: int) -> int {
-    if b === 0 {
+    if b == 0 {
         err("Division by zero", code=1)
         return 0
     }
     return a / b
 }
 
-failure: error | null = null
-safe_div(10, 0) ?>>> failure
+func main() {
+    name := "World"
+    println(f"Hello, {name}!")
+    println("Area: " + string(area(2.0)))
+    failure: error | null = null
+    safe_div(10, 0) ?>>> failure
+    if failure != null {
+        println("Error: " + failure.msg)
+    }
+}
+```
 
-if failure != null {
-    println("Error: " + failure.msg)
+Bare-metal kernel:
+
+```ulang
+#include <std.cpu>
+#include <hw.idt>
+
+func kernel_main() {
+    println("Hello from ring 0")
+    idt.write_gate(524288, 0, 4096, 8, 142)
+    idt.write_pointer(524288, 256, 524272)
+    idt.load(524272)
+    loop { cpu.hlt() }
 }
 ```
 
 ---
 
-## 7. Key Differences from the Previous (Incorrect) Documentation
+## 8. Verification Sources
 
-### What was documented but DOES NOT exist:
-- ❌ Bytecode VM with JIT acceleration
-- ❌ Dynamic type `json`
-- ❌ Async/await (syntax exists but basic implementation only)
-- ❌ Capability-based sandboxing with `--allow-read`, `--allow-net` flags
-- ❌ Pipeline operators `>>`, `>!`, `>>>` (for files - some syntax exists but not fully implemented)
-- ❌ Background execution `@ba`, `@threads`
-- ❌ Commands: `dll`, `test`, `fmt`, `repl`, `lsp`, `init`, `targets`, `build-runtimes`
-- ❌ Zero-import sandbox system
-
-### What IS actually implemented:
-- ✅ AOT C++ compiler to native binaries
-- ✅ Bare-metal OS development with Ring-0 intrinsics
-- ✅ Generics, overloading, destructors, defer
-- ✅ Cross-platform stdlib via native DLL/so loading
-- ✅ Real cryptography (SHA-256, ChaCha20, etc.)
-- ✅ DLL compilation with exports
-- ✅ UEFI application support
-
----
-
-## 8. Verification
-
-Always verify against actual .upp files in the `std/` directory before using stdlib modules. Some modules are just type stubs in builtins_table.cpp without implementations.
-
-For the most accurate information, refer to:
-- `compiler/src/cli/main.cpp` - Real CLI commands
-- `std/*.upp` - Actual stdlib implementations
-- `examples/*.upp` - Working code examples
-- `compiler/tests/corpus.txt` - Test files that compile
+Prefer the source of truth over older summaries:
+- `compiler/src/cli/main.cpp` — command dispatch, options, help strings.
+- `compiler/src/parser/parser.cpp` — actual grammar.
+- `compiler/src/typecheck/typecheck.cpp` + `builtins_table.cpp` — types/signatures/FFI.
+- `compiler/src/ir/ir.cpp` + `codegen/x64/codegen.cpp` — optimizer and SIMD behavior.
+- `compiler/src/attr/attr.cpp` — attribute validation rules.
+- `compiler/src/pkg/pkg.cpp` — package manager commands/paths.
+- `std/*.upp`, `sys/*.upp`, `hw/*.upp` — source modules.
+- `compiler/tests/` and `tests/` — tested language/behavior examples.

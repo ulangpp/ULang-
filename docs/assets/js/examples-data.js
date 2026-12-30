@@ -729,7 +729,7 @@ func main() -> int {
     cmd: "ulang++ run fs_demo.upp",
     output: `Файлов найдено: 2
 Прочитано: вторая строка`,
-    code: `#include <std.fs>
+    code: `#include <sys.fs>
 #include <std.system>
 
 func main() -> int {
@@ -859,14 +859,14 @@ func main() -> int {
   },
   {
     id: "threading-lock-workers",
-    title: "29. Многопоточность с потоками ОС и мьютексом (std.threading)",
+    title: "29. Многопоточность с потоками ОС и мьютексом (sys.threading)",
     category: "network",
     tags: ["threading", "mutex", "concurrency"],
     desc: "Запуск нескольких нативных потоков ОС через указатель на функцию и ожидание результатов через join_thread.",
     cmd: "ulang++ run threads_demo.upp",
     output: `Worker 1 result: 100
 Worker 2 result: 200`,
-    code: `#include <std.threading>
+    code: `#include <sys.threading>
 
 func compute(val: int) -> int {
     return val * 10
@@ -955,10 +955,10 @@ func main() -> int {
     output: `ULang++ Kernel booted in Ring 0!
 IDT & PIC & PIT initialized`,
     code: `#include <std.cpu>
-#include <std.vga>
-#include <std.idt>
-#include <std.pic>
-#include <std.pit>
+#include <hw.vga>
+#include <hw.idt>
+#include <hw.pic>
+#include <hw.pit>
 
 func kernel_main() {
     cpu.cli()
@@ -985,12 +985,12 @@ func kernel_main() {
     title: "33. UEFI-приложение (--efi) для загрузки без ОС",
     category: "osdev",
     tags: ["uefi", "efi", "bootloader"],
-    desc: "Сборка нативного EFI_APPLICATION (bootx64.efi) для прошивок UEFI с использованием std.mem и std.bitmap.",
+    desc: "Сборка нативного EFI_APPLICATION (bootx64.efi) для прошивок UEFI с использованием std.mem и hw.bitmap.",
     cmd: "ulang++ build --efi -o bootx64.efi uefi_app.upp",
     output: `ULang++ UEFI Boot Application
 PMM first free page: 2`,
     code: `#include <std.mem>
-#include <std.bitmap>
+#include <hw.bitmap>
 
 func main() -> int {
     println("ULang++ UEFI Boot Application")

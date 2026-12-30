@@ -46,9 +46,9 @@ func main() -> int {
 }`
   },
   {
-    name: "std.os",
+    name: "sys.os",
     category: "system",
-    source: "std/os.upp",
+    source: "sys/os.upp",
     desc: "Кроссплатформенный интерфейс операционной системы: переменные окружения, смена и получение текущей директории, базовые операции с файлами/каталогами, PID процесса и немедленный выход.",
     funcs: [
       { sig: "pub func getenv(k: string) -> string", doc: "Читает переменную окружения k (пустая строка, если не задана)" },
@@ -64,7 +64,7 @@ func main() -> int {
       { sig: "pub func getpid() -> int", doc: "Возвращает идентификатор текущего процесса (PID)" },
       { sig: "pub func exit_process(code: int)", doc: "Завершает процесс с кодом возврата code" }
     ],
-    example: `#include <std.os>
+    example: `#include <sys.os>
 
 func main() -> int {
     println("CWD: " + os.getcwd())
@@ -73,9 +73,9 @@ func main() -> int {
 }`
   },
   {
-    name: "std.environ",
+    name: "sys.environ",
     category: "system",
-    source: "std/environ.upp",
+    source: "sys/environ.upp",
     desc: "Минималистичная обёртка над переменными окружения с поддержкой значения по умолчанию.",
     funcs: [
       { sig: "pub func get(name: string) -> string", doc: "Читает переменную окружения name" },
@@ -108,7 +108,7 @@ func main() -> int {
     name: "std.system",
     category: "system",
     source: "std/system.upp",
-    desc: "Высокоуровневые файловые и системные утилиты на базе std.fs: рекурсивное создание/удаление деревьев директорий, обход walk и поиск бинарников в PATH.",
+    desc: "Высокоуровневые файловые и системные утилиты на базе sys.fs: рекурсивное создание/удаление деревьев директорий, обход walk и поиск бинарников в PATH.",
     funcs: [
       { sig: "pub func copy_file(src: string, dst: string) -> bool", doc: "Копирует файл src в dst" },
       { sig: "pub func move_file(src: string, dst: string) -> bool", doc: "Перемещает/переименовывает файл" },
@@ -173,11 +173,11 @@ func main() -> int {
     ]
   },
   {
-    name: "std.ring3",
+    name: "hw.ring3",
     category: "system",
-    source: "std/ring3.upp",
+    source: "hw/ring3.upp",
     structs: ["Process", "Thread"],
-    desc: "Интерфейс пользовательского режима (Ring 3): единый фасад над std.env, std.fs, std.process, std.multiprocessing, std.threading и std.time для процессов, потоков, окружения и файловых операций.",
+    desc: "Интерфейс пользовательского режима (Ring 3): единый фасад над std.env, sys.fs, std.process, sys.multiprocessing, sys.threading и std.time для процессов, потоков, окружения и файловых операций.",
     funcs: [
       { sig: "pub func getpid() -> int", doc: "PID текущего процесса" },
       { sig: "pub func exit_process(code: int)", doc: "Завершает процесс с кодом code" },
@@ -194,7 +194,7 @@ func main() -> int {
       { sig: "pub func process_spawn(cmd: string) -> Process / process_alive(p: Process) -> bool / process_join(p: Process) -> int / process_terminate(p: Process) -> bool", doc: "Запуск и управление дочерним процессом" },
       { sig: "pub func process_cpu_count() -> int", doc: "Число доступных ядер CPU" }
     ],
-    example: `#include <std.ring3>
+    example: `#include <hw.ring3>
 
 func main() {
     println("PID: " + string(ring3.getpid()))
@@ -207,9 +207,9 @@ func main() {
 }`
   },
   {
-    name: "std.udll",
+    name: "sys.udll",
     category: "system",
-    source: "std/udll.upp",
+    source: "sys/udll.upp",
     structs: ["Library", "Symbol"],
     desc: "Динамическая загрузка нативных разделяемых библиотек (.dll на Windows, .so на Linux) и разрешение адресов экспортированных символов во время выполнения.",
     funcs: [
@@ -219,7 +219,7 @@ func main() {
       { sig: "pub func get_symbol(lib: Library, symbol_name: string) -> Symbol", doc: "Получает адрес функции/символа по имени" },
       { sig: "pub func is_valid(sym: Symbol) -> bool", doc: "Проверяет, что адрес символа не равен 0" }
     ],
-    example: `#include <std.udll>
+    example: `#include <sys.udll>
 
 func main() -> int {
     lib := udll.open("kernel32.dll")
@@ -232,9 +232,9 @@ func main() -> int {
 }`
   },
   {
-    name: "std.mmap",
+    name: "sys.mmap",
     category: "system",
-    source: "std/mmap.upp",
+    source: "sys/mmap.upp",
     structs: ["MMapRegion"],
     desc: "Анонимное отображение страниц виртуальной памяти ОС (VirtualAlloc / mmap) с заданными правами защиты (RW / RWX) и прямым чтением/записью байтов и 64-битных слов.",
     funcs: [
@@ -288,18 +288,18 @@ func main() -> int {
     ]
   },
   {
-    name: "std.errno",
+    name: "sys.errno",
     category: "system",
-    source: "std/errno.upp",
+    source: "sys/errno.upp",
     desc: "Расшифровка числовых кодов ошибок ОС (POSIX errno) в человекочитаемые сообщения.",
     funcs: [
       { sig: "pub func strerror(err: int) -> string", doc: "Возвращает описание ошибки по коду err" }
     ]
   },
   {
-    name: "std.signal",
+    name: "sys.signal",
     category: "system",
-    source: "std/signal.upp",
+    source: "sys/signal.upp",
     desc: "Стандартные номера сигналов POSIX, регистрация обработчиков и отправка сигналов текущему процессу.",
     funcs: [
       { sig: "pub func sighup() -> int / sigint() -> int / sigquit() -> int", doc: "Коды SIGHUP (1), SIGINT (2), SIGQUIT (3)" },
@@ -345,9 +345,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.win32",
+    name: "sys.win32",
     category: "system",
-    source: "std/win32.upp",
+    source: "sys/win32.upp",
     desc: "Интеграция с Windows: системный реестр, службы Windows, WMI-запросы, редакция и версия Windows.",
     funcs: [
       { sig: "win32.edition() -> string / version_info() -> map[string, json] / license_status() -> map[string, json]", doc: "Сведения о Windows (версии — строки)" },
@@ -401,9 +401,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.idt",
+    name: "hw.idt",
     category: "baremetal",
-    source: "std/idt.upp",
+    source: "hw/idt.upp",
     structs: ["IDTGateDescriptor"],
     desc: "Формирование записей таблицы дескрипторов прерываний (IDT) x86-64 и загрузка указателя IDTR.",
     funcs: [
@@ -416,9 +416,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.pic",
+    name: "hw.pic",
     category: "baremetal",
-    source: "std/pic.upp",
+    source: "hw/pic.upp",
     desc: "Драйвер программируемого контроллера прерываний Intel 8259 PIC (ведущий и ведомый контроллеры).",
     funcs: [
       { sig: "pub func remap(offset1: int, offset2: int)", doc: "Переназначает аппаратные векторы IRQ (обычно 32 и 40, чтобы не пересекаться с исключениями CPU)" },
@@ -428,18 +428,18 @@ func main() -> int {
     ]
   },
   {
-    name: "std.pit",
+    name: "hw.pit",
     category: "baremetal",
-    source: "std/pit.upp",
+    source: "hw/pit.upp",
     desc: "Инициализация системного программируемого интервального таймера 8253/8254 PIT (базовая частота 1 193 182 Гц).",
     funcs: [
       { sig: "pub func init(freqHz: int)", doc: "Программирует канал 0 PIT в режим генератора импульсов с частотой freqHz Гц" }
     ]
   },
   {
-    name: "std.vga",
+    name: "hw.vga",
     category: "baremetal",
-    source: "std/vga.upp",
+    source: "hw/vga.upp",
     desc: "Драйвер текстового режима VGA 80x25 (линейный буфер по адресу 0xB8000 и CRTC-порты курсора 0x3D4/0x3D5).",
     funcs: [
       { sig: "pub func make_color(fg: int, bg: int) -> int", doc: "Собирает 8-битный атрибут цвета (foreground 0..15, background 0..15)" },
@@ -449,9 +449,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.serial",
+    name: "hw.serial",
     category: "baremetal",
-    source: "std/serial.upp",
+    source: "hw/serial.upp",
     structs: ["SerialPort"],
     desc: "Драйвер последовательного порта UART (16550) для отладки ядра и обмена данными через COM1-COM4.",
     funcs: [
@@ -461,9 +461,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.keyboard",
+    name: "hw.keyboard",
     category: "baremetal",
-    source: "std/keyboard.upp",
+    source: "hw/keyboard.upp",
     desc: "Работа с контроллером клавиатуры i8042 PS/2 (порты 0x60/0x64) и декодирование скан-кодов Set-1.",
     funcs: [
       { sig: "pub func has_key() -> bool", doc: "Проверяет бит готовности выходного буфера контроллера (порт 0x64)" },
@@ -472,9 +472,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.pci",
+    name: "hw.pci",
     category: "baremetal",
-    source: "std/pci.upp",
+    source: "hw/pci.upp",
     desc: "Опрос конфигурационного пространства шины PCI Mechanism #1 через порты 0xCF8 и 0xCFC.",
     funcs: [
       { sig: "pub func read_config_u32(bus: int, slot: int, funcNum: int, offset: int) -> int", doc: "Читает 32-битный конфигурационный регистр PCI" },
@@ -483,9 +483,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.bitmap",
+    name: "hw.bitmap",
     category: "baremetal",
-    source: "std/bitmap.upp",
+    source: "hw/bitmap.upp",
     desc: "Битовая карта для физических аллокаторов страниц (PMM) и учёта свободных блоков.",
     funcs: [
       { sig: "pub func test_bit(bitmapAddr: int, bitIndex: int) -> bool", doc: "Проверяет состояние бита bitIndex" },
@@ -495,9 +495,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.fat32",
+    name: "hw.fat32",
     category: "baremetal",
-    source: "std/fat32.upp",
+    source: "hw/fat32.upp",
     structs: ["BPB"],
     desc: "Разбор загрузочного сектора FAT32 (BIOS Parameter Block) и вычисление LBA-адресов кластеров.",
     funcs: [
@@ -506,9 +506,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.iso9660",
+    name: "hw.iso9660",
     category: "baremetal",
-    source: "std/iso9660.upp",
+    source: "hw/iso9660.upp",
     structs: ["VolumeDescriptor"],
     desc: "Декодер заголовков образов ISO 9660 (CD-ROM) для загрузчиков ОС.",
     funcs: [
@@ -516,9 +516,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.elf_loader",
+    name: "hw.elf_loader",
     category: "baremetal",
-    source: "std/elf_loader.upp",
+    source: "hw/elf_loader.upp",
     structs: ["Elf64Header"],
     desc: "Чтение и проверка ELF64 заголовков исполняемых модулей в памяти ядра.",
     funcs: [
@@ -942,9 +942,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.ethernet",
+    name: "hw.ethernet",
     category: "network",
-    source: "std/ethernet.upp",
+    source: "hw/ethernet.upp",
     structs: ["EthernetHeader"],
     desc: "Разбор заголовков кадров канального уровня Ethernet II и форматирование MAC-адресов.",
     funcs: [
@@ -954,9 +954,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.arp",
+    name: "hw.arp",
     category: "network",
-    source: "std/arp.upp",
+    source: "hw/arp.upp",
     structs: ["ArpPacket"],
     desc: "Константы операций и разбор пакетов Address Resolution Protocol (ARP).",
     funcs: [
@@ -965,9 +965,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.icmp",
+    name: "hw.icmp",
     category: "network",
-    source: "std/icmp.upp",
+    source: "hw/icmp.upp",
     structs: ["IcmpHeader"],
     desc: "Константы типов и разбор заголовков протокола ICMP (ping echo request/reply).",
     funcs: [
@@ -978,9 +978,9 @@ func main() -> int {
 
   // ===================== 6. ФАЙЛЫ И АРХИВЫ =====================
   {
-    name: "std.fs",
+    name: "sys.fs",
     category: "files",
-    source: "std/fs.upp",
+    source: "sys/fs.upp",
     desc: "Основной кроссплатформенный модуль файловой системы (Win32 / POSIX): манипуляция путями, проверка существования/размера, создание/удаление каталогов, чтение/запись текста, построчное чтение и ввод со стандартного потока.",
     funcs: [
       { sig: "pub func path_sep() -> string / join_path(a: string, b: string) -> string / parent_dir(p: string) -> string / abspath(p: string) -> string", doc: "Операции над путями ФС" },
@@ -999,7 +999,7 @@ func main() -> int {
     name: "std.files",
     category: "files",
     source: "std/files.upp",
-    desc: "Упрощённый фасад над std.fs для лаконичной работы с файлами и каталогами.",
+    desc: "Упрощённый фасад над sys.fs для лаконичной работы с файлами и каталогами.",
     funcs: [
       { sig: "pub func exists / is_file / is_dir / size(path: string)", doc: "Метаданные пути" },
       { sig: "pub func read_text / write_text / append_text / read_lines / write_lines", doc: "Чтение и запись содержимого" },
@@ -1138,9 +1138,9 @@ func main() -> int {
 
   // ===================== 7. МНОГОПОТОЧНОСТЬ И ASYNC =====================
   {
-    name: "std.threading",
+    name: "sys.threading",
     category: "async",
-    source: "std/threading.upp",
+    source: "sys/threading.upp",
     structs: ["Thread", "Lock", "Event"],
     desc: "Нативные потоки операционной системы (Win32 CreateThread / POSIX pthread) с передачей аргумента через указатель на функцию, мьютексы (Lock) и события (Event).",
     funcs: [
@@ -1176,9 +1176,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.multiprocessing",
+    name: "sys.multiprocessing",
     category: "async",
-    source: "std/multiprocessing.upp",
+    source: "sys/multiprocessing.upp",
     structs: ["Process", "ProcessResult"],
     desc: "Запуск дочерних процессов, захват stdout команд, проверка статуса, ожидание и завершение процессов.",
     funcs: [
@@ -1273,9 +1273,9 @@ func main() -> int {
     ]
   },
   {
-    name: "std.ringbuf",
+    name: "hw.ringbuf",
     category: "data",
-    source: "std/ringbuf.upp",
+    source: "hw/ringbuf.upp",
     structs: ["RingBuffer"],
     desc: "Кольцевой буфер фиксированной ёмкости без переаллокаций.",
     funcs: [
@@ -1495,7 +1495,7 @@ func main() -> int {
     name: "std.curses",
     category: "utils",
     source: "std/curses.upp",
-    desc: "Базовый текстовый терминальный интерфейс поверх std.vga и std.serial.",
+    desc: "Базовый текстовый терминальный интерфейс поверх hw.vga и hw.serial.",
     funcs: [
       { sig: "pub func initscr() / endwin()", doc: "Инициализация и завершение экрана" },
       { sig: "pub func move(row: int, col: int) / addch(c: int) / addstr(s: string)", doc: "Позиционирование и вывод на VGA" },

@@ -2,35 +2,29 @@
 
 [English](language_EN.md) | [Русский](language_RU.md)
 
-ULang++ — это статически типизированный язык системного программирования с собственным AOT-компилятором на C++. Поддерживает bare-metal разработку ОС, компиляцию в нативные бинарники (PE32+, ELF32/ELF64, UEFI), и имеет встроенную стандартную библиотеку.
+ULang++ — статически типизированный язык системного программирования с собственным AOT-компилятором на C++17. Он компилирует `.upp` исходники напрямую в PE32+ (Windows `.exe`/`.dll`), ELF32/ELF64 (Linux исполняемые файлы и `.so`), UEFI-приложения и freestanding/Multiboot ядра. Внешний линкер, CRT и libc не требуются.
+
+Документ соответствует текущему компилятору в `compiler/src/`. Текущая версия — **2.4.4**.
 
 ---
 
 ## 1. Структура программы
 
-Программа на ULang++ состоит из инструкций. Язык поддерживает два синтаксиса блоков:
-- Фигурные скобки: `{ ... }`
-- Отступы с двоеточием: `:` + 4 пробела (как в Python)
-
-### Примеры
+Файл ULang++ содержит объявления и инструкции. Блоки задаются только фигурными скобками `{ ... }`; синтаксис с двоеточием и отступами (как в Python) не поддерживается. Инструкции разделяются переводом строки; завершающая `;` допускается после инструкций и include. Пустая `;` отклоняется.
 
 ```ulang
 #include <std.math>
 
-// Синтаксис со скобками
 func area(r: float) -> float {
     return math.PI * r * r
 }
 
-// Синтаксис с отступами
-func greeting(name: string):
-    if len(name) == 0:
-        println("Привет, Гость!")
-    else:
-        println("Привет, " + name + "!")
+func main() {
+    println("Площадь: " + string(area(2.0)))
+}
 ```
 
-### Комментарии
+Комментарии:
 - Однострочные: `// комментарий`
 - Многострочные: `/* комментарий */`
 
@@ -38,60 +32,64 @@ func greeting(name: string):
 
 ## 2. Переменные и типы
 
-### Объявление переменных
+### Объявления
 
 ```ulang
-// Явное указание типа
 x: int = 42
 y: float = 3.14
 name: string = "ULang++"
 flag: bool = true
 
-// Вывод типа (:=)
-value := 100           // int
-msg := "hello"         // string
-items := [1, 2, 3]     // list[int]
+value := 100            // вывод типа int
+msg := "hello"          // вывод типа string
+items := [1, 2, 3]      // list[int]
+x = 50                  // присваивание; статический тип не меняется
 
-// Присваивание (не меняет тип)
-x = 50
+const MAX_SIZE: int = 100
+constexpr BUFFER_SIZE: int = 1024 * 8   // compile-time константа
 ```
+
+`const` проверяется typechecker'ом. `constexpr` вычисляет литералы, арифметику и сдвиги на этапе компиляции и отклоняет неконстантные инициализаторы.
 
 ### Встроенные типы
 
-- `int` — 64-битное целое число
-- `float` — число с плавающей точкой
-- `string` — строка (UTF-8)
-- `bool` — булево значение (`true`, `false`)
-- `null` — отсутствие значения
-- `list[T]` — динамический массив (например, `list[int]`)
-- `map[K, V]` — ассоциативный массив (например, `map[string, int]`)
-- `func` — тип функции
+| Тип | Описание |
+|---|---|
+| `int` | 64-битное знаковое целое |
+| `float` | число с плавающей точкой (IEEE 754 double) |
+| `u32`, `u64`, `uint` | беззнаковые псевдонимы для FFI и сигнатур stdlib |
+| `string` | строка UTF-8 с длиной |
+| `bool` | `true` / `false` |
+| `null` | null / отсутствие значения |
+| `list[T]` | динамический массив; передаётся по ссылке |
+| `map[K, V]` | ассоциативный массив |
+| `blob` | двоичные данные |
+| `secret` | значение с меткой секрета |
+| `json` | динамическое JSON-значение |
+| `error` | значение ошибки, создаваемое `err()` |
+| `FileHandle` | дескриптор файла |
+| `func` / тип функции | функция как значение первого класса |
+| `T&` | ссылка на локальную переменную, параметр или элемент списка |
+| `T?` | сокращённая запись nullable-типа |
+| `T \| U` | union / nullable-тип |
 
-### Union types
+Элементы `list[T]` изменяемы через параметры функции (ссылочная семантика). `T&` поддерживает ссылки на локальные переменные, параметры и элементы списков; возврат `T&` не поддерживается, а ссылка на элемент списка становится висячей при реаллокации списка.
+
+### Литералы и строки
+
+- Целые: десятичные, hex `0x`, binary `0b`, octal `0o`, разделители `_`.
+- Float: десятичные дроби и экспоненты; суффиксы длительности вроде `ms` допустимы в timeout-выражениях.
+- Строки: одинарные или двойные кавычки, тройные кавычки для многострочных, raw-строки `r"..."` или обратные кавычки `` `...` ``.
+- F-строки: `f"Привет, {name}! {{литеральная скобка}}"` — выражения в `{}` преобразуются через `string(...)`; для литеральных скобок используйте `{{` и `}}`.
 
 ```ulang
-// Переменная может быть int или string
-data: int | string = "text"
-
-// Nullable тип
-value: int | null = null
-```
-
-### Const и Constexpr
-
-```ulang
-// Константа (нельзя переназначить)
-const MAX_SIZE: int = 100
-
-// Compile-time константа (вычисляется при компиляции)
-constexpr BUFFER_SIZE: int = 1024 * 8
+name := "Мир"
+println(f"Привет, {name}!")
 ```
 
 ---
 
-## 3. Структуры и классы
-
-### Структуры
+## 3. Структуры, классы и перечисления
 
 ```ulang
 struct Point {
@@ -103,7 +101,7 @@ p := Point(10, 20)
 println(p.x)
 ```
 
-### Классы и наследование
+Классы поддерживают поля, методы и одиночное наследование через `extends`:
 
 ```ulang
 class Animal {
@@ -124,7 +122,14 @@ dog := Dog("Бобик")
 println(dog.speak())
 ```
 
-### Деструкторы
+Перечисления:
+
+```ulang
+enum Color { Red, Green, Blue }
+c := Color.Red
+```
+
+Деструкторы вызываются при выходе локального значения из лексического блока или при `return`:
 
 ```ulang
 struct Buffer {
@@ -138,30 +143,29 @@ struct Buffer {
 }
 ```
 
+`defer expr` планирует очистку на всех путях возврата текущей функции.
+
 ---
 
 ## 4. Функции
 
-### Объявление функций
-
 ```ulang
-// Простая функция
 func add(a: int, b: int) -> int {
     return a + b
 }
 
-// Функция с дефолтным параметром
 func greet(name: string, prefix: string = "Привет") -> string {
     return prefix + ", " + name
 }
 
-// Публичная функция (экспортируется из модуля)
-pub func public_func() -> int {
+pub func exported_func() -> int {
     return 42
 }
 ```
 
-### Дженерики (Generics)
+### Дженерики
+
+Дженерики мономорфизируются в каждом месте вызова:
 
 ```ulang
 func identity[T](x: T) -> T {
@@ -172,34 +176,40 @@ i := identity(42)       // identity_int
 s := identity("text")   // identity_string
 ```
 
-### Перегрузка функций
+### Перегрузка
+
+Функции можно перегружать по типам параметров, а операторы — функцией с именем оператора:
 
 ```ulang
-func process(x: int) -> string {
-    return "int: " + string(x)
-}
+func process(x: int) -> string { return "int: " + string(x) }
+func process(x: string) -> string { return "string: " + x }
 
-func process(x: string) -> string {
-    return "string: " + x
-}
+func +(a: Vec, b: Vec) -> Vec { /* ... */ }
 ```
 
-### Указатели на функции
+### Функции как значения
 
 ```ulang
-func add(a: int, b: int) -> int {
-    return a + b
-}
+func add(a: int, b: int) -> int { return a + b }
 
 f := add
 result := f(10, 20)
+```
+
+### Аргументы вызова
+
+Аргументы могут быть позиционными, именованными (`name = value`) или типизированными для FFI (`arg: Type = value`):
+
+```ulang
+greet("Bob", prefix = "Hi")
+extern_call(x: u32 = value)
 ```
 
 ---
 
 ## 5. Управляющие конструкции
 
-### If / Elif / Else
+`else if` не поддерживается как ключевая последовательность; используйте `elif`.
 
 ```ulang
 if score >= 90 {
@@ -211,56 +221,24 @@ if score >= 90 {
 }
 ```
 
-### Циклы
+Циклы:
 
 ```ulang
-// For с диапазоном (half-open [1, 10))
-for i in 1..10 {
-    println(i)
-}
+for i in 1..10 { println(i) }      // полуоткрытый [1, 10)
+for i in 1..=10 { println(i) }     // включительный [1, 10]
+for item in items { println(item) }
+foreach item in items { println(item) }
 
-// For с inclusive диапазоном ([1, 10])
-for i in 1..=10 {
-    println(i)
-}
-
-// For по коллекции
-items := ["a", "b", "c"]
-for item in items {
-    println(item)
-}
-
-// While
-while condition {
-    // ...
-}
-
-// Loop (бесконечный)
-loop {
-    if should_break {
-        break
-    }
-}
-
-// Continue
+while condition { /* ... */ }
+loop { if done { break } }
 for i in 0..10 {
-    if i == 5 {
-        continue
-    }
-    println(i)
+    if i == 5 { continue }
 }
 ```
 
-### Match
+Сопоставление с образцом использует `case` и `else` (НЕ `pattern =>`):
 
 ```ulang
-enum Color {
-    Red,
-    Green,
-    Blue
-}
-
-c := Color.Red
 match c {
     case Color.Red {
         println("Красный")
@@ -276,43 +254,34 @@ match c {
 
 ---
 
-## 6. Операторы
+## 6. Операторы и выражения
 
-### Арифметические
-- `+`, `-`, `*`, `/`, `%` (деление с остатком)
-- `**` (возведение в степень)
+- Арифметика: `+`, `-`, `*`, `/`, `%`, `**`
+- Сравнения: `==`, `===`, `!=`, `<`, `<=`, `>`, `>=`
+  - `==` выполняет сравнение значений (со специальной структурной обработкой строк и списков); `===` сейчас в большинстве случаев понижается так же и не является отдельным оператором идентичности ссылок.
+- Логические: `and`, `or`, `not`
+- Побитовые: `&`, `|`, `^`, `~`, `<<`, `>>`
+- Диапазоны: `..` (полуоткрытый), `..=` (включительный)
+- Union-типы: `T | U`
+- Pipe: `value |> func` передаёт значение в функцию
+- Потоковые/файловые операторы: `expr >> path` (дозапись), `expr >! path` (перезапись), `expr >>> var` (захват вывода в переменную)
+- Захват ошибки: `call() ?>>> errVar`, `call() ?>> valueOrErr`
+- Timeout-форма: выражение, за которым следует длительность (например `call() 500ms`), разбирается как timeout-выражение
+- Фоновые/потоковые блоки: `@ba { ... }`, `@threads(N) { ... }` и транзакционный блок `tx { ... }`
 
-### Сравнения
-- `==` — структурное равенство
-- `===` — строгое равенство (идентичность)
-- `!=`, `<`, `<=`, `>`, `>=`
-
-### Логические
-- `and`, `or`, `not`
-
-### Побитовые
-- `&`, `|`, `^`, `~`, `<<`, `>>`
-
-### Другие
-- `..` — half-open диапазон `[a, b)`
-- `..=` — inclusive диапазон `[a, b]`
-- `|` — union types
+Для строк и списков `==`/`===` сравнивают структурно; для пользовательских значений используется обычная операция равенства. Токена `!==` нет.
 
 ---
 
 ## 7. Обработка ошибок
 
-### Создание ошибок
+### Значения ошибок и захват
 
 ```ulang
 err("Сообщение об ошибке", code=1)
-```
 
-### Перехват ошибок
-
-```ulang
 func safe_div(a: int, b: int) -> int {
-    if b === 0 {
+    if b == 0 {
         err("Деление на ноль", code=1)
         return 0
     }
@@ -327,21 +296,17 @@ if failure != null {
 }
 ```
 
-### Try / Catch / Finally
+### Try / Catch / Finally / Throw
 
 ```ulang
 try {
-    // код, который может вызвать ошибку
+    // код, который может завершиться ошибкой
 } catch (e) {
-    // обработка ошибки
+    // обработка; типизированная форма: catch (e: SomeType)
 } finally {
     // выполняется всегда
 }
-```
 
-### Throw
-
-```ulang
 func validate(x: int) {
     if x < 0 {
         throw "x должен быть положительным"
@@ -349,37 +314,41 @@ func validate(x: int) {
 }
 ```
 
+`throw` без активного `try` / `?>>>`, неудачный `assert` и выход за границы массива завершают программу с сообщением и кодом выхода 1. `catch (e: Type)` фильтрует по статическому типу выброшенного значения. Повторный выброс (rethrow) и несколько последовательных типизированных обработчиков пока не поддерживаются.
+
 ---
 
 ## 8. Модули и импорт
 
-### Импорт модулей
+Поддерживаются стили `#include` и `use`/`import`:
 
 ```ulang
 #include <std.math>
 #include <std.crypto>
 #include <std.json>
 
-// Импорт с псевдонимом
+// необязательный псевдоним
 #include <std.path> as p
 
-// Относительный импорт
-#include "./local_module.upp"
+// угловые include без std. разрешаются в std.<name>, если модуль есть: <io> -> std.io
+#include <io>
+
+// относительный исходный файл
+#include <./local_module.upp>
+
+// современная форма со списком символов / псевдонимом
+use std.string
+use std.io as io
 ```
 
-### Публичные экспорты
+Объявления `pub` экспортируются из модулей и разделяемых библиотек. Объявления без `pub` приватны для модуля. Поддерживаются `pub func`, `pub struct`, `pub class`, `pub const` и аналогичные формы.
 
-```ulang
-// Публичная функция экспортируется из модуля
-pub func exported_func() -> int {
-    return 42
-}
+Аппаратные и системные модули находятся в собственных пространствах имён:
+- `std.*` — переносимые модули в `std/`
+- `sys.*` — системные модули в `sys/` (`sys.fs`, `sys.os`, `sys.environ`, `sys.errno`, `sys.signal`, `sys.mmap`, `sys.time`, `sys.threading`, `sys.multiprocessing`, `sys.udll`, `sys.win32`)
+- `hw.*` — аппаратные модули в `hw/` (`hw.idt`, `hw.pic`, `hw.pit`, `hw.vga`, `hw.serial`, `hw.keyboard`, `hw.pci`, `hw.fat32`, `hw.iso9660`, `hw.elf_loader`, `hw.ringbuf`, `hw.bitmap`, `hw.arp`, `hw.ethernet`, `hw.icmp`, `hw.ring3`)
 
-// Приватная функция не экспортируется
-func private_func() -> int {
-    return 10
-}
-```
+Совместимые перенаправления: `std.threading` и `std.multiprocessing` разрешаются в исходники `sys.*`. Остальные `sys.*` и `hw.*` требуют своего пространства имён.
 
 ---
 
@@ -387,117 +356,177 @@ func private_func() -> int {
 
 ### Ввод/вывод
 - `print(...)` — вывод без новой строки
-- `println(...)` — вывод с новой строкой
+- `println(...)` — вывод с новой строкой (поддерживает строки, целые, float и значения, преобразуемые в строку)
 - `input(prompt?)` — ввод с консоли
+- `console(...)` — консольный помощник
 
-### Строки
-- `len(s)` — длина строки
-- `string(x)` — конвертация в строку
-- `int(x)` — конвертация в int
-- `float(x)` — конвертация в float
+### Строки и преобразования
+- `len(x)` — длина строки/списка
+- `string(x)` — преобразовать в строку
+- `int(x)` — преобразовать в int
+- `float(x)` — преобразовать во float
 
 ### Коллекции
-- `len(list)` — длина списка
-- `append(list, elem)` — добавить элемент
-- `push(list, elem)` — добавить в конец
-- `pop(list)` — удалить последний элемент
+- `len(list)`, `append(list, elem)`, `push(list, elem)`, `pop(list)`
 
-### Математика
-- `abs(x)` — абсолютное значение
-- `min(a, b)` — минимум
-- `max(a, b)` — максимум
+### Математика и система
+- `abs(x)`, `min(a, b)`, `max(a, b)`
+- `sleep(ms)`, `exit(code)`, `assert(cond)`
 
-### Системные
-- `sleep(ms)` — пауза в миллисекундах
-- `exit(code)` — выход из программы
+Компилятор также предоставляет `__async_*` помощники, используемые при понижении async, и нативные помощники вида `__native_*` в таблице сигнатур.
 
 ---
 
-## 10. Декораторы
+## 10. Декораторы и атрибуты компилятора
+
+Декораторы записываются как `@name` или `@name(arg)`. Компилятор распознаёт следующие атрибуты:
+
+| Атрибут | Цели | Значение |
+|---|---|---|
+| `@inline` / `@always_inline` | функция | предпочитать встраивание |
+| `@noinline` | функция | запретить встраивание |
+| `@hot` | функция | увеличить бюджет встраивания |
+| `@cold` | функция | пометить холодной и запретить встраивание |
+| `@packed` | struct, class | упакованная структура (применяется к struct) |
+| `@align(N)` | функция, struct, class, переменная | выравнивание; степень двойки от 1 до 65536 (padding входа функции) |
+| `@section("name")` | функция, переменная | имя секции метаданных |
+| `@link_name("name")` | функция, переменная | имя символа/метаданные |
+| `@deprecated` / `@deprecated("reason")` | любое объявление | предупреждение при использовании |
+
+Неизвестные декораторы игнорируются. `@inline` вместе с `@noinline` вызывает диагностику. Проверка атрибутов выдаёт предупреждения при неверных аргументах или цели; неверные значения пропускаются.
 
 ```ulang
-@deprecated
+@inline
+func fast_path(x: int) -> int {
+    return x + 1
+}
+
+@deprecated("use new_api")
 func old_func() -> int {
     return 0
 }
 
-@version("1.0")
-class MyClass {
-    // ...
+@packed
+struct Header {
+    tag: u32
+    len: u32
 }
 ```
 
 ---
 
-## 11. Интерфейсы
+## 11. Headerless FFI через `@extern`
+
+Отдельная директива `@extern("library")` включает неявные FFI-объявления для неразрешённых вызовов, следующих за ней (до конца области/программы):
 
 ```ulang
-interface Writer {
-    func write(data: string) -> bool
+@extern("libm.so.6")
+func use_math(x: float) -> int {
+    // неразрешённый вызов синтезируется как внешний импорт из libm.so.6
+    return (int)some_libm_function(x)
 }
-
-class FileWriter {
-    pub func write(data: string) -> bool {
-        // реализация
-        return true
-    }
-}
-
-w: Writer = FileWriter()
-w.write("hello")
 ```
+
+- Парсер распознаёт отдельный `@extern("lib")` как `ExternDirectiveStatement`, если следующий токен не начинает объявление. Как декоратор объявления он применяется к этому объявлению.
+- Typechecker автоматически синтезирует `isExternDll`-функцию для неразрешённых вызовов при активной extern-библиотеке. Типы аргументов берутся из аргументов вызова; неизвестные/опущенные типы приводятся с предупреждением (`implicit FFI conversion of argument N ...`). Возвращаемый тип берётся из контекста или по умолчанию `int` (64-битный).
+- Lowering создаёт `externImports` (`dllName`, `exportName`); PE и ELF писатели формируют импорты/релокации. Тело для синтезированной внешней функции не требуется и не генерируется.
+- Аргументы вызова могут быть FFI-типизированы: `f(x: u32 = value)`.
+- x64 backend передаёт `float`/`f64` аргументы в XMM-регистрах и переносит внешний `f64`-результат из XMM0 в RAX.
 
 ---
 
-## 12. Особенности компиляции
+## 12. Dunder-константы и метаданные
 
-### Целевые платформы
+Компилятор предоставляет следующие глобальные идентификаторы:
 
-**Хостинг (со стандартной библиотекой):**
+| Имя | Тип | Значение |
+|---|---|---|
+| `__file__` | `string` | путь к исходному файлу |
+| `__dir__` | `string` | директория исходного файла |
+| `__dirname__` | `string` | имя директории |
+| `__name__` | `string` | имя модуля/программы |
+| `__version__` | `string` | версия компилятора (`2.4.4`) |
+| `__line__` | `int` | текущая строка исходника |
+| `__column__` | `int` | текущий столбец |
+| `__os__` | `string` | целевая ОС (`windows`, `linux`, ...) |
+| `__arch__` | `string` | целевая архитектура |
+| `__exe__` | `string` | путь выходного исполняемого файла |
+| `__argv__` | `list[string]` | аргументы командной строки |
+| `__compiled__` | `bool` | флаг компилируемого режима |
+
+`__line__` и `__column__` вычисляются позиционно в месте использования. Имена вида `__...__` зарезервированы.
+
+---
+
+## 13. Async, конкурентность и интерфейсы
+
+### Async / Await
+
+Компилятор поддерживает `async func`, `await`, `__async_spawn`, `__async_await`, `__async_task_id`, `__async_sleep_ms`, `__async_yield`, `__async_wait_all` и `Future[T]`. Lowering генерирует операции spawn/await/cancel/is-done/sleep, а x64 backend содержит runtime-помощники и кооперативный планировщик. `std.asyncio` предоставляет API задач, каналов, мьютексов и event loop.
+
+### Фоновые блоки
+
+```ulang
+@ba {
+    // изолированная фоновая задача; опционально timeout/ограничение памяти
+}
+
+@threads(4) {
+    // управляемый пул рабочих потоков
+}
+
+tx {
+    // транзакционный блок
+}
+```
+
+### Интерфейсы
+
+Интерфейсы и трейты разбираются и имеют проверки назначаемости на уровне типов, но доступ к членам/методам через значение интерфейсного типа не полностью реализован в typechecker и lowerer. В продакшн-коде предпочитайте структуры, классы или указатели на функции.
+
+---
+
+## 14. Цели компиляции и backend'ы
+
+Строки target в CLI сопоставляются по подстроке:
+
+**Hosted (со стандартной библиотекой):**
 - `windows/amd64` — PE32+ exe (по умолчанию на Windows)
 - `windows/arm64` — PE32+ exe для Windows ARM64
 - `linux/amd64` — ELF64 (по умолчанию на Linux)
 - `linux/arm64` — ELF64 для Linux ARM64
+- `windows/amd64/dll`, `linux/amd64/so` или имя выхода с `.dll`/`.so` включает сборку разделяемой библиотеки
 
-**Bare-metal / Разработка ОС:**
-- `windows/amd64/multiboot` / `linux/amd64/multiboot` — ядро Multiboot 1+2 (x86_64)
-- `windows/arm64/multiboot` / `linux/arm64/multiboot` — ядро Multiboot (ARM64)
-- `windows/amd64/freestanding` / `linux/amd64/freestanding` — freestanding бинарник (без stdlib/CRT, x86_64)
-- `windows/arm64/freestanding` / `linux/arm64/freestanding` — freestanding бинарник (ARM64)
+**Bare-metal / разработка ОС:**
+- `linux/amd64/multiboot` / `windows/amd64/multiboot` — сейчас идут по обычному ELF/PE пути, если target не содержит также `freestanding`/`baremetal`/`kernel`; freestanding x86-64 путь (`*/amd64/freestanding`) вызывает `linkMultibootELF`
+- `linux/arm64/freestanding` / `windows/arm64/freestanding` — freestanding ARM64 ELF
+- суффикс `raw`/`bin` даёт сырой бинарник только внутри freestanding-ветки
 
-**UEFI Firmware:**
-- `windows/amd64/efi` / `linux/amd64/efi` — UEFI приложение (x86_64)
-- `windows/arm64/efi` / `linux/arm64/efi` — UEFI приложение (ARM64)
+**UEFI:**
+- `*/amd64/efi` (или target с `efi`/`uefi`) — UEFI-приложение (x86_64)
+- `*/arm64/efi` — UEFI-приложение (ARM64)
 
-**Сырой бинарник:**
-- `raw` / `bin` — сырой бинарник (архитектура из `--arch`)
-
-### Архитектуры
-
+**Архитектуры (`--arch`):**
 - `x86_64` (по умолчанию)
-- `x86_32` / `i386` (32-битный x86, только Linux)
+- `x86_32` / `i386` (32-битный x86; в этом пути только Linux/ELF)
 - `arm64` / `aarch64`
 
-### DLL компиляция
-
+**Разделяемые библиотеки:**
 ```bash
-# Windows DLL
 ulang++ build --dll -o mylib.dll mylib.upp
-
-# Linux shared library
 ulang++ build --dll -o mylib.so mylib.upp
 ```
 
+Флагов `--efi`, `--multiboot`, `--freestanding` нет; используйте `--target`.
+
 ---
 
-## 13. Bare-metal разработка
-
-ULang++ поддерживает bare-metal разработку ОС с Ring-0 интринсиками:
+## 15. Bare-metal разработка
 
 ```ulang
 #include <std.cpu>
 #include <std.mem>
-#include <std.idt>
+#include <hw.idt>
 
 func kernel_main() {
     println("Hello from ring 0")
@@ -506,16 +535,11 @@ func kernel_main() {
 }
 ```
 
-Сборка для bare-metal:
+Команды сборки (именно `multiboot` target описан в `os_dev_EN.md` для загрузочного образа):
+
 ```bash
-# Multiboot ядро (x86_64)
 ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
-
-# Multiboot ядро (ARM64)
-ulang++ build --target linux/arm64/multiboot -o kernel.elf kernel.upp
-
-# UEFI приложение
-ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
+qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
 ```
 
 Поддерживаемые интринсики (`std.cpu`):
@@ -523,31 +547,36 @@ ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 - `cpu.in8(port)`, `cpu.in16(port)`, `cpu.in32(port)`
 - `cpu.out8(port, val)`, `cpu.out16(port, val)`, `cpu.out32(port, val)`
 - `cpu.read_cr0()`, `cpu.write_cr0(val)`, `cpu.read_cr2()`, `cpu.read_cr3()`, `cpu.write_cr3(val)`, `cpu.read_cr4()`, `cpu.write_cr4(val)`
-- `cpu.invlpg(addr)`, `cpu.wrmsr(msr, val)`, `cpu.rdmsr(msr)`, `cpu.cpuid(eax, ecx)`, `cpu.lidt(addr)`, `cpu.lgdt(addr)`, `cpu.ltr(sel)`, `cpu.iret()`, `cpu.eret()`
-- `cpu.wfi()`, `cpu.swapgs()`, `cpu.sysretq()`, `cpu.rdtsc()`
+- `cpu.invlpg(addr)`, `cpu.wrmsr(msr, val)`, `cpu.rdmsr(msr)`, `cpu.cpuid(eax, ecx)`, `cpu.cpuid_eax/ebx/ecx/edx(eax, ecx)`, `cpu.lidt(addr)`, `cpu.lgdt(addr)`, `cpu.ltr(sel)`, `cpu.iret()`, `cpu.eret()`
+- `cpu.wfi()`, `cpu.swapgs()`, `cpu.sysretq()`, `cpu.rdtsc()`, `cpu.ud2()`, `cpu.syscall(...)`
 - `cpu.atomic_load(addr)`, `cpu.atomic_store(addr, val)`, `cpu.atomic_add(addr, val)`, `cpu.atomic_cas(addr, old, new)`
 - ARM64: `cpu.dsb()`, `cpu.dmb()`, `cpu.isb()`, `cpu.mfence()`, `cpu.wfe()`, `cpu.sev()`
-- ARM64 системные регистры: `cpu.read_vbar_el1()`, `cpu.write_vbar_el1(val)`, `cpu.read_ttbr0_el1()`, и др.
+- ARM64 системные регистры: `cpu.read_vbar_el1()`, `cpu.write_vbar_el1(val)`, `cpu.read_ttbr0_el1()`, `cpu.write_ttbr0_el1(val)`, `cpu.read_ttbr1_el1()`, `cpu.write_ttbr1_el1(val)`, `cpu.read_sctlr_el1()`, `cpu.write_sctlr_el1(val)`, `cpu.read_tcr_el1()`, `cpu.write_tcr_el1(val)`, `cpu.read_mair_el1()`, `cpu.write_mair_el1(val)`, `cpu.read_elr_el1()`, `cpu.write_elr_el1(val)`, `cpu.read_spsr_el1()`, `cpu.write_spsr_el1(val)`, `cpu.read_esr_el1()`, `cpu.read_far_el1()`, `cpu.read_sp()`, `cpu.write_sp(val)`
 - Переход в userspace: `cpu.enter_userspace(rip, rsp, rflags, cs, ss)`
+- Заглушки прерываний/сисколлов: `cpu.isr_stub(handler, vector)`, `cpu.syscall_stub(handler, vector)`
+
+Аппаратные модули находятся в `hw.*`: `hw.idt`, `hw.pic`, `hw.pit`, `hw.vga`, `hw.serial`, `hw.keyboard`, `hw.pci`, `hw.fat32`, `hw.iso9660`, `hw.elf_loader`, `hw.ringbuf`, `hw.bitmap`, `hw.arp`, `hw.ethernet`, `hw.icmp`, `hw.ring3`.
 
 ---
 
-## 14. Ограничения
+## 16. Ограничения
 
-На данный момент НЕ реализовано:
-- Отдельный линковщик (нет объектных файлов, таблиц символов, relocs)
-- Mark-sweep GC (существует в runtime/, но не линкуется)
-- Green-thread scheduler (существует, но не линкуется)
-- Value semantics (`T&` ссылки)
-- Корутины/атомики (кроме базовых атомиков в `std.cpu`)
-- **async/await**: синтаксис есть и IR-операции определены, но codegen — заглушка (возвращает только task ID); полный async runtime ещё не реализован
-- **Интерфейсы**: объявлены в парсере/AST, но не полностью реализованы в typechecker
-- Bare-metal: нет IDT handler dispatch, preemptive scheduling, виртуальной памяти, реальных файловых систем и syscalls; переход в Ring 3 доступен через `cpu.enter_userspace`, но полноценного ядерного runtime для user mode нет
-- Вывод `float` в `println()`
+Сейчас НЕ реализовано или реализовано частично:
+- Отдельный линкер (нет объектных файлов, таблиц символов, релокаций; только прямые писатели контейнеров)
+- Mark-sweep GC (host-runtime помощники не линкуются в сгенерированные программы)
+- Value semantics за пределами `T&`; возврат `T&` не поддерживается
+- Полная динамическая диспетчеризация интерфейсов/трейтов (разбираются и проверяются типами, доступ к членам не полностью реализован)
+- Rethrow и несколько последовательных типизированных catch-обработчиков
+- Bare-metal: нет полноценного IDT handler dispatch, вытесняющего планировщика, менеджера виртуальной памяти, реальных файловых систем или syscall-runtime в загрузочном образе; переход в Ring 3 доступен через `cpu.enter_userspace`
+- SIMD-векторизация генерируется IR-оптимизатором только для x86-64; ARM64 и x86-32 backend'ы не реализуют SIMD-операции
+- Функции `sys.signal` сейчас являются no-op заглушками
+- Метаданные атрибутов `@section` / `@link_name` разбираются и хранятся, но ещё не всеми линкерами/codegen используются
+- Модули сжатия `std.bz2`, `std.lzma`, `std.zstd` используют собственные ограниченные форматы/обёртки, а не полноценные bzip2/LZMA/Zstandard
+- Часть встроенных записей `std.*` — только сигнатуры typechecker'а без нативной реализации
 
 ---
 
-## 15. Пример полной программы
+## 17. Пример полной программы
 
 ```ulang
 #include <std.math>
@@ -560,6 +589,10 @@ struct Counter {
     }
 }
 
+func area(r: float) -> float {
+    return math.PI * r * r
+}
+
 func main() {
     counter := Counter()
     for i in 0..10 {
@@ -568,20 +601,16 @@ func main() {
     println("Счётчик: " + string(counter.value))
     println("Площадь круга: " + string(area(5.0)))
 }
-
-func area(r: float) -> float {
-    return math.PI * r * r
-}
 ```
 
 ---
 
-## 16. Ring 3 (пользовательский режим)
+## 18. Ring 3 (пользовательский режим)
 
-Прикладные программы ULang++ исполняются в Ring 3 под управлением ОС. Модуль `std.ring3` — высокоуровневый фасад над `std.env`, `std.fs`, `std.process`, `std.multiprocessing`, `std.threading` и `std.time`:
+Hosted-программы ULang++ исполняются в Ring 3 под управлением ОС. Фасад Ring 3 находится в `hw/ring3.upp` и импортируется как `hw.ring3`; он оборачивает `sys.*`, `std.env`, `sys.fs`, `std.process`, `sys.multiprocessing`, `sys.threading` и `sys.time`:
 
 ```ulang
-#include <std.ring3>
+#include <hw.ring3>
 
 func main() {
     println("PID: " + string(ring3.getpid()))
@@ -604,4 +633,4 @@ func main() {
 - **Файловая система:** `ring3.exists`, `ring3.is_file`, `ring3.is_dir`, `ring3.listdir`, `ring3.file_size`, `ring3.read_file`, `ring3.write_file`, `ring3.join_path`, `ring3.parent_dir`
 - **Потоки и время:** `ring3.thread_current_id()`, `ring3.thread_yield()`, `ring3.thread_spawn(entry, arg)`, `ring3.thread_join(t)`, `ring3.thread_is_finished(t)`, `ring3.sleep_ms(ms)`, `ring3.uptime_ms()`
 
-В bare-metal ядре переход из Ring 0 в Ring 3 выполняется инструкцией `cpu.enter_userspace(rip, rsp, rflags, cs, ss)` (`iretq` с селекторами пользовательского режима). `std.ring3` в ядре недоступен — он рассчитан на программу, уже запущенную ОС.
+В bare-metal ядре переход из Ring 0 в Ring 3 выполняется через `cpu.enter_userspace(rip, rsp, rflags, cs, ss)` (`iretq` с селекторами пользовательского режима). `hw.ring3` в ядре недоступен — он рассчитан на программу, уже запущенную ОС.

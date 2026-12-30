@@ -80,7 +80,7 @@
         <ul>
           <li><a href="#boot">1. Загрузка Multiboot 1+2</a></li>
           <li><a href="#intrinsics">2. Ring-0 интринсики</a></li>
-          <li><a href="#ring3">3. Ring 3 и std.ring3</a></li>
+          <li><a href="#ring3">3. Ring 3 и hw.ring3</a></li>
           <li><a href="#drivers">4. Драйверы и прерывания</a></li>
           <li><a href="#uefi">5. UEFI приложения (--efi)</a></li>
           <li><a href="#qemu">6. Тестирование в QEMU</a></li>
@@ -104,7 +104,7 @@
             <div class="highlight-block">
               <div class="code-block-caption">kernel.upp</div>
               <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
-#include &lt;std.vga&gt;
+#include &lt;hw.vga&gt;
 
 func kernel_main() {
     cpu.cli()
@@ -148,15 +148,15 @@ func enter_user_mode(entry: int, user_stack: int) {
     cpu.enter_userspace(entry, user_stack, 0x202, 0x1B, 0x23)
 }</pre></div>
             </div>
-            <p>Для прикладных программ, которые уже запущены операционной системой, используйте модуль <code>std.ring3</code>: он предоставляет операции с процессом, потоками, окружением и файлами без прямого доступа к Ring-0 интринсикам. В bare-metal ядре этот модуль недоступен.</p>
+            <p>Для прикладных программ, которые уже запущены операционной системой, используйте модуль <code>hw.ring3</code>: он предоставляет операции с процессом, потоками, окружением и файлами без прямого доступа к Ring-0 интринсикам. В bare-metal ядре этот модуль недоступен.</p>
           </section>
 
           <section id="drivers">
             <h2>4. Аппаратные модули и прерывания<a class="headerlink" href="#drivers" title="Ссылка">¶</a></h2>
             <ul>
-              <li><code>std.vga</code>, <code>std.serial</code>, <code>std.keyboard</code> — текстовый буфер 80x25, UART и PS/2 скан-коды.</li>
-              <li><code>std.idt</code>, <code>std.pic</code>, <code>std.pit</code> — настройка шлюзов IDT, переназначение 8259 PIC и таймер PIT.</li>
-              <li><code>std.pci</code>, <code>std.bitmap</code>, <code>std.fat32</code>, <code>std.iso9660</code>, <code>std.elf_loader</code> — PCI-конфигурация, PMM-битовые карты и разбор заголовков ФС/ELF.</li>
+              <li><code>hw.vga</code>, <code>hw.serial</code>, <code>hw.keyboard</code> — текстовый буфер 80x25, UART и PS/2 скан-коды.</li>
+              <li><code>hw.idt</code>, <code>hw.pic</code>, <code>hw.pit</code> — настройка шлюзов IDT, переназначение 8259 PIC и таймер PIT.</li>
+              <li><code>hw.pci</code>, <code>hw.bitmap</code>, <code>hw.fat32</code>, <code>hw.iso9660</code>, <code>hw.elf_loader</code> — PCI-конфигурация, PMM-битовые карты и разбор заголовков ФС/ELF.</li>
             </ul>
           </section>
 

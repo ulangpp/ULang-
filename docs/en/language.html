@@ -143,7 +143,7 @@
           <li><a href="#optimizer">15. IR Optimizer Passes</a></li>
           <li><a href="#ring3">16. Ring 3 &amp; User Mode</a>
             <ul>
-              <li><a href="#ring3-stdlib">The std.ring3 module</a></li>
+              <li><a href="#ring3-stdlib">The hw.ring3 module</a></li>
               <li><a href="#ring3-baremetal">Ring 0 → Ring 3 transition</a></li>
             </ul>
           </li>
@@ -674,7 +674,7 @@ async func main() -> int {
             <ul>
               <li><strong><code>ba { ... }</code>:</strong> spawns a background fiber (<code>__ba_task_N</code>). The compiler analyzes mutations: if the body does <em>not</em> mutate any outer local variable, read outer locals are captured by value into an argument buffer and executed asynchronously; if the body writes to an outer local variable, it executes synchronously to avoid data races.</li>
               <li><strong><code>wait</code>:</strong> synchronization barrier (<code>Op::AsyncWaitAll</code>) pausing execution until all active background fibers finish.</li>
-              <li><strong><code>ba for</code>, <code>threads { ... }</code>, <code>tx { ... }</code>:</strong> parsed structurally; in version 2.4.4 <code>threads</code> and <code>tx</code> run sequentially (use <code>std.threading</code> for real OS threads).</li>
+              <li><strong><code>ba for</code>, <code>threads { ... }</code>, <code>tx { ... }</code>:</strong> parsed structurally; in version 2.4.4 <code>threads</code> and <code>tx</code> run sequentially (use <code>sys.threading</code> for real OS threads).</li>
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Launching background tasks with ba and wait</div>
@@ -695,7 +695,7 @@ func main() -> int {
             </div>
 
             <h3 id="asyncio-channels"><code>std.asyncio</code> Scheduler: Channels, Mutexes &amp; Task Pool<a class="headerlink" href="#asyncio-channels" title="Permalink">¶</a></h3>
-            <p>The <code>std.asyncio</code> module provides a high-level API on top of the linker's native cooperative fiber runtime and supports offloading blocking work onto OS threads via <code>std.threading</code>:</p>
+            <p>The <code>std.asyncio</code> module provides a high-level API on top of the linker's native cooperative fiber runtime and supports offloading blocking work onto OS threads via <code>sys.threading</code>:</p>
             <div class="responsive-table__container">
               <table class="docutils">
                 <thead><tr><th><code>std.asyncio</code> API</th><th>Description</th></tr></thead>
@@ -734,18 +734,18 @@ func main() -> int {
 }</pre></div>
             </div>
 
-            <h3 id="multithreading">Native OS Multithreading (<code>std.threading</code>), Processes &amp; Atomics<a class="headerlink" href="#multithreading" title="Permalink">¶</a></h3>
-            <p>Unlike cooperative fibers in <code>std.asyncio</code>, the <code>std.threading</code> module creates real preemptive OS threads via dynamic system library calls (Win32 <code>CreateThread</code> / <code>CriticalSection</code> / <code>CreateEventA</code> from <code>kernel32.dll</code> on Windows and <code>pthread_create</code> / <code>pthread_mutex</code> / <code>pthread_cond</code> from <code>libpthread</code> on Linux).</p>
+            <h3 id="multithreading">Native OS Multithreading (<code>sys.threading</code>), Processes &amp; Atomics<a class="headerlink" href="#multithreading" title="Permalink">¶</a></h3>
+            <p>Unlike cooperative fibers in <code>std.asyncio</code>, the <code>sys.threading</code> module creates real preemptive OS threads via dynamic system library calls (Win32 <code>CreateThread</code> / <code>CriticalSection</code> / <code>CreateEventA</code> from <code>kernel32.dll</code> on Windows and <code>pthread_create</code> / <code>pthread_mutex</code> / <code>pthread_cond</code> from <code>libpthread</code> on Linux).</p>
             <ul>
               <li><strong>Threads:</strong> <code>threading.spawn(entry_fn, arg) -&gt; Thread</code>, <code>threading.join_thread(t) -&gt; int</code>, <code>threading.is_finished(t) -&gt; bool</code>, <code>threading.current_thread_id()</code>, <code>threading.yield_thread()</code>.</li>
               <li><strong>Mutexes (<code>Lock</code>):</strong> <code>threading.new_lock()</code>, <code>threading.acquire_lock(l)</code>, <code>threading.try_acquire(l)</code>, <code>threading.release_lock(l)</code>, <code>threading.destroy_lock(l)</code>.</li>
               <li><strong>Synchronization events (<code>Event</code>):</strong> <code>threading.new_event(manual_reset, initial_state)</code>, <code>threading.set_event(ev)</code>, <code>threading.reset_event(ev)</code>, <code>threading.wait_event(ev, timeout_ms)</code>, <code>threading.close_event(ev)</code>.</li>
               <li><strong>Hardware atomic intrinsics (<code>std.cpu</code>):</strong> <code>cpu.atomic_load(addr)</code>, <code>cpu.atomic_store(addr, val)</code>, <code>cpu.atomic_add(addr, delta)</code>, <code>cpu.atomic_cas(addr, expected, desired)</code> (lowered to <code>Op::CpuAtomic</code> for lock-free counters at linear addresses).</li>
-              <li><strong>Child processes (<code>std.multiprocessing</code>):</strong> <code>mp.cpu_count()</code>, <code>mp.run(cmd)</code>, <code>mp.spawn(cmd)</code> — parallel OS process execution with captured <code>stdout</code> and exit codes.</li>
+              <li><strong>Child processes (<code>sys.multiprocessing</code>):</strong> <code>mp.cpu_count()</code>, <code>mp.run(cmd)</code>, <code>mp.spawn(cmd)</code> — parallel OS process execution with captured <code>stdout</code> and exit codes.</li>
             </ul>
             <div class="highlight-block">
-              <div class="code-block-caption">Native OS threads and mutex synchronization in std.threading</div>
-              <div class="highlight"><pre data-lang="ulang">#include &lt;std.threading&gt;
+              <div class="code-block-caption">Native OS threads and mutex synchronization in sys.threading</div>
+              <div class="highlight"><pre data-lang="ulang">#include &lt;sys.threading&gt;
 
 g_lock := threading.new_lock()
 g_shared := 0
@@ -896,8 +896,8 @@ func main() -> int {
           </section>
 
           <section id="ring3">
-            <h2>16. Ring 3 &amp; User Mode (<code>std.ring3</code>)<a class="headerlink" href="#ring3" title="Permalink">¶</a></h2>
-            <p id="ring3-stdlib">ULang++ applications run in user mode (Ring 3) under the control of the operating system. The <code>std.ring3</code> module is a high-level facade over <code>std.env</code>, <code>std.fs</code>, <code>std.process</code>, <code>std.multiprocessing</code>, <code>std.threading</code>, and <code>std.time</code>: it provides a single user-space API without direct access to Ring-0 intrinsics.</p>
+            <h2>16. Ring 3 &amp; User Mode (<code>hw.ring3</code>)<a class="headerlink" href="#ring3" title="Permalink">¶</a></h2>
+            <p id="ring3-stdlib">ULang++ applications run in user mode (Ring 3) under the control of the operating system. The <code>hw.ring3</code> module is a high-level facade over <code>std.env</code>, <code>sys.fs</code>, <code>std.process</code>, <code>sys.multiprocessing</code>, <code>sys.threading</code>, and <code>std.time</code>: it provides a single user-space API without direct access to Ring-0 intrinsics.</p>
             <ul>
               <li><strong>Process:</strong> <code>ring3.getpid()</code>, <code>ring3.exit_process(code)</code>, <code>ring3.process_spawn(cmd)</code>, <code>ring3.process_alive(p)</code>, <code>ring3.process_join(p)</code>, <code>ring3.process_terminate(p)</code>, <code>ring3.process_cpu_count()</code>.</li>
               <li><strong>Environment:</strong> <code>ring3.getenv(name)</code>, <code>ring3.setenv(name, value)</code>, <code>ring3.get_working_dir()</code>.</li>
@@ -905,8 +905,8 @@ func main() -> int {
               <li><strong>Threads &amp; time:</strong> <code>ring3.thread_current_id()</code>, <code>ring3.thread_yield()</code>, <code>ring3.thread_spawn(entry, arg)</code>, <code>ring3.thread_join(t)</code>, <code>ring3.thread_is_finished(t)</code>, <code>ring3.sleep_ms(ms)</code>, <code>ring3.uptime_ms()</code>.</li>
             </ul>
             <div class="highlight-block">
-              <div class="code-block-caption">A user-space program using std.ring3</div>
-              <div class="highlight"><pre data-lang="ulang">#include &lt;std.ring3&gt;
+              <div class="code-block-caption">A user-space program using hw.ring3</div>
+              <div class="highlight"><pre data-lang="ulang">#include &lt;hw.ring3&gt;
 
 func main() {
     println("PID: " + string(ring3.getpid()))
@@ -922,7 +922,7 @@ func main() {
     ring3.sleep_ms(1)
 }</pre></div>
             </div>
-            <p id="ring3-baremetal"><strong>Ring 0 → Ring 3 transition.</strong> In a bare-metal kernel, user mode is entered separately: <code>cpu.enter_userspace(rip, rsp, rflags, cs, ss)</code> performs <code>iretq</code> with prepared Ring 3 selectors. <code>std.ring3</code> is not available inside the kernel — it targets a program that is already started by the OS. See <a href="osdev.html">OS Dev</a> for descriptor tables and intrinsics.</p>
+            <p id="ring3-baremetal"><strong>Ring 0 → Ring 3 transition.</strong> In a bare-metal kernel, user mode is entered separately: <code>cpu.enter_userspace(rip, rsp, rflags, cs, ss)</code> performs <code>iretq</code> with prepared Ring 3 selectors. <code>hw.ring3</code> is not available inside the kernel — it targets a program that is already started by the OS. See <a href="osdev.html">OS Dev</a> for descriptor tables and intrinsics.</p>
           </section>
         </div>
       </div>

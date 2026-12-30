@@ -27,12 +27,14 @@ ulang++ build --target linux/arm64 -o app main.upp
 # Cross-compile to UEFI (any host)
 ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# Cross-compile bare-metal kernel
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+# Cross-compile bare-metal kernel (freestanding x86-64 -> Multiboot ELF)
+ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp
 
 # Specify architecture explicitly
 ulang++ build --arch arm64 --target linux/amd64 -o app main.upp
 ```
+
+Target strings are matched by substring. Targets containing `efi`/`uefi` select UEFI; targets containing `freestanding`/`baremetal`/`kernel` enter the freestanding branch (x86-64 calls the Multiboot ELF writer, ARM64 writes a freestanding ELF, and `raw`/`bin` in the target selects raw output). A target such as `linux/amd64/multiboot` without `freestanding`/`kernel` currently falls through to the normal hosted path.
 
 ## How It Works
 
@@ -48,7 +50,7 @@ No runtime stubs, VM bytecode, or external linkers are needed. The compiler dire
 
 ## Standard Library
 
-When cross-compiling to hosted targets (`windows/amd64`, `linux/amd64`, etc.), the standard library is automatically included. For bare-metal targets (`multiboot`, `freestanding`, `efi`), only freestanding-compatible modules are available (no filesystem, networking, etc.).
+When cross-compiling to hosted targets (`windows/amd64`, `linux/amd64`, etc.), the standard library is automatically included. For bare-metal targets (`freestanding`/`kernel` and `efi`), use only freestanding-compatible modules (`std.cpu`, `std.mem`, `std.io`, `hw.*`); hosted OS modules in `sys.*` are not available in a bare-metal image.
 
 ## Examples
 
@@ -66,7 +68,7 @@ ulang++ build --arch arm64 --target linux/amd64 main.upp
 ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
 # Build Multiboot kernel for QEMU/GRUB
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp
 ```
 
 ## Verification

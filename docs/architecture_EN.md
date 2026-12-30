@@ -1,98 +1,71 @@
 # Architecture
 
-ULang++ features a multi-tiered execution architecture fed by a single front end:
+[English](architecture_EN.md) | [Русский](architecture_RU.md)
 
-1. **Bytecode VM (`pkg/vm`)**: The primary high-performance stack-based virtual machine with lexical upvalues, inline caching, and superinstructions.
-2. **Interpreter (`pkg/interpreter`)**: The tree-walking reference semantic engine and fallback evaluator.
-3. **JIT Compiler (`pkg/jit`)**: Tiered compilation specializing hot function templates into native code.
-4. **Native Standalone Compiler (`compiler/src/cli/native_build.go`)**: Pure Go standalone Windows PE executable and DLL generator.
+ULang++ is a self-contained native AOT compiler written in C++17. It has no bytecode VM, interpreter, JIT, or Go implementation in the current tree. The source tree is organized around a single front end, a typed IR and optimizer, per-architecture code generators, and direct binary writers.
 
-## Pipeline
+## Repository Layout
+
+- `compiler/src/lexer` — tokenizer (keywords, literals, f-strings/raw/triple strings, comments, `#include`/`use` tokens, newlines/indentation tokens for diagnostics).
+- `compiler/src/token` — token kinds and keyword tables.
+- `compiler/src/ast` — AST node definitions and printing.
+- `compiler/src/parser` — recursive-descent/Pratt parser producing AST and structured syntax diagnostics.
+- `compiler/src/attr` — compiler attribute/decorator validation (`@inline`, `@noinline`, `@hot`, `@cold`, `@packed`, `@align`, `@section`, `@link_name`, `@deprecated`).
+- `compiler/src/typecheck` — typechecker, builtin signatures (`builtins_table.cpp`), FFI synthesis.
+- `compiler/src/dunder` — registry of compiler-provided dunder constants.
+- `compiler/src/ir` — IR definitions, lowering from AST (`lower.cpp`), IR optimizer (`ir.cpp`), IR printer.
+- `compiler/src/codegen/x64` — x86-64 machine code generator with Win64/SysV ABI, PIC strings, SIMD paths and runtime helpers.
+- `compiler/src/codegen/x86` — 32-bit x86 code generator.
+- `compiler/src/codegen/arm64` — ARM64/AArch64 code generator.
+- `compiler/src/link` — direct container writers: PE32+ exe/DLL, PE ARM64, EFI x64/ARM64, ELF32, ELF64, ELF64 ARM64, ELF `.so`, freestanding/Multiboot ELF, raw binary.
+- `compiler/src/mod` — module resolution (`std.*`, `sys.*`, `hw.*`, relative paths, DLL/SO modules, metadata).
+- `compiler/src/pkg` — built-in package manager (`ulang.toml`, lockfile, cache, git/GitHub helpers).
+- `compiler/src/diag` — diagnostic formatting with source locations.
+- `compiler/src/cli` — command-line dispatch, build pipeline, `ulang_main()`/C API exports (`libulang`).
+- `std/`, `sys/`, `hw/` — standard, OS, and hardware `.upp` modules.
+- `compiler/tests`, `tests`, `examples`, `benchmarks`, `scripts` — unit/golden/regression tests and examples.
+
+## Compilation Pipeline
 
 ```text
-source .al
-  -> pkg/lexer        tokens (braces, comments, literals, operators)
-  -> pkg/parser       Pratt parser, AST (pkg/ast), structured diagnostics
-  -> pkg/typecheck    strict bidirectional types, scopes, stdlib signature tables
-  -> Execution Tier:
-       ├── pkg/vm           bytecode compiler + VM (default)
-       ├── pkg/interpreter  tree-walking evaluator (reference semantics)
-       ├── pkg/jit          tiered template-specialized JIT
-       └── Native AOT       embedded standalone PE binary or native DLL
-```
+source .upp
+  -> lexer/parser          tokens + AST (syntax diagnostics)
+  -> module loader         resolve/load includes/use, .upp sources, .dll/.so, builtins
+  -> typecheck             static types, scopes, builtin signatures, FFI synthesis
+  -> IR lowering           AST -> ULang++ IR (lower.cpp)
+  -> IR optimizer          constant folding, SROA, copy prop, DCE, CSE, LICM,
+                           TCO, inlining, loop unrolling, SIMD vectorization
+  -> codegen               x86-64 / x86-32 / ARM64 machine code and relocations
+  -> direct linker/writer  PE32+, PE ARM64, EFI, ELF32/64, ELF64 ARM64,
+                           .dll/.so, Out-of-band: `compiler/src/runtime` contains host/runtime helper headers used during native linking; they are not a separate execution tier.
 
-All engines share runtime builtins and types:
+## Front End
 
-- `pkg/stdlib` registers modules and top-level builtins across 20+ domains.
-- `pkg/interpreter` currently houses runtime values, environments, and core builtins.
-- `pkg/vm` calls into the shared builtin environment, ensuring strict semantic parity.
+- **Lexer** produces tokens with line/column positions, decodes escapes, raw/triple strings, f-string tokens, numeric bases/suffixes, and `#include <...>` paths.
+- **Parser** uses recursive descent for declarations/statements and Pratt-style precedence for expressions. Blocks require `{ ... }`; colon/indentation blocks are rejected. It supports decorators, `@extern` directives, `use`/`import`, generic parameter lists, classes/structs/enums/interfaces, `match` with `case`, exception statements, `defer`, `async`/`await`, and stream/pipe/timeout expressions.
+- **Typechecker** is a static pass with no runtime effects. It checks declarations, scopes, argument counts/types, `const`, `constexpr`, nullable/union narrowing, generics via monomorphization, attributes (warnings for invalid targets/arguments and `@deprecated` use sites), dunder constants, and synthesizes unresolved calls under an active `@extern("lib")` directive. The builtin module signature table lives in `builtins_table.cpp` (46 module keys plus aliases).
+- **Module resolver** searches `ULANG_LIB_PATH`, current directory, `.ulang_packages`, compiler-relative `std/`/install dirs, local app data/XDG/`~/.ulang/libs`, `ProgramData`, and `/usr/local`/`/var/lib` paths. `std.threading`/`std.multiprocessing` map to `sys.*`; other `sys.*`/`hw.*` keep their namespace. Shared-library modules can be loaded from `.dll`/`.so` with embedded metadata.
 
-## Parser & Syntax
+## IR and Optimizer
 
-`pkg/parser` is a Pratt parser recording structured diagnostics with source positions.
-- **Blocks**: Canonical syntax uses curly braces `{ ... }`. Python-style `:` and indentation are supported for backward compatibility.
-- **Declarations**: `func name(params) -> ReturnType { ... }` or `pub func`. Variables use `name: Type = val` or `name := val` (statements end with a newline, not `;`).
-- **Constructs**: Strict type checking ensures that every AST node has unambiguous semantics across all execution tiers.
+The IR is a typed, basic-block-based three-address representation. Lowering (`lower.cpp`) resolves functions, symbols, intrinsics (`std.cpu`/`std.mem`/`std.math`/`std.io`/`std.string`/etc.), destructors/`defer`, exceptions, async helpers, and FFI imports. The optimizer (`ir.cpp`) is covered in detail in `OPTIMIZATIONS.md`; main passes include constant folding, algebraic identities, strength reduction, SROA, copy propagation, DCE, CFG simplification, local CSE, LICM, direct TCO, function inlining, constant/4x loop unrolling, and SIMD vectorization (`SimdVecReduce`, `SimdVecDotF64`, `SimdVecMap`, `SimdVecMapScalar`, `SimdIndReduce`).
 
-## Type Checker
+## Backends and Linkers
 
-`pkg/typecheck` is a dedicated static analysis pass with no runtime side effects. It enforces:
+- **x86-64**: Windows PE (Win64 ABI) and Linux ELF (SysV ABI), shared libraries, EFI and freestanding/Multiboot targets. Includes bounds checks, runtime helpers (`int_to_str`, float formatting, string/list operations, async scheduler), PIC string handling, optional SIMD codegen with CPUID/XGETBV guards.
+- **x86-32**: legacy 32-bit ELF writer for Linux.
+- **ARM64**: PE ARM64, ELF64 ARM64, EFI ARM64 and freestanding ARM64 writers.
+- **Direct writers**: no external linker/CRT/libc. Helpers are emitted into generated programs; PE imports `KERNEL32` only; Linux ELF uses raw syscalls. The separate object-file format ("POB") remains an ADR design document, not an active linker input.
 
-- Fixed inferred types with zero implicit numeric or string conversions.
-- Nullable type narrowing after `!= null` and `== null` guards.
-- Declared function and stdlib signatures, verifying optional, variadic, and nullable parameters.
-- No variable shadowing: redeclaring an existing symbol in the same scope is an error.
-- Strict condition typing: conditional expressions must evaluate strictly to `bool`.
-- Dynamic typing containment: `json` is the sole dynamic type; any dynamic field access requires explicit type conversion.
+## Standard Library and Package Manager
 
-`pkg/typecheck/builtins_table.go` is the canonical standard library signature table shared between the checker, LSP, and completion tooling.
+- The standard library is a mix of `.upp` source modules (`std/`, `sys/`, `hw/`) and compiler built-ins/typechecker signatures. See `docs/stdlib_EN.md`.
+- The built-in package manager (`compiler/src/pkg/pkg.cpp`) implements `init`, `install`, `update`, `uninstall`, `list`, `freeze`, `info`, `cache`, `search`, using `git` and optional `curl`. It writes `ulang.toml`-based manifests, `ulang.lock`, and uses per-user cache directories. See `docs/cli_EN.md`.
+- `ulang++ lib` delegates to the external `ulang-lib`/`ulib` tool for local library management.
 
-## Concurrency & Async/Await
+## Testing and CI
 
-ULang++ provides two levels of concurrency:
-
-1. **Production Concurrency (`@ba` and `@threads`)**:
-   - `@ba { ... }` executes isolated background asynchronous tasks with optional timeout and memory limit guards.
-   - `@threads(N) { ... }` executes tasks across a managed worker pool.
-2. **`async` / `await` Syntax**:
-   - The keywords `async` and `await` are parsed, checked by the static typechecker, and executed cooperatively by both the Interpreter and Bytecode VM.
-   - A full non-blocking Promise/Future event-loop runtime is scheduled for v2.1. In v2.0, use `@ba` and `@threads` for production background execution.
-
-## Execution Tiers
-
-### 1. Bytecode VM
-`pkg/vm` compiles the AST to bytecode instructions and runs a fast stack machine:
-- Closures use upvalues (`OpClosure`, `OpGetFree`, `OpSetFree`) to capture lexical environments by reference.
-- Any construct not yet supported by the bytecode compiler explicitly returns `*vm.UnsupportedError`. It never silently skips statements or alters semantics.
-- `ulang++ run` automatically falls back to the reference interpreter if the VM encounters an unsupported construct; `ulang++ run --vm` explicitly reports the error.
-
-### 2. JIT Engine
-The JIT compiler (`pkg/jit`) compiles closures and function templates once into native machine code. It shares compiled artifacts across instances of the same function template while keeping captured closure values instance-specific. Artifact counts are strictly bounded by `jit.Config.MaxArtifacts`.
-
-### 3. Native AOT & Standalone Bundles
-`compiler/src/cli/native_build.go` and `pkg/compiler` produce standalone binaries:
-- Generates valid Windows Portable Executable (PE) 32/64-bit binaries and dynamic-link libraries (.dll) directly from Go without external C compilers.
-- Embedded runtime payloads are compressed with gzip and verified with SHA-256.
-
-## Security & Sandbox Policy
-
-`pkg/sandbox` implements a fine-grained, capability-based security model. By default, untrusted scripts run in a restricted environment:
-
-- `--allow-read[=<path>]`: Grants read access to the filesystem (or specific subtrees).
-- `--allow-write[=<path>]`: Grants write access to the filesystem (or specific subtrees).
-- `--allow-net[=<host[:port]>]`: Grants network socket and HTTP client/server access.
-- `--allow-run[=<command>]`: Grants permission to spawn subprocesses (`exec.Command`).
-- `--allow-env[=<variable>]`: Grants permission to read/write environment variables (`os.Getenv`).
-- `--allow-ffi[=<library>]`: Grants permission to load native dynamic libraries (.dll, .so).
-- `--allow-all`: Unconditionally grants all capabilities.
-
-### Threat Model & Limitations
-- The capability sandbox strictly gates calls into standard library facilities (filesystem, network, subprocesses, environment variables, FFI).
-- While ULang++'s managed runtime is memory-safe (preventing buffer overflows and dangling pointers within ULang++ code), granting `--allow-ffi` allows loading arbitrary C libraries and manipulating raw native pointers, which operates outside Go's memory-safety guarantees.
-- Subprocess execution (`--allow-run`) delegates control to host shell binaries.
-
-## Engine Parity & Testing
-
-Engine parity is the top development priority:
-- `compiler/src/cli/engine_test.go`: Runs an extensive corpus against both the Bytecode VM and Interpreter, asserting identical stdout, evaluation results, and exit codes.
-- `compiler/src/cli/examples_test.go`: Statically checks all shipped examples and verifies determinism across engines.
+- `compiler/tests` contains unit/golden tests for lexer/parser/codegen/linkers (run via `make -C compiler test`).
+- `tests/` contains language/regression programs (including async, threads, exceptions, file/network/OS examples).
+- `scripts/test_boot.sh` builds and boots the x86-64 kernel smoke test under QEMU; `scripts/test_regression.sh` runs regression tests; `scripts/build_std_so.sh` builds standalone stdlib shared libraries.
+- CI (`.github/workflows/ci.yml`) builds the compiler, boots the kernel smoke test, runs regression/unit tests, and exercises Linux ELF/.so and `ulang-lib` flows.

@@ -2,7 +2,9 @@
 
 [English](benchmarks_EN.md) | [Русский](benchmarks_RU.md)
 
-Performance and efficiency are foundational pillars of ULang++. This document provides reproducible benchmark results comparing the ULang++ compiler, register-based Bytecode VM, and native JIT engine against **Python 3.12**, **Node.js 20 (V8)**, and **Go 1.26**.
+> **Status note:** This page contains legacy benchmark notes from the old VM/JIT-era ULang++ line (v1.7.9). It is **not** a measurement of the current native C++ AOT compiler (2.4.4). For current local compiler/runtime measurements, see the benchmark snapshot in [README.md](../README.md).
+
+Performance and efficiency remain priorities for ULang++, but the current implementation is a native AOT compiler (no bytecode VM/JIT tier in the active tree). The historical comparison below is kept for context.
 
 ---
 

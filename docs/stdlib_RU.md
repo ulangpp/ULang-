@@ -1,486 +1,206 @@
-# Справочник стандартной библиотеки (Stdlib)
+# Справочник стандартной библиотеки
 
 [English](stdlib_EN.md) | [Русский](stdlib_RU.md)
 
-Стандартная библиотека ULang++ содержит **87+ модулей** (87 `.upp` файлов в `std/` + 7 встроенных модулей) для системного программирования, криптографии, работы с файлами, сетью и bare-metal разработки.
+Стандартная библиотека ULang++ объединяет исходные `.upp` модули, встроенные в компилятор модули и сигнатуры typechecker'а.
+
+## Состав и пространства имён
+
+Отслеживаемые `.upp` модули в репозитории (всего 87 файлов):
+
+- **`std/` — 60 модулей:** `argparse`, `asyncio`, `base64`, `bytes`, `bz2`, `cache`, `colorsys`, `crypto`, `csv`, `ctype`, `curses`, `datetime`, `email`, `endian`, `files`, `fmt`, `fractions`, `functools`, `glob`, `grep`, `gzip`, `heap`, `hmac`, `html`, `http`, `ini`, `io`, `itertools`, `json`, `libpath`, `logging`, `lzma`, `marshal`, `net`, `netrc`, `numulang`, `queue`, `random`, `rbtree`, `regex`, `sched`, `secrets`, `socket`, `sqlite3`, `ssl`, `statistics`, `stdlib`, `string`, `system`, `tarfile`, `tempfile`, `testing`, `unicodedata`, `urllib2`, `uuid`, `wave`, `xml`, `zipfile`, `zlib`, `zstd`.
+- **`hw/` — 16 модулей:** `arp`, `bitmap`, `elf_loader`, `ethernet`, `fat32`, `icmp`, `idt`, `iso9660`, `keyboard`, `pci`, `pic`, `pit`, `ring3`, `ringbuf`, `serial`, `vga`.
+- **`sys/` — 11 модулей:** `environ`, `errno`, `fs`, `mmap`, `multiprocessing`, `os`, `signal`, `threading`, `time`, `udll`, `win32`.
+
+Импортируйте аппаратные и системные модули в их реальных пространствах имён: `#include <hw.idt>`, `#include <hw.ring3>`, `#include <sys.fs>`, `#include <sys.time>` и т.д. Только `std.threading` и `std.multiprocessing` перенаправляются в исходники `sys.*`; общего перенаправления `std.` → `sys.`/`hw.` нет.
+
+### Встроенные модули и сигнатуры компилятора
+
+Таблица сигнатур (`compiler/src/typecheck/builtins_table.cpp`) определяет **46 ключей модулей**:
+
+`archive`, `asyncio`, `audio`, `cli`, `compress`, `cpu`, `crypto`, `csv`, `ctype`, `db`, `devices`, `embed`, `encoding`, `env`, `ffi`, `formats`, `gui`, `http`, `image`, `ini`, `io`, `itertools`, `json`, `libtorch`, `list`, `log`, `map`, `marshal`, `math`, `mem`, `metrics`, `mtproto`, `net`, `path`, `platform`, `power`, `process`, `random`, `re`, `string`, `stdlib`, `sys`, `time`, `udll`, `urllib2`, `win32`.
+
+- **Чистые встроенные модули** (реализованы прямо в компиляторе, без `.upp`): `std.cpu`, `std.mem`, `std.math`, `std.list`, `std.env`, `std.process`, `std.cli`.
+- **Встроенные ключи без исходника `std/*.upp`:** `archive` (псевдоним `zip`), `audio`, `cli`, `compress`, `cpu`, `db`, `devices`, `embed`, `encoding`, `env`, `ffi`, `formats`, `gui`, `image`, `libtorch`, `list`, `log`, `map`, `math`, `mem`, `metrics`, `mtproto`, `path`, `platform`, `power`, `process`, `re` (псевдоним `regex`), `sys`, `time`, `udll`, `win32`.
+- **Пересекающиеся встроенные ключи + `.upp` исходники:** `asyncio`, `crypto`, `csv`, `ctype`, `http`, `ini`, `io`, `itertools`, `json`, `marshal`, `net`, `random`, `string`, `stdlib`, `urllib2`. Встроенные сигнатуры дополняют API исходников; часть записей существует только как сигнатуры и может не иметь нативного понижения.
+- **Псевдонимы модулей в typechecker:** `regex → re`, `str → string`, `zip → archive`.
+- Нативные интринсики в основном реализованы для `cpu`, `mem`, `math`, `io`, `string`, `cli`, `list`, `env`, `process`, `path` (подмножества сигнатур).
 
 ---
 
-## Типы модулей
+## Встроенные модули (без `.upp` файла)
 
-### Встроенные модули (реализованы на C++, нет `.upp` файлов)
-Эти модули скомпилированы в бинарник компилятора и предоставляют базовую функциональность:
+### `std.cpu` — Процессорные интринсики
 
-#### `std.cpu` — Процессорные интринсики
-Ring-0 операции (x86/ARM64): `cli`, `sti`, `hlt`, `pause`, `in8/16/32`, `out8/16/32`, `read_cr0/2/3/4`, `write_cr0/3/4`, `invlpg`, `rdmsr`, `wrmsr`, `cpuid`, `lidt`, `lgdt`, `ltr`, `iret`, `eret`, `wfi`, `swapgs`, `sysretq`, `rdtsc`, `atomic_load/store/add/cas`, ARM64: `dsb`, `dmb`, `isb`, `mfence`, `wfe`, `sev`, системные регистры (`vbar_el1`, `ttbr0_el1`, `ttbr1_el1`, `sctlr_el1`, `tcr_el1`, `mair_el1`, `elr_el1`, `spsr_el1`, `esr_el1`, `far_el1`, `sp`), `enter_userspace`.
+Ring-0 / низкоуровневые операции (x86-64 и ARM64): `cli`, `sti`, `hlt`, `pause`, `in8/16/32`, `out8/16/32`, `read_cr0/2/3/4`, `write_cr0/3/4`, `invlpg`, `rdmsr`, `wrmsr`, `cpuid`, `cpuid_eax/ebx/ecx/edx`, `lidt`, `lgdt`, `ltr`, `iret`, `eret`, `wfi`, `swapgs`, `sysretq`, `rdtsc`, `ud2`, `syscall`, `isr_stub`, `syscall_stub`, `enter_userspace`, `atomic_load/store/add/cas`.
 
-#### `std.mem` — Управление памятью
+ARM64: `dsb`, `dmb`, `isb`, `mfence`, `wfe`, `sev`; системные регистры `vbar_el1`, `ttbr0_el1`, `ttbr1_el1`, `sctlr_el1`, `tcr_el1`, `mair_el1`, `elr_el1`, `spsr_el1`, `esr_el1`, `far_el1`, `sp` (пары read/write, где применимо).
+
+### `std.mem` — Управление памятью
+
 `alloc`, `free`, `realloc`, `read_u8/u16/u32/u64`, `write_u8/u16/u32/u64`, `read_i8/i16/i32/i64`, `write_i8/i16/i32/i64`, `read_f64`, `write_f64`, `zero`, `fill`, `copy`, `size`, `size_of`, `str_data`, `add`, `is_null`.
 
-#### `std.math` — Математические константы и функции
+### `std.math` — Математические константы и функции
+
 Константы: `PI`, `E`, `LN2`, `LN10`, `SQRT2`.
 Функции: `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `pow`, `log`, `log2`, `log10`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, `hypot`, `deg2rad`, `rad2deg`.
 
-#### `std.list` — Операции со списками
-`push`, `pop`, `length`, `map`, `filter`, `reduce`, `find`, `find_index`, `contains`, `index_of`, `slice`, `concat`, `reverse`, `sort`, `unique`, `all`, `any`, `keys`, `values`, `join`, `flatten`, `zip`, `cycle`, `repeat`, `take`, `accumulate`, `product`.
+### `std.list` — Операции со списками
 
-#### `std.env` — Окружение и информация ОС
+`push`, `pop`, `length`, `map`, `filter`, `reduce`, `find`, `find_index`, `contains`, `index_of`, `slice`, `concat`, `reverse`, `sort`, `unique`, `all`, `any`, `keys`, `values`, `join`, `flatten`, а также дополнительные помощники в таблице сигнатур (`zip`, `cycle`, `repeat`, `take`, `accumulate`, `product`).
+
+### `std.env` — Окружение и информация об ОС
+
 `get_env`, `set_env`, `unset_env`, `all_env`, `expand_env`, `home_dir`, `username`, `hostname`, `os_name`, `is_linux`, `is_windows`, `working_dir`, `path_separator`, `get_path`, `set_path`, `add_path`, `prepend_path`, `remove_path`, `has_path`, `get_system_path`, `get_user_path`, `persist_user_path`, `add_system_path`, `add_user_path`, `broadcast_env_change`, `which`.
 
-#### `std.process` — Управление процессами
+### `std.process` — Управление процессами
+
 `get_pid`, `get_ppid`, `cpu_count`, `exec_cmd`, `exec_bg`, `kill_process`, `signal_process`, `process_exists`, `memory_usage`, `uptime`.
 
-#### `std.cli` — Помощники CLI
+### `std.cli` — Помощники CLI
+
 `args`, `prompt`, `prompt_password`, `confirm`, `color`, `progress_bar`, `parse`.
 
+### Прочие встроенные модули
+
+- `std.path` — помощники путей (19 сигнатур; нативно понижается `path.join`, остальные в основном на уровне сигнатур).
+- `std.time` — встроенный API даты/времени (`now`, `now_ms`, `now_ns`, `parse`, `format`, `sleep`, `date`, `diff`, `timer` и др.). Это **не то же самое**, что `sys.time` (`time_ms`, `monotonic_us`, `sleep_ms`, ...).
+- `std.log` — помощники логирования (отдельно от `std.logging`).
+- `std.archive` (псевдоним `zip`) — операции с архивами (`list`, `tar_create`, `tar_extract`, `zip_create`, `zip_extract`).
+- `std.compress` — `gzip_compress/decompress`, `zlib_compress/decompress`.
+- `std.re` (псевдоним `regex`) — API регулярных выражений.
+- `std.map`, `std.sys`, `std.udll`, `std.win32` — дополнительные встроенные сигнатуры.
+- `std.gui`, `std.image`, `std.audio`, `std.db`, `std.devices`, `std.embed`, `std.encoding`, `std.ffi`, `std.formats`, `std.libtorch`, `std.metrics`, `std.mtproto`, `std.platform`, `std.power` — встроенные домены сигнатур, доступные typechecker'у; в этой сборке часть из них неполная или только сигнатурная.
+
 ---
 
-### Файловые модули (87+ модулей в папке `std/`)
-Эти модули загружаются как исходные файлы `.upp` из директории `std/`.
+## Исходные модули (`std/`)
 
----
-
-## Категории модулей (файловые)
-
-### 1. Bare-metal / Низкоуровневые
+### Bare-metal / ввод-вывод
 
 #### `std.io` — VGA и Serial I/O
-Вывод в VGA текстовый буфер и COM1 serial порт (для bare-metal).
+Вывод в текстовый буфер VGA и COM1 (bare-metal; также есть встроенные сигнатуры).
 
-**Функции:**
-- `serial_putc(c: int)` — вывести символ в COM1
-- `serial_puts(strAddr: int)` — вывести строку в COM1
-- `serial_put_int(n: int)` — вывести целое число в COM1
-- `vga_clear()` — очистить VGA экран
-- `vga_putc(c: int)` — вывести символ в VGA
-- `vga_puts(strAddr: int)` — вывести строку в VGA
+- `serial_putc(c: int)`, `serial_puts(strAddr: int)`, `serial_put_int(n: int)`
+- `vga_clear()`, `vga_putc(c: int)`, `vga_puts(strAddr: int)`
+- Константы: `COM1 := 1016` (0x3F8), `VGA_BUFFER := 753664` (0xB8000)
 
-**Константы:**
-- `COM1 := 1016` (0x3F8)
-- `VGA_BUFFER := 753664` (0xB8000)
-
-#### `std.idt` — Interrupt Descriptor Table
-Управление IDT для bare-metal.
-
-**Функции:**
-- `idt.write_gate(offset: int, selector: int, type_attr: int, ist: int, reserved: int)`
-- `idt.write_pointer(base: int, limit: int, addr: int)`
-- `idt.load(addr: int)`
-- `idt.return_from_interrupt()`
-
-#### `std.pic` — Programmable Interrupt Controller
-Управление PIC (8259).
-
-**Функции:**
-- `pic.remap(offset1: int, offset2: int)`
-- `pic.send_eoi(irq: int)`
-- `pic.mask_irq(irq: int)`
-- `pic.unmask_irq(irq: int)`
-
-#### `std.pit` — Programmable Interval Timer
-Управление PIT.
-
-**Функции:**
-- `pit.init(freqHz: int)`
-
-#### Аппаратные драйверы (примитивы)
-- `std.vga` — VGA текстовый режим
-- `std.serial` — Serial порт
-- `std.keyboard` — Клавиатура
-- `std.pci` — PCI шина
-- `std.fat32` — FAT32 (заголовки)
-- `std.iso9660` — ISO9660 (заголовки)
-- `std.elf_loader` — ELF загрузчик (заголовки)
-
----
-
-### 2. Кроссплатформенные модули
-
-#### `std.time` — Время и задержки
-Работа с временем (Windows/Linux через native DLL/so).
-
-**Функции:**
-- `time.time_ms() -> int` — текущее время в миллисекундах
-- `time.time_sec() -> int` — текущее время в секундах
-- `time.monotonic_us() -> int` — монотонное время в микросекундах
-- `time.monotonic_ns() -> int` — монотонное время в наносекундах
-- `time.monotonic_ms() -> int` — монотонное время в миллисекундах
-- `time.sleep_ms(ms: int)` — задержка в миллисекундах
-- `time.sleep_sec(seconds: int)` — задержка в секундах
-- `time.format_duration(seconds: int) -> string` — форматирование длительности
+### Кроссплатформенное ядро
 
 #### `std.crypto` — Криптография
-Реализация криптографических примитивов на ULang++.
+Исходники в `std/crypto.upp` плюс встроенные сигнатуры.
 
-**Хеши:**
-- `crypto.sha256(msg: string) -> string` — SHA-256
-- `crypto.md5(msg: string) -> string` — MD5
-- `crypto.crc32(dataAddr: int, length: int) -> int` — CRC-32
-- `crypto.crc32_str(s: string) -> int` — CRC-32 для строки
-- `crypto.adler32(dataAddr: int, length: int) -> int` — Adler-32
-- `crypto.fnv1a64(dataAddr: int, length: int) -> int` — FNV-1a 64-bit
-
-**Шифрование:**
-- `crypto.rc4(keyAddr: int, keyLen: int, dataAddr: int, dataLen: int, outAddr: int)` — RC4
-- `crypto.chacha20_xor(key32: string, nonce12: string, counter: int, data: string) -> string` — ChaCha20
-- `crypto.encrypt_aead(password_or_key: string, plaintext: string) -> string` — AEAD шифрование
-- `crypto.decrypt_aead(password_or_key: string, token_b64: string) -> string` — AEAD расшифрование
-
-**MAC и KDF:**
-- `crypto.hmac_sha256(key: string, msg: string) -> string` — HMAC-SHA256
-- `crypto.pbkdf2_hmac_sha256(password: string, salt: string, iterations: int, dkLen: int) -> string` — PBKDF2
-
-**Кодирование:**
-- `crypto.hex_encode(s: string) -> string` — hex кодирование
-- `crypto.hex_decode(s: string) -> string` — hex декодирование
-- `crypto.base64_encode(s: string) -> string` — base64 кодирование
-- `crypto.base64_decode(s: string) -> string` — base64 декодирование
-
-**CSPRNG:**
-- `crypto.csprng_fill(dstAddr: int, length: int) -> bool` — заполнить случайными байтами
-- `crypto.csprng_u64() -> int` — случайное 64-битное число
-- `crypto.random_bytes(nbytes: int) -> string` — случайные байты
-- `crypto.random_string(length: int) -> string` — случайная строка
-
-**Сравнение:**
-- `crypto.constant_time_equal(a: string, b: string) -> bool` — constant-time сравнение
-- `crypto.constant_time_eq(a: string, b: string) -> bool` — constant-time сравнение
+- В исходниках и сигнатурах есть SHA-256, ChaCha20, AEAD encrypt/decrypt (пароль/ключ), HMAC-SHA256, PBKDF2-HMAC-SHA256, CRC-32, Adler-32, FNV-1a 64, RC4, hex/base64, CSPRNG, random bytes/string, сравнение за постоянное время.
+- Встроенная таблица также объявляет MD5, SHA-1, SHA-512, AES encrypt/decrypt (включая варианты с паролем), HMAC-MD5/SHA-512, HMAC-SHA512, random-помощники и UUID. Перед использованием на конкретной цели проверьте, что реализация доступна: не каждая встроенная сигнатура имеет нативное/исходное тело.
 
 #### `std.json` — JSON
-Базовая работа с JSON.
-
-**Функции:**
-- `json.escape_string(s: string) -> string` — экранирование строки
-- `json.dumps_string(s: string) -> string` — сериализация строки
-- `json.dumps_int(n: int) -> string` — сериализация int
-- `json.dumps_bool(b: bool) -> string` — сериализация bool
-- `json.dumps_list(items: list[string]) -> string` — сериализация списка
-- `json.dumps_object(keys: list[string], raw_values: list[string]) -> string` — сериализация объекта
-- `json.get_field(raw_json: string, key: string) -> string` — извлечение поля
-- `json.validate(raw_json: string) -> bool` — валидация JSON
+Исходные функции: `escape_string`, `dumps_string`, `dumps_int`, `dumps_bool`, `dumps_list`, `dumps_object`, `get_field`, `validate`. Встроенные сигнатуры также предоставляют `encode`, `parse`, `prettify`, `query`, `stringify`, `validate`.
 
 #### `std.string` — Строки
-C-style строковые функции.
-
-**Функции:**
-- `string.length(s: string) -> int` — длина строки
-- `string.char_at(s: string, index: int) -> int` — символ по индексу
-- `string.substring(s: string, start: int, length: int) -> string` — подстрока
-- `string.from_code_point(code: int) -> string` — символ из кода
+Исходный API: `length`, `char_at`, `substring`, `from_code_point`; таблица сигнатур и тесты также используют `trim`, `lower`, `starts_with`, `ends_with`, `contains`, `split`, `join`, `replace`, `index_of` и др.
 
 #### `std.fmt` — Форматирование
-Форматирование данных.
-
-**Функции:**
-- `fmt.hex(val: int) -> string` — hex представление
+`write_hex_digit(bufAddr, offset, d)`, `format_hex64(bufAddr, offset, val)`. Функции `fmt.hex` не существует.
 
 #### `std.stdlib` — Стандартные функции
-Математика и случайные числа.
+`abs(x: int)`, `atoi(addr: int)` (принимает адрес памяти, а не `string`), `rand()`, `srand(seed)`.
 
-**Функции:**
-- `stdlib.abs(x: int) -> int` — абсолютное значение
-- `stdlib.atoi(s: string) -> int` — строка в int
-- `stdlib.rand() -> int` — случайное число
-- `stdlib.srand(seed: int)` — инициализация генератора
+#### `std.ctype` — Классификация символов
+`is_digit`, `is_alpha`, `is_alnum`, `is_space`, `is_lower`, `is_upper`, `to_upper`, `to_lower`.
 
-#### `std.ctype` — Символьная классификация
-Проверка типов символов.
+### Файловая система и ОС
 
-**Функции:**
-- `ctype.is_digit(c: int) -> bool`
-- `ctype.is_alpha(c: int) -> bool`
-- `ctype.is_alnum(c: int) -> bool`
-- `ctype.is_space(c: int) -> bool`
-- `ctype.is_lower(c: int) -> bool`
-- `ctype.is_upper(c: int) -> bool`
+- `std.files` — файловые помощники в `std/`.
+- `std.tempfile` — временные файлы.
+- `std.path` — встроенный модуль путей (без `std/path.upp`).
+- `sys.fs` — файловые операции (`join_path`, `parent_dir`, `exists`, `is_dir`, `is_file`, `file_size`, `abspath`, `list_dir`, `walk`, `mkdir`, `mkdir_p`, `remove_file`, `remove_dir`, `remove_all`, `copy_file`, `move_file`, `read_text`, `write_text`, `append_text`, `read_lines`, `write_lines`, `read_stdin_line`, ...).
+- `sys.os`, `sys.environ`, `sys.errno`, `sys.signal`, `sys.mmap`, `sys.time`, `sys.udll`, `sys.win32` — системные/окружения/времени/библиотек/Windows API. `sys.signal` сейчас — no-op заглушки. `sys.mmap.map_anonymous` возвращает фиксированный фиктивный адрес.
+- `std.libpath`, `std.system` — помощники путей библиотек и системы.
 
----
+`sys.time` предоставляет `time_ms`, `time_sec`, `monotonic_us`, `monotonic_ns`, `monotonic_ms`, `sleep_ms`, `sleep_sec`, `format_duration`. Встроенный `std.time` имеет другой API (см. выше).
 
-### 3. Работа с файлами и файловая система
+### Сжатие и архивы
 
-#### `std.fs` — Файловая система
-Операции с файлами (через Win32/POSIX).
+- `std.zipfile`, `std.tarfile`, `std.gzip`, `std.zlib` — архивы/сжатие.
+- `std.bz2` — собственный формат `UBZ1` RLE (не настоящий bzip2).
+- `std.lzma` — обёртка над `std.zstd` (не настоящий LZMA).
+- `std.zstd` — собственный формат `UZS1` (не полноценный Zstandard).
 
-#### `std.files` — Файлы
-Дополнительные файловые операции.
+### Сеть и протоколы
 
-#### `std.path` — Пути
-Операции с путями (заглушка, используйте свои функции).
+- `std.net`, `std.socket`, `std.http`, `std.ssl`.
+- `std.email`, `std.netrc`, `std.urllib2`, `std.xml`, `std.html`.
+- Аппаратные/сетевые протоколы находятся в `hw/`: `hw.arp`, `hw.ethernet`, `hw.icmp`.
 
-#### `std.tempfile` — Временные файлы
-Создание временных файлов.
+### Форматы данных и кодирование
 
----
+- `std.csv`, `std.ini`, `std.json`, `std.marshal`, `std.xml`, `std.html`.
+- `std.base64`, `std.bytes`, `std.endian`; hex-помощники находятся в `crypto`/`base64`.
 
-### 4. Сжатие и архивы
+### Утилиты
 
-#### `std.zipfile` — ZIP
-Работа с ZIP архивами.
+- `std.random`, `std.uuid`, `std.glob`, `std.grep`, `std.regex`, `std.argparse`, `std.logging`, `std.testing`.
+- `std.datetime`, `std.fractions`, `std.statistics`, `std.colorsys`, `std.unicodedata`, `std.functools`, `std.numulang`.
+- `std.hmac`, `std.secrets`.
 
-#### `std.tarfile` — TAR
-Работа с TAR архивами.
+### Конкурентность
 
-#### `std.gzip` — GZIP
-Сжатие GZIP.
+- `sys.threading` / `std.threading` — потоки ОС (`spawn`, `join_thread`, ...).
+- `sys.multiprocessing` / `std.multiprocessing` — процессы.
+- `std.asyncio` — async I/O / задачи / каналы / мьютексы.
+- `std.sched` — помощники планировщика.
+- `std.queue`, `std.rbtree`, `std.heap`, `std.cache`, `std.itertools` — структуры данных и итераторы.
+- `hw.ringbuf`, `hw.bitmap` — кольцевой буфер и bitmap.
 
-#### `std.zlib` — ZLIB
-Сжатие ZLIB.
+### Базы данных, аудио, UI и прочее
 
-#### `std.bz2` — BZ2
-Сжатие BZ2.
+- `std.sqlite3` — обёртка SQLite3.
+- `std.wave` — WAV-аудио; `std.curses` — текстовый UI; `std.email` — email-помощники.
+- `std.udll` / `sys.udll` — помощники динамических библиотек.
+- `hw.ring3` — фасад пользовательского режима Ring 3 (см. `docs/language_RU.md`).
 
-#### `std.lzma` — LZMA
-Сжатие LZMA.
+### Аппаратные модули (`hw/`)
 
-#### `std.zstd` — ZSTD
-Сжатие Zstandard.
-
----
-
-### 5. Сеть
-
-#### `std.net` — Сеть
-Сетевые операции.
-
-#### `std.socket` — Сокеты
-Работа с сокетами.
-
-#### `std.http` — HTTP
-HTTP клиент.
-
-#### `std.ssl` — SSL/TLS
-SSL/TLS поддержка.
-
-#### `std.arp` — ARP
-ARP протокол.
-
-#### `std.ethernet` — Ethernet
-Ethernet фреймы.
-
-#### `std.icmp` — ICMP
-ICMP протокол.
+- `hw.idt` — таблица дескрипторов прерываний (`write_gate`, `write_pointer`, `load`, `return_from_interrupt`; возвращающие структуры помощники ограничены backend'ом).
+- `hw.pic` — 8259 PIC (`remap`, `send_eoi`, `mask_irq`, `unmask_irq`).
+- `hw.pit` — PIT (`init(freqHz)`).
+- `hw.vga`, `hw.serial`, `hw.keyboard`, `hw.pci` — примитивные аппаратные помощники.
+- `hw.fat32`, `hw.iso9660`, `hw.elf_loader` — только декодеры заголовков (без полноценного чтения данных).
+- `hw.arp`, `hw.ethernet`, `hw.icmp` — сетевые протокольные помощники.
+- `hw.ringbuf`, `hw.bitmap`, `hw.ring3` — структуры данных и фасад Ring 3.
 
 ---
 
-### 6. Форматы данных
-
-#### `std.csv` — CSV
-Парсинг CSV.
-
-#### `std.ini` — INI
-Парсинг INI файлов.
-
-#### `std.xml` — XML
-Парсинг XML.
-
-#### `std.html` — HTML
-Работа с HTML.
-
-#### `std.marshal` — Сериализация
-Сериализация данных.
-
----
-
-### 7. Кодирование
-
-#### `std.base64` — Base64
-Base64 кодирование/декодирование.
-
-#### `std.bytes` — Байты
-Операции с байтами.
-
-#### `std.endian` — Endianness
-Преобразование endianness.
-
----
-
-### 8. Утилиты
-
-#### `std.random` — Случайные числа
-Генерация случайных чисел.
-
-#### `std.uuid` — UUID
-Генерация UUID.
-
-#### `std.glob` — Glob patterns
-Поиск файлов по шаблону.
-
-#### `std.grep` — Grep
-Поиск в файлах.
-
-#### `std.regex` — Регулярные выражения
-Регулярные выражения.
-
-#### `std.argparse` — Парсинг аргументов
-Обработка аргументов командной строки.
-
-#### `std.logging` — Логирование
-Структурированное логирование.
-
-#### `std.testing` — Тестирование
-Фреймворк для тестов.
-
----
-
-### 9. Дата и время
-
-#### `std.datetime` — Дата и время
-Работа с датой и временем.
-
----
-
-### 10. Операционная система
-
-#### `std.os` — ОС
-Операции ОС.
-
-#### `std.environ` — Переменные окружения
-Переменные окружения.
-
-#### `std.system` — Система
-Системные операции.
-
-#### `std.libpath` — Пути к библиотекам
-Поиск библиотек.
-
-#### `std.errno` — Коды ошибок
-Коды ошибок ОС.
-
-#### `std.signal` — Сигналы
-Обработка сигналов.
-
-#### `std.ring3` — Пользовательский режим Ring 3
-Фасад юзерспейса над модулями окружения, файловой системы, процессов, потоков и времени (`getpid`, `getenv`, `listdir`, `thread_spawn`, `process_spawn` и другие).
-
----
-
-### 11. Многопоточность
-
-#### `std.threading` — Потоки
-Работа с потоками.
-
-#### `std.multiprocessing` — Многопроцессность
-Многопроцессные операции.
-
-#### `std.asyncio` — Async I/O
-Асинхронный I/O.
-
-#### `std.sched` — Планировщик
-Планировщик задач.
-
----
-
-### 12. Структуры данных
-
-#### `std.heap` — Куча
-Куча (heap data structure).
-
-#### `std.queue` — Очередь
-Очередь.
-
-#### `std.rbtree` — Красно-чёрное дерево
-Red-black tree.
-
-#### `std.ringbuf` — Кольцевой буфер
-Ring buffer.
-
-#### `std.cache` — Кэш
-Кэширование.
-
-#### `std.itertools` — Итераторы
-Утилиты для итераторов.
-
----
-
-### 13. Другие модули
-
-#### `std.sqlite3` — SQLite3
-База данных SQLite3.
-
-#### `std.urllib2` — URL
-Работа с URL.
-
-#### `std.netrc` — Netrc
-Файл netrc.
-
-#### `std.email` — Email
-Отправка email.
-
-#### `std.colorsys` — Цветовые системы
-Преобразования цветов.
-
-#### `std.unicodedata` — Unicode
-Данные Unicode.
-
-#### `std.functools` — Функциональное программирование
-Функциональные утилиты.
-
-#### `std.fractions` — Дроби
-Арифметика дробей.
-
-#### `std.statistics` — Статистика
-Статистические функции.
-
-#### `std.bitmap` — Битмап
-Операции с битмапами.
-
-#### `std.wave` — Wave audio
-Wave аудио.
-
-#### `std.curses` — Curses
-Текстовый UI.
-
-#### `std.udll` — User DLL
-Пользовательские DLL.
-
-#### `std.hmac` — HMAC
-HMAC функции.
-
-#### `std.secrets` — Secrets
-Безопасные секреты.
-
-#### `std.numulang` — Numulang
-Numulang модуль.
-
----
-
-## Встроенные функции (без модулей)
-
-Эти функции доступны без импорта:
+## Встроенные функции (без импорта)
 
 ### Ввод/вывод
 - `print(...)` — вывод без новой строки
 - `println(...)` — вывод с новой строкой
-- `input(prompt?)` — ввод с консоли
+- `input(prompt?)` — консольный ввод
+- `console(...)` — консольный помощник
 
 ### Строки и типы
 - `len(x)` — длина
-- `string(x)` — конвертация в строку
-- `int(x)` — конвертация в int
-- `float(x)` — конвертация в float
-- `bool(x)` — конвертация в bool
+- `string(x)` — в строку
+- `int(x)` — в int
+- `float(x)` — во float
+- `bool(x)` — в bool
 
 ### Коллекции
-- `append(list, elem)` — добавить элемент
-- `push(list, elem)` — добавить в конец
-- `pop(list)` — удалить последний элемент
-- `keys(map)` — ключи карты
-- `values(map)` — значения карты
+- `append(list, elem)`, `push(list, elem)`, `pop(list)`, `keys(map)`, `values(map)`
 
-### Математика
-- `abs(x)` — абсолютное значение
-- `min(a, b)` — минимум
-- `max(a, b)` — максимум
+### Математика и система
+- `abs(x)`, `min(a, b)`, `max(a, b)`
+- `sleep(ms)`, `exit(code)`, `assert(cond)`
 
-### Система
-- `sleep(ms)` — задержка
-- `exit(code)` — выход
+Компилятор также предоставляет `__async_*` помощники и нативные помощники (`__native_*`) в таблице сигнатур.
 
 ---
 
-## Замечания
+## Примечания и оговорки
 
-- Модули с .upp файлами имеют полную реализацию
-- Некоторые модули (`std.math`, `std.path`, и др.) могут быть заглушками (stubs)
-- Для bare-metal разработки используйте `std.io`, `std.cpu`, `std.mem`, `std.idt`, `std.pic`, `std.pit`
-- Для кроссплатформенных задач используйте `std.time`, `std.crypto`, `std.json`, `std.fs`
+- Наличие `.upp` файла не гарантирует полную реализацию; часть модулей неполная (например `std.bz2`/`std.lzma`/`std.zstd` используют собственные ограниченные форматы, `sys.signal` — заглушки).
+- Встроенные сигнатуры могут существовать без нативной реализации в lowerer'е; для критичных API проверяйте backend/тесты.
+- Bare-metal разработка: используйте `std.io`, `std.cpu`, `std.mem`, `hw.idt`, `hw.pic`, `hw.pit` и другие `hw.*`.
+- Кроссплатформенные/hosted задачи: `sys.time` или встроенный `std.time`, `std.crypto`, `std.json`, `sys.fs`, `std.files` и т.д.
+- Неотслеживаемые локальные файлы вроде `std/jsonx.upp`, `std/gdt.upp`, `std/paging.upp`, `std/syscall.upp`, `std/telegram.upp` не входят в описанный здесь отслеживаемый состав стандартной библиотеки.

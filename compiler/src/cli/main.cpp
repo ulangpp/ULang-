@@ -44,7 +44,7 @@
 
 namespace {
 
-constexpr std::string_view kVersion = "ULang++ 2.5.0";
+constexpr std::string_view kVersion = "ULang++ 2.4.4";
 static std::string gExeName = "ulang++";
 
 std::string extractProgramName(const char* argv0) {
@@ -238,12 +238,12 @@ int usage() {
         << "usage: " << gExeName << " <command> [options]\n"
         << "\n"
         << "commands:\n"
-        << "  build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] <file>  compile a .upp file\n"
-        << "  run <file>                            compile and run a .upp file\n"
+        << "  build [options] <file>                compile a .upp file (-o, --target, --arch, --gui, --dll, -OH, -OM, -e <isa>, --dump-ir, --time-passes)\n"
+        << "  run [--time-passes] <file>            compile and run a .upp file\n"
         << "  lex [--dump] <file>                   tokenize a .upp file\n"
         << "  parse <file>                          parse and print AST of a .upp file\n"
         << "  check <file>                          typecheck a .upp file\n"
-        << "  ir <file>                             emit ULang++ IR for a .upp file\n"
+        << "  ir [--no-opt] <file>                  lower, optimize, and print ULang++ IR\n"
         << "  lib <cmd> [args...]                   manage local ULang++ libraries (init, build, install, ...)\n"
         << "  version                               print compiler version\n"
         << "  init [<name>]                        Initialize a new ulang.toml package manifest\n"
@@ -281,21 +281,26 @@ int usageAll() {
         << "                              (default: platform native)\n"
         << "      --arch <arch>           Architecture: x86_64, x86_32, arm64 (default: x86_64)\n"
         << "      --gui                    Build as GUI application (Windows only)\n"
+        << "      --gui / --no-console     Build as Windows GUI application (no console window)\n"
         << "      --dll                    Build as shared library (.dll on Windows, .so on Linux)\n"
         << "      --shared                 Alias for --dll\n"
-        << "      --efi                    Build as EFI executable (UEFI bootable)\n"
-        << "      --multiboot              Build as Multiboot-compliant ELF (for bare-metal OS kernels)\n"
-        << "      --freestanding           Build freestanding binary (no stdlib, no CRT)\n"
+        << "      --static-std             Force source/builtin stdlib (disable DLL stdlib path)\n"
+        << "      --shared-std             On Linux, opt into .so stdlib modules\n"
+        << "      -OH / --opt-high         High optimization level\n"
+        << "      -OM / --opt-max          Maximum optimization level (including SIMD when available)\n"
+        << "      -e <isa>                 Enable ISA extensions: sse2, sse3, sse4[.1], sse4.2, avx2, avx512\n"
+        << "      --dump-ir                Print optimized IR to stdout\n"
+        << "      --time-passes            Print per-pass timings to stderr\n"
+        << "    Targets are selected with --target; there are no --efi/--multiboot/--freestanding flags.\n"
         << "\n"
         << "  run\n"
-        << "    Compile and run a .upp file in one step.\n"
-        << "    Usage: ulang++ run <file.upp>\n"
-        << "    Equivalent to: ulang++ build <file.upp> && ./<output>\n\n"
+        << "    Compile and run a .upp file in one step using a temporary executable.\n"
+        << "    Usage: ulang++ run [--time-passes] <file.upp>\n\n"
         << "  lex\n"
         << "    Tokenize a .upp file and display tokens.\n"
         << "    Usage: ulang++ lex [--dump] <file.upp>\n"
         << "    Options:\n"
-        << "      --dump                   Output tokens in hex format (raw bytes)\n"
+        << "      --dump                   Output kind<TAB>line<TAB>column<TAB>hex-bytes\n"
         << "      Without --dump, outputs human-readable token format\n\n"
         << "  parse\n"
         << "    Parse a .upp file and print the Abstract Syntax Tree (AST).\n"
@@ -308,9 +313,19 @@ int usageAll() {
         << "    Useful for quickly verifying code correctness\n\n"
         << "  ir\n"
         << "    Emit ULang++ Intermediate Representation (IR) for a .upp file.\n"
-        << "    Usage: ulang++ ir <file.upp>\n"
-        << "    IR is an internal representation used for optimization before code generation\n"
-        << "    Useful for debugging the compiler and understanding optimizations\n\n"
+        << "    Usage: ulang++ ir [--no-opt] <file.upp>\n"
+        << "    IR is an internal representation used for optimization before code generation.\n"
+        << "    --no-opt skips the optimizer and prints lowered IR directly.\n\n"
+        << "  package commands (ulang.toml / ulang.lock)\n"
+        << "    init [-n <name>]                     Create a package manifest (and hello stub)\n"
+        << "    install [<pkg>[@ver]... | -r <file>] Install packages or manifest dependencies\n"
+        << "    update [<pkg>...] [--dry-run]        Update packages to latest tags\n"
+        << "    uninstall <pkg>... [--purge]         Remove installed packages/cache entries\n"
+        << "    list [--tree | --outdated]           List installed packages or available updates\n"
+        << "    freeze [-o <file>]                   Output installed packages as name@version\n"
+        << "    info <pkg>[@ver] [-c <repo>]         Show remote package metadata\n"
+        << "    cache (clean | path | verify)        Manage package cache\n"
+        << "    search <query> [-o <off>] [-l <lim>] Search GitHub topic ulang-package\n\n"
         << "  version\n"
         << "    Print the compiler version.\n"
         << "    Usage: ulang++ version or ulang++ --version\n"
@@ -324,14 +339,11 @@ int usageAll() {
         << "  windows/arm64           Windows ARM64 (PE format)\n"
         << "  linux/amd64             Linux 64-bit (ELF format)\n"
         << "  linux/arm64             Linux ARM64 (ELF format)\n"
-        << "  windows/amd64/efi        Windows 64-bit EFI (UEFI bootable)\n"
-        << "  windows/arm64/efi        Windows ARM64 EFI (UEFI bootable)\n"
-        << "  linux/amd64/multiboot    Linux 64-bit Multiboot (bare-metal OS kernels)\n"
-        << "  linux/arm64/multiboot    Linux ARM64 Multiboot (bare-metal OS kernels)\n"
-        << "  linux/amd64/freestanding Linux 64-bit freestanding (no stdlib/CRT)\n"
-        << "  linux/arm64/freestanding Linux ARM64 freestanding (no stdlib/CRT)\n"
-        << "  windows/amd64/freestanding Windows 64-bit freestanding (no stdlib/CRT)\n"
-        << "  windows/arm64/freestanding Windows ARM64 freestanding (no stdlib/CRT)\n"
+        << "  targets are substring-matched:\n"
+        << "    targets containing efi/uefi select UEFI application output\n"
+        << "    targets containing freestanding/baremetal/kernel select the freestanding branch\n"
+        << "      (x86-64 calls the Multiboot ELF writer; ARM64 writes freestanding ELF; raw/bin suffix -> raw)\n"
+        << "    linux/amd64/multiboot and similar names without freestanding currently use the hosted path\n"
         << "\n"
         << "ARCHITECTURES\n"
         << "------------\n"
@@ -372,35 +384,30 @@ int usageAll() {
         << "  # Compile for UEFI\n"
         << "  ulang++ build --target windows/amd64/efi boot.upp\n"
         << "\n"
-        << "  # Compile for bare-metal OS development\n"
-        << "  ulang++ build --target linux/amd64/multiboot kernel.upp\n"
+        << "  # Compile for bare-metal OS development (freestanding x86-64 -> Multiboot ELF)\n"
+        << "  ulang++ build --target linux/amd64/freestanding kernel.upp\n"
         << "\n"
         << "  # Compile 32-bit x86 binary\n"
         << "  ulang++ build --arch x86_32 --target linux/amd64 app.upp\n"
         << "\n"
         << "OPTIMIZATIONS\n"
         << "------------\n"
-        << "The compiler includes advanced optimizations:\n"
-        << "  - Constant folding\n"
-        << "  - Dead code elimination\n"
-        << "  - Algebraic identities (x*0→0, x*1→x, etc.)\n"
-        << "  - Strength reduction (x*2^n → x<<n)\n"
-        << "  - Copy propagation\n"
-        << "  - Branch optimization\n"
-        << "  - Tail call optimization\n"
-        << "  - Global value numbering\n"
-        << "  - Loop unrolling (framework)\n"
-        << "  - Function inlining detection\n"
+        << "Default: constant folding, algebraic identities, strength reduction, SROA, copy propagation,\n"
+        << "  dead code elimination, CFG simplification, local CSE, LICM, direct TCO + modulo-addition,\n"
+        << "  small-function inlining, block merging and register compaction.\n"
+        << "  -OH/--opt-high adds constant-loop full unrolling, 4x large scalar-loop unrolling and larger inlining.\n"
+        << "  -OM/--opt-max adds self-recursive small-function inlining/unrolling and SIMD vectorization.\n"
+        << "  -e <isa> enables SIMD vectorization and target ISA codegen (x86-64 only: sse2..avx512).\n"
+        << "See OPTIMIZATIONS.md for exact pass conditions and caveats.\n"
         << "\n"
         << "ASYNC/AWAIT\n"
         << "-----------\n"
-        << "  ULang++ supports async/await syntax for asynchronous programming:\n"
-        << "    async fn myFunc() -> int { ... }\n"
-        << "    let result = await myFunc()\n"
-        << "  Note: Full async runtime integration is in progress\n"
+        << "  async func myFunc() -> int { ... }\n"
+        << "  result := await myFunc()\n"
+        << "  x64 backend emits cooperative async runtime helpers; std.asyncio exposes task/channel APIs.\n"
         << "\n"
         << "For more information, see the documentation at:\n"
-        << "  https://github.com/ulang-lang/ulangpp\n";
+        << "  https://github.com/ulangpp/ULang-\n";
     return 0;
 }
 
@@ -1066,7 +1073,7 @@ int main(int argc, char** argv) {
     ulang::cli::installColors();
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cout << "ULang++ Compiler v2.5.0\n\n";
+        std::cout << "ULang++ Compiler v2.4.4\n\n";
         std::cerr << "FATAL: no input file\n";
         std::cerr << "use --help to see more\n";
         return 1;
@@ -1106,7 +1113,7 @@ int main(int argc, char** argv) {
     if (command == "lib") {
         return handleLib(args, argv[0]);
     }
-    if (command == "install" || command == "update" || command == "uninstall" ||
+    if (command == "init" || command == "install" || command == "update" || command == "uninstall" ||
        command == "list" || command == "freeze" || command == "info" ||
        command == "cache" || command == "search") {
        return ulang::pkg::handleCommand(command, args);
@@ -1130,7 +1137,7 @@ ULANG_API int ulang_main(int argc, char** argv) {
     }
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty()) {
-        std::cout << "ULang++ Compiler v2.5.0\n\n";
+        std::cout << "ULang++ Compiler v2.4.4\n\n";
         std::cerr << "FATAL: no input file\n";
         std::cerr << "use --help to see more\n";
         return 1;

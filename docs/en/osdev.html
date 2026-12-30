@@ -80,7 +80,7 @@
         <ul>
           <li><a href="#boot">1. Multiboot 1+2 Boot Path</a></li>
           <li><a href="#intrinsics">2. Ring-0 Intrinsics (std.cpu &amp; ud2)</a></li>
-          <li><a href="#ring3">3. Ring 3 &amp; std.ring3</a></li>
+          <li><a href="#ring3">3. Ring 3 &amp; hw.ring3</a></li>
           <li><a href="#drivers">4. Hardware Drivers &amp; Interrupts</a></li>
           <li><a href="#uefi">5. UEFI Applications (--efi)</a></li>
           <li><a href="#qemu">6. Testing in QEMU</a></li>
@@ -104,7 +104,7 @@
             <div class="highlight-block">
               <div class="code-block-caption">kernel.upp</div>
               <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
-#include &lt;std.vga&gt;
+#include &lt;hw.vga&gt;
 
 func kernel_main() {
     cpu.cli()
@@ -152,15 +152,15 @@ func enter_user_mode(entry: int, user_stack: int) {
     cpu.enter_userspace(entry, user_stack, 0x202, 0x1B, 0x23)
 }</pre></div>
             </div>
-            <p>For applications already started by an operating system, use the <code>std.ring3</code> module: it provides process, thread, environment, and file operations without direct access to Ring-0 intrinsics. This module is not available inside a bare-metal kernel.</p>
+            <p>For applications already started by an operating system, use the <code>hw.ring3</code> module: it provides process, thread, environment, and file operations without direct access to Ring-0 intrinsics. This module is not available inside a bare-metal kernel.</p>
           </section>
 
           <section id="drivers">
             <h2>4. Hardware Modules &amp; Interrupts<a class="headerlink" href="#drivers" title="Permalink">¶</a></h2>
             <ul>
-              <li><code>std.vga</code>, <code>std.serial</code>, <code>std.keyboard</code> — 80x25 VGA text buffer, UART serial port, and PS/2 Set-1 scancodes.</li>
-              <li><code>std.idt</code>, <code>std.pic</code>, <code>std.pit</code> — IDT gate descriptors, 8259 PIC remapping, and PIT timer configuration.</li>
-              <li><code>std.pci</code>, <code>std.bitmap</code>, <code>std.fat32</code>, <code>std.iso9660</code>, <code>std.elf_loader</code> — PCI config probing, PMM bitmaps, and FS/ELF header parsers.</li>
+              <li><code>hw.vga</code>, <code>hw.serial</code>, <code>hw.keyboard</code> — 80x25 VGA text buffer, UART serial port, and PS/2 Set-1 scancodes.</li>
+              <li><code>hw.idt</code>, <code>hw.pic</code>, <code>hw.pit</code> — IDT gate descriptors, 8259 PIC remapping, and PIT timer configuration.</li>
+              <li><code>hw.pci</code>, <code>hw.bitmap</code>, <code>hw.fat32</code>, <code>hw.iso9660</code>, <code>hw.elf_loader</code> — PCI config probing, PMM bitmaps, and FS/ELF header parsers.</li>
             </ul>
           </section>
 

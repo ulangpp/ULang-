@@ -1,6 +1,6 @@
 // ULang++ 2.4.4 — Примеры кода для каждого модуля stdlib
 window.ULANG_STDLIB_EXAMPLES = {
-  "std.environ": `#include <std.environ>
+  "sys.environ": `#include <sys.environ>
 
 func main() -> int {
     environ.set("ULANG_ENV", "production")
@@ -17,7 +17,7 @@ func main() -> int {
     return 0
 }`,
   "std.system": `#include <std.system>
-#include <std.fs>
+#include <sys.fs>
 
 func main() -> int {
     system.make_tree("tmp_sys_demo/sub")
@@ -54,7 +54,7 @@ func main() -> int {
     println("Exit: " + string(res["exit_code"]))
     return 0
 }`,
-  "std.ring3": `#include <std.ring3>
+  "hw.ring3": `#include <hw.ring3>
 
 func main() {
     println("PID: " + string(ring3.getpid()))
@@ -65,7 +65,7 @@ func main() {
     println("read: " + ring3.read_file(path))
     ring3.sleep_ms(1)
 }`,
-  "std.mmap": `#include <std.mmap>
+  "sys.mmap": `#include <sys.mmap>
 
 func main() -> int {
     reg := mmap.map_anonymous(4096, 3) // RW
@@ -94,14 +94,14 @@ func main() -> int {
     println("Ext: " + path.ext(joined))
     return 0
 }`,
-  "std.errno": `#include <std.errno>
+  "sys.errno": `#include <sys.errno>
 
 func main() -> int {
     println("EACCES(13): " + errno.strerror(13))
     println("ENOENT(2): " + errno.strerror(2))
     return 0
 }`,
-  "std.signal": `#include <std.signal>
+  "sys.signal": `#include <sys.signal>
 
 func main() -> int {
     sig := signal.sigint()
@@ -133,7 +133,7 @@ func main() -> int {
     println("Devices found: " + string(len(devs)))
     return 0
 }`,
-  "std.win32": `#include <std.win32>
+  "sys.win32": `#include <sys.win32>
 
 func main() -> int {
     println("Windows edition: " + win32.edition())
@@ -167,7 +167,7 @@ func kernel_main() {
     io.serial_putc(10)
     println("VGA + COM1 active")
 }`,
-  "std.idt": `#include <std.idt>
+  "hw.idt": `#include <hw.idt>
 
 func setup_idt() {
     // Таблица по адресу 524288 (0x80000), IDTR по 524272
@@ -175,19 +175,19 @@ func setup_idt() {
     idt.write_pointer(524288, 256, 524272)
     idt.load(524272)
 }`,
-  "std.pic": `#include <std.pic>
+  "hw.pic": `#include <hw.pic>
 
 func init_pic() {
     pic.remap(32, 40)   // IRQ0..15 -> 32..47
     pic.unmask_irq(0)   // Разрешить таймер
     pic.send_eoi(0)
 }`,
-  "std.pit": `#include <std.pit>
+  "hw.pit": `#include <hw.pit>
 
 func init_timer() {
     pit.init(100) // 100 Гц (тик каждые 10 мс)
 }`,
-  "std.vga": `#include <std.vga>
+  "hw.vga": `#include <hw.vga>
 
 func kernel_main() {
     attr := vga.make_color(15, 1) // Белый на синем
@@ -195,14 +195,14 @@ func kernel_main() {
     vga.put_entry_at(85, attr, 0, 0) // 'U'
     vga.set_cursor(0, 1)
 }`,
-  "std.serial": `#include <std.serial>
+  "hw.serial": `#include <hw.serial>
 
 func init_com1() {
     com1 := serial.open(1016, 115200) // 0x3F8
     serial.write_byte(com1, 79)       // 'O'
     serial.write_byte(com1, 75)       // 'K'
 }`,
-  "std.keyboard": `#include <std.keyboard>
+  "hw.keyboard": `#include <hw.keyboard>
 
 func poll_key() -> int {
     if keyboard.has_key() {
@@ -211,14 +211,14 @@ func poll_key() -> int {
     }
     return 0
 }`,
-  "std.pci": `#include <std.pci>
+  "hw.pci": `#include <hw.pci>
 
 func check_pci_host() {
     vid := pci.get_vendor_id(0, 0, 0)
     did := pci.get_device_id(0, 0, 0)
     println("PCI 0:0.0 vendor=" + string(vid) + " dev=" + string(did))
 }`,
-  "std.bitmap": `#include <std.bitmap>
+  "hw.bitmap": `#include <hw.bitmap>
 #include <std.mem>
 
 func main() -> int {
@@ -231,7 +231,7 @@ func main() -> int {
     println("First free: " + string(bitmap.find_first_free(bm, 64)))
     return 0
 }`,
-  "std.fat32": `#include <std.fat32>
+  "hw.fat32": `#include <hw.fat32>
 #include <std.mem>
 
 func inspect_boot_sector(secAddr: int) {
@@ -239,14 +239,14 @@ func inspect_boot_sector(secAddr: int) {
     lba := fat32.cluster_to_lba(bpb, 2)
     println("Root cluster LBA: " + string(lba))
 }`,
-  "std.iso9660": `#include <std.iso9660>
+  "hw.iso9660": `#include <hw.iso9660>
 
 func inspect_pvd(pvdAddr: int) {
     vd := iso9660.parse_pvd(pvdAddr)
     _ := vd
     println("ISO9660 PVD parsed")
 }`,
-  "std.elf_loader": `#include <std.elf_loader>
+  "hw.elf_loader": `#include <hw.elf_loader>
 
 func inspect_elf(bufAddr: int) {
     hdr := elf_loader.parse_header(bufAddr)
@@ -489,7 +489,7 @@ func main() -> int {
     println("Entries: " + string(len(entries)))
     return 0
 }`,
-  "std.ethernet": `#include <std.ethernet>
+  "hw.ethernet": `#include <hw.ethernet>
 
 func main() -> int {
     pkt := [255, 255, 255, 255, 255, 255, 0, 17, 34, 51, 68, 85, 8, 0]
@@ -498,14 +498,14 @@ func main() -> int {
     println("Src MAC: " + ethernet.format_mac([0, 17, 34, 51, 68, 85]))
     return 0
 }`,
-  "std.arp": `#include <std.arp>
+  "hw.arp": `#include <hw.arp>
 
 func main() -> int {
     println("ARP Request code: " + string(arp.arp_request()))
     println("ARP Reply code: " + string(arp.arp_reply()))
     return 0
 }`,
-  "std.icmp": `#include <std.icmp>
+  "hw.icmp": `#include <hw.icmp>
 
 func main() -> int {
     pkt := [8, 0, 0, 0, 0, 1, 0, 2]
@@ -513,7 +513,7 @@ func main() -> int {
     println("Is Echo Request: " + string(hdr.msg_type == icmp.echo_request()))
     return 0
 }`,
-  "std.fs": `#include <std.fs>
+  "sys.fs": `#include <sys.fs>
 
 func main() -> int {
     fs.write_text("fs_doc_tmp.txt", "line1\nline2\n")
@@ -576,7 +576,7 @@ func main() -> int {
     return 0
 }`,
   "std.zipfile": `#include <std.zipfile>
-#include <std.fs>
+#include <sys.fs>
 
 func main() -> int {
     zipfile.add_file("demo_doc.zip", "hello.txt", "Hello from Zip!")
@@ -589,7 +589,7 @@ func main() -> int {
     return 0
 }`,
   "std.tarfile": `#include <std.tarfile>
-#include <std.fs>
+#include <sys.fs>
 
 func main() -> int {
     tarfile.add_file("demo_doc.tar", "readme.txt", "Hello TAR!")
@@ -637,7 +637,7 @@ func main() -> int {
     io.delete_file("arc_src")
     return 0
 }`,
-  "std.threading": `#include <std.threading>
+  "sys.threading": `#include <sys.threading>
 
 func worker(x: int) -> int {
     return x * 3
@@ -663,7 +663,7 @@ func main() -> int {
     println("Await: " + string(asyncio.await_task(fut)))
     return 0
 }`,
-  "std.multiprocessing": `#include <std.multiprocessing>
+  "sys.multiprocessing": `#include <sys.multiprocessing>
 
 func main() -> int {
     println("CPUs: " + string(multiprocessing.cpu_count()))
@@ -734,7 +734,7 @@ func main() -> int {
     println("Find 50: " + string(rbtree.find(t, 50, -1)))
     return 0
 }`,
-  "std.ringbuf": `#include <std.ringbuf>
+  "hw.ringbuf": `#include <hw.ringbuf>
 
 func main() -> int {
     rb := ringbuf.new_ringbuf(4)

@@ -29,12 +29,14 @@ ulang++ build --target linux/arm64 -o app main.upp
 # Кросс-компиляция в UEFI (с любого хоста)
 ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# Кросс-компиляция bare-metal ядра
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+# Кросс-компиляция bare-metal ядра (freestanding x86-64 -> Multiboot ELF)
+ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp
 
 # Явное указание архитектуры
 ulang++ build --arch arm64 --target linux/amd64 -o app main.upp
 ```
+
+Строки target сопоставляются по подстроке. Target с `efi`/`uefi` выбирает UEFI; target с `freestanding`/`baremetal`/`kernel` входит в freestanding-ветку (x86-64 вызывает писатель Multiboot ELF, ARM64 пишет freestanding ELF, а `raw`/`bin` в target выбирает сырой вывод). Target вроде `linux/amd64/multiboot` без `freestanding`/`kernel` сейчас попадает в обычный hosted путь.
 
 ## Как это работает
 
@@ -50,7 +52,7 @@ ulang++ build --arch arm64 --target linux/amd64 -o app main.upp
 
 ## Стандартная библиотека
 
-При кросс-компиляции под хостовые таргеты (`windows/amd64`, `linux/amd64` и др.) стандартная библиотека подключается автоматически. Для bare-metal таргетов (`multiboot`, `freestanding`, `efi`) доступны только freestanding-совместимые модули (нет файловой системы, сети и т.д.).
+При кросс-компиляции под хостовые таргеты (`windows/amd64`, `linux/amd64` и др.) стандартная библиотека подключается автоматически. Для bare-metal целей (`freestanding`/`kernel` и `efi`) используйте только freestanding-совместимые модули (`std.cpu`, `std.mem`, `std.io`, `hw.*`); hosted-модули ОС из `sys.*` в bare-metal образе недоступны.
 
 ## Примеры
 
@@ -68,7 +70,7 @@ ulang++ build --arch arm64 --target linux/amd64 main.upp
 ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
 # Собираем Multiboot ядро для QEMU/GRUB
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp
 ```
 
 ## Проверка

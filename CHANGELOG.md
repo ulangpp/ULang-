@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Headerless FFI:** `@extern("library")` directives now synthesize external functions for
+  unresolved calls, with typed call arguments (`f(x: u32 = value)`) and x64 XMM handling
+  for float arguments/results.
+- **Compiler attributes:** `@inline`, `@always_inline`, `@noinline`, `@hot`, `@cold`,
+  `@packed`, `@align(N)`, `@section("name")`, `@link_name("name")`, and `@deprecated`
+  are validated by the compiler; unknown decorators are ignored.
+- **Built-in package manager:** commands `init`, `install`, `update`, `uninstall`,
+  `list`, `freeze`, `info`, `cache`, and `search` manage `ulang.toml` manifests,
+  `ulang.lock` lockfiles, per-user caches, and Git/GitHub packages.
+- **Optimizer:** Scalar Replacement of Aggregates (SROA) for non-escaping local structs,
+  direct tail-call optimization, small self-recursive inlining at `-OM`, 4x unrolling
+  of large scalar loops at `-OH`/`-OM`, and SIMD vectorization for reductions,
+  maps/dot products, scalar-vector operations, and inductive reductions across
+  SSE2–SSE4.2, AVX2, and AVX-512 (`-e <isa>`).
+- **CLI:** `--dump-ir` prints optimized IR; CPUID startup guards report the specific
+  missing ISA extension; `init` is now dispatched by the main CLI entry point.
+- **Docs:** corrected language, CLI, stdlib, optimizer, architecture, OS-dev and README
+  documentation against the current C++ compiler implementation; documented the package
+  manager, attributes, `@extern` FFI, 87 tracked `.upp` modules (60 `std/`, 16 `hw/`,
+  11 `sys/`), actual target routing, optimizer passes, and current limitations.
 - **Behaviour change:** out-of-bounds access and `throw` with no active `try` / `?>>>`,
   and failed `assert`, now terminate the program with a message and exit code 1.
   `exit()` terminates the process (x86-64).

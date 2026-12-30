@@ -10,7 +10,7 @@ implemented yet.
 ULang++ source -> native compiler -> Multiboot ELF32 -> QEMU -kernel -> ring 0
 ```
 
-`ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp` produces an
+`ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp` produces an
 ELF64 (`EM_X86_64`) Multiboot 1+2 image containing:
 
 - Multiboot 1 header (`0x1BADB002`) and Multiboot 2 header with checksum;
@@ -23,6 +23,8 @@ ELF64 (`EM_X86_64`) Multiboot 1+2 image containing:
 
 `bash scripts/test_boot.sh` builds the compiler and boots
 `tests/boot/kernel_smoke.upp` under QEMU, asserting serial markers.
+
+> Note: target matching uses substrings and the freestanding branch is selected by targets containing `freestanding`, `baremetal`, or `kernel`. A target such as `linux/amd64/multiboot` does **not** enter that branch in the current CLI and falls through to the normal hosted ELF path; use `linux/amd64/freestanding` for the boot image.
 
 ## Supported intrinsics
 
@@ -39,15 +41,18 @@ ELF64 (`EM_X86_64`) Multiboot 1+2 image containing:
 | `mem.read_u8/16/32/64`, `write_u8/16/32/64` | `RawLoad`/`RawStore` | raw linear addresses |
 | `mem.read_i8/i16` | `movzx` | zero-extends (not sign-extends) |
 
-## `std.*` hardware modules
+## Hardware modules (`hw.*`)
 
-- `idt`: `write_gate`, `write_pointer`, `load`, `return_from_interrupt` work.
+Hardware helper modules live under the `hw.` namespace (`#include <hw.idt>`, `#include <hw.pic>`, etc.), not under `std.*`:
+
+- `hw.idt`: `write_gate`, `write_pointer`, `load`, `return_from_interrupt` work.
   `make_descriptor`/`write_entry` use struct values, which the backend cannot
   return correctly yet — prefer `write_gate`.
-- `pic`: `remap`, `send_eoi`, `mask_irq`, `unmask_irq` (real port I/O).
-- `pit`: `init(freqHz)` (real PIT programming; no tick handler/scheduler).
-- `vga`, `serial`, `pci`, `keyboard`: primitive register/MMIO helpers.
-- `fat32`, `iso9660`, `elf_loader`: header decoders only, no data reads.
+- `hw.pic`: `remap`, `send_eoi`, `mask_irq`, `unmask_irq` (real port I/O).
+- `hw.pit`: `init(freqHz)` (real PIT programming; no tick handler/scheduler).
+- `hw.vga`, `hw.serial`, `hw.pci`, `hw.keyboard`: primitive register/MMIO helpers.
+- `hw.fat32`, `hw.iso9660`, `hw.elf_loader`: header decoders only, no data reads.
+- `hw.arp`, `hw.ethernet`, `hw.icmp`: network protocol helpers.
 
 Module-level `NAME := literal` constants that are never assigned are substituted
 at IR lowering. Names that are assigned become **real mutable globals** in an
@@ -111,9 +116,8 @@ still only partially checked.
 - **No processes/scheduling/syscalls/ring 3.** `sched`, `signal`,
   `multiprocessing`, `mmap` are stubs; `mmap.map_anonymous` returns a fixed
   fake address.
-- **`println(int)`** is a no-op: `int_to_str` is still a stub. Print strings
-  directly or write bytes with `cpu.out8`/`mem.write_u8`.
-- **`--target freestanding-raw`** drops rodata and does not apply call fixups.
+- **`println(int)`** is lowered through the `int_to_str` runtime helper and works on the native backends, including the freestanding boot path.
+- **Raw freestanding output** is selected with a target containing `freestanding` plus `raw`/`bin` (for example `linux/amd64/freestanding/raw`), not with a separate `--target freestanding-raw` alias.
 - **Hosted side:** ELF64 uses raw Linux syscalls (`brk`/`write`/`exit`); PE32+
   imports KERNEL32 only. No CRT/libc is linked.
 - The mark-sweep GC and fibers in `compiler/src/runtime/` are host-side code

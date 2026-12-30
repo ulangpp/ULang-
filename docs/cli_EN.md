@@ -2,163 +2,157 @@
 
 [English](cli_EN.md) | [Русский](cli_RU.md)
 
-ULang++ provides an AOT compiler for compiling `.upp` files to native binaries.
+ULang++ provides an AOT compiler for compiling `.upp` files to native binaries, plus a built-in package manager.
 
 ---
 
 ## Commands
 
 ```bash
-ulang++ build [-o <out>] [--target <t>] [--arch x86_64|x86_32|arm64] [--gui] [--dll] [--static-std] <file>
-ulang++ run <file>
+ulang++ build [options] <file>
+ulang++ run [--time-passes] <file>
 ulang++ lex [--dump] <file>
 ulang++ parse <file>
 ulang++ check <file>
-ulang++ ir <file>
-ulang++ lib <cmd> [options]    # delegated to external 'ulang-lib' tool
+ulang++ ir [--no-opt] <file>
+ulang++ lib <cmd> [options]             # delegated to external 'ulang-lib' tool
+ulang++ init [<name>]                   # package manager commands
+ulang++ install [<pkg>[@ver]... | -r <file>]
+ulang++ update [<pkg>...] [--dry-run]
+ulang++ uninstall <pkg>... [--purge]
+ulang++ list [--tree | --outdated]
+ulang++ freeze [-o <file>]
+ulang++ info <pkg>[@ver] [-c <repo>]
+ulang++ cache (clean | path | verify)
+ulang++ search <query> [-o <off>] [-l <lim>]
 ulang++ version
-ulang++ --help-all              # show detailed help for all commands and options
+ulang++ --help-all
 ```
+
+`--version`, `-h`/`--help`, and `help` are also accepted. An empty invocation prints the banner and exits with code 1. Unknown commands print usage and exit with code 2.
 
 ---
 
 ## 1. build — Compilation
 
-Compiles a `.upp` source file to a native executable or DLL.
+Compiles a `.upp` source file to a native executable or shared library.
 
 ### Syntax
 
 ```bash
-ulang++ build [-o <output>] [--target <target>] [--arch <arch>] [--gui] [--dll] [--static-std] <file.upp>
+ulang++ build [options] <file.upp>
 ```
 
 ### Options
 
-- `-o <output>` — output filename
-- `--target <target>` — target platform (see below)
-- `--arch <arch>` — CPU architecture
-- `--gui` / `--no-console` — GUI application without console window (Windows)
-- `--dll` / `--shared` — compile to DLL/SO
-- `--static-std` — force static linking of standard library (disable DLL-based stdlib)
-- `--efi` — alias for `--target <platform>/efi`
-- `--multiboot` — alias for `--target <platform>/multiboot`
-- `--freestanding` — alias for `--target <platform>/freestanding`
+- `-o <output>` — output filename. If omitted: `<file>.exe` for Windows targets, `<file>` otherwise, or `<file>.dll`/`<file>.so` for DLL builds.
+- `--target <target>` — target platform (see below). Default: `windows/amd64` on Windows, `linux/amd64` on other platforms.
+- `--arch <arch>` — CPU architecture: `x86_64`, `x86_32`/`i386`, `arm64`/`aarch64`.
+- `--gui` / `--no-console` — Windows GUI subsystem executable (no console window).
+- `--dll` / `--shared` — build a shared library. An output name ending in `.dll`/`.so` or a target containing `dll`/`so` also enables this automatically; `dll` maps to `windows/amd64`, `so` to `linux/amd64`.
+- `--static-std` — force the standard library to be compiled from source/builtins (disable the DLL-based stdlib path).
+- `--shared-std` — on Linux, opt into `.so` shared-library stdlib modules. By default Linux compiles stdlib from source.
+- `-OH` / `--opt-high` — high optimization level (more inlining, constant-loop unrolling, 4x large scalar-loop unrolling).
+- `-OM` / `--opt-max` — maximum optimization level (includes the High passes, small-function inlining, self-recursive inlining, and SIMD vectorization when an ISA extension is enabled).
+- `-e <isa>` — enable target ISA extensions: `sse2`, `sse3`, `sse4`, `sse4.1`, `sse4.2`, `avx2`, `avx512`. Enabling an extension also enables all lower extensions. Unknown names are rejected with exit code 2. Vectorization/SIMD lowering is enabled automatically when `-e` is used, even at the default optimization level.
+- `--dump-ir` — after optimization, print the optimized IR to stdout.
+- `--time-passes` — print per-pass timings (read/parse/modules/typecheck/lowering/optimize/codegen/link) to stderr.
+- `-h` / `--help` — show CLI usage.
 
-### Target Platforms (--target)
+There are **no** `--efi`, `--multiboot`, or `--freestanding` flags; use `--target` with the appropriate string.
 
-**Hosted (with standard library):**
+### Target Platforms (`--target`)
+
+Target selection uses substring matching:
+
+**Hosted:**
 - `windows/amd64` — PE32+ exe (default on Windows)
 - `windows/arm64` — PE32+ exe for Windows ARM64
 - `linux/amd64` — ELF64 (default on Linux)
 - `linux/arm64` — ELF64 for Linux ARM64
 
 **Bare-metal / OS Development:**
-- `windows/amd64/multiboot` / `linux/amd64/multiboot` — Multiboot 1+2 kernel (x86_64)
-- `windows/arm64/multiboot` / `linux/arm64/multiboot` — Multiboot kernel (ARM64)
-- `windows/amd64/freestanding` / `linux/amd64/freestanding` — Freestanding binary (no stdlib/CRT, x86_64)
-- `windows/arm64/freestanding` / `linux/arm64/freestanding` — Freestanding binary (ARM64)
+- targets containing `freestanding`, `baremetal`, or `kernel` select the freestanding branch
+  - x86-64 freestanding calls the Multiboot ELF writer (`linux/amd64/freestanding`, `windows/amd64/freestanding`, etc.)
+  - ARM64 freestanding writes a freestanding ARM64 ELF
+  - if the target also contains `raw` or `bin`, a raw binary is emitted instead
+- `linux/amd64/multiboot` / `windows/amd64/multiboot` are accepted by the CLI, but in the current code they do not include `freestanding`, so they fall through to the normal hosted ELF/PE path. For the bootable Multiboot image path use a target string with `freestanding`/`kernel`; the placement of `multiboot` in the target string is currently not what triggers the Multiboot writer.
 
 **UEFI Firmware:**
-- `windows/amd64/efi` / `linux/amd64/efi` — UEFI application (x86_64)
-- `windows/arm64/efi` / `linux/arm64/efi` — UEFI application (ARM64)
+- target containing `efi` or `uefi` (for example `windows/amd64/efi`, `linux/amd64/efi`) — UEFI application (x86_64)
+- ARM64 target with `efi`/`uefi` — UEFI ARM64 application
 
 **Raw Binary:**
-- `raw` / `bin` — raw binary (architecture from `--arch`)
+- `raw`/`bin` in the target selects raw output only inside the freestanding branch.
 
-### Architectures (--arch)
+### Architectures (`--arch`)
 
 - `x86_64` (default)
-- `x86_32` / `i386` (32-bit x86, Linux only)
+- `x86_32` / `i386` (32-bit x86, Linux/ELF only; ignored for Windows/EFI)
 - `arm64` / `aarch64`
 
 ### Examples
 
 ```bash
-# Compile to exe (native platform)
+# Native executable
 ulang++ build main.upp
 
-# With output filename
+# Custom output
 ulang++ build -o app.exe main.upp
 
 # Cross-compile Windows -> Linux
 ulang++ build --target linux/amd64 main.upp
 
-# Cross-compile to ARM64
+# ARM64 Linux
 ulang++ build --arch arm64 --target linux/amd64 main.upp
 
-# Bare-metal kernel (Multiboot)
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
+# Optimize and show IR / pass timings
+ulang++ build -OM -e avx2 --dump-ir --time-passes main.upp
 
 # UEFI application
 ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
 
-# DLL (Windows)
+# Shared libraries
 ulang++ build --dll -o mylib.dll mylib.upp
-
-# Shared library (Linux)
 ulang++ build --dll -o mylib.so mylib.upp
 
-# GUI application (Windows, no console)
+# Windows GUI app (no console)
 ulang++ build --gui -o app.exe main.upp
 
-# Freestanding (no stdlib)
-ulang++ build --target linux/amd64/freestanding -o app main.upp
+# Freestanding boot image path (x86_64)
+ulang++ build --target linux/amd64/freestanding -o kernel.elf kernel.upp
 ```
 
 ---
 
 ## 2. run — Compile and Run
 
-Compiles and immediately runs the program.
-
-### Syntax
-
-```bash
-ulang++ run <file.upp>
-```
-
-### Example
+Compiles the source to a temporary executable (`temp_ulang_run.exe` on Windows, `temp_ulang_run` elsewhere), runs it, and deletes the temporary file. Accepts `--time-passes` and forwards it to the build step. On Windows/Linux it adds discovered runtime library directories to `PATH`/`LD_LIBRARY_PATH` for the child process.
 
 ```bash
 ulang++ run main.upp
+ulang++ run --time-passes main.upp
 ```
 
 ---
 
 ## 3. lex — Lexical Analysis
 
-Tokenizes the source file and outputs the token list.
-
-### Syntax
+Tokenizes a source file.
 
 ```bash
-ulang++ lex [--dump] <file.upp>
+ulang++ lex <file.upp>
+ulang++ lex --dump <file.upp>
 ```
 
-### Options
-
-- `--dump` — output tokens in readable format
-
-### Example
-
-```bash
-ulang++ lex main.upp
-ulang++ lex --dump main.upp
-```
+- Without `--dump`: prints human-readable tokens (`Token::toString()`).
+- With `--dump`: prints tab-separated `kind<TAB>line<TAB>column<TAB>hex-bytes` (four columns, literal bytes hex-encoded).
 
 ---
 
 ## 4. parse — Syntax Analysis
 
-Parses the source file and outputs the AST (Abstract Syntax Tree).
-
-### Syntax
-
-```bash
-ulang++ parse <file.upp>
-```
-
-### Example
+Parses the source file and prints the AST. Reports syntax diagnostics on failure.
 
 ```bash
 ulang++ parse main.upp
@@ -168,15 +162,7 @@ ulang++ parse main.upp
 
 ## 5. check — Type Checking
 
-Performs syntax analysis and type checking without compilation.
-
-### Syntax
-
-```bash
-ulang++ check <file.upp>
-```
-
-### Example
+Loads imported modules, parses, and typechecks without compiling. Prints `OK: <path> passed typecheck` on success.
 
 ```bash
 ulang++ check main.upp
@@ -186,41 +172,24 @@ ulang++ check main.upp
 
 ## 6. ir — Intermediate Representation
 
-Outputs ULang++ IR (Intermediate Representation) for the source file.
-
-### Syntax
-
-```bash
-ulang++ ir <file.upp>
-```
-
-### Example
+Loads modules, typechecks, lowers to IR, optimizes (unless `--no-opt`), and prints the IR to stdout.
 
 ```bash
 ulang++ ir main.upp
+ulang++ ir --no-opt main.upp
 ```
 
 ---
 
-## 7. lib — Library Management
+## 7. lib — Local Library Manager
 
-Manages local libraries (install, list, uninstall, init, build).
-
-### Syntax
+Delegates to the external `ulang-lib`/`ulib` executable found next to the compiler or on `PATH`. Prevents accidental recursion via `ULANG_IN_LIB=1`.
 
 ```bash
 ulang++ lib <cmd> [options]
 ```
 
-### Commands
-
-- `install` — install a library
-- `list` — list installed libraries
-- `uninstall` — uninstall a library
-- `init` — initialize a new library project
-- `build` — build a library
-
-### Examples
+Typical library commands (implemented by the external tool): `install`, `list`, `uninstall`, `init`, `build`.
 
 ```bash
 ulang++ lib list
@@ -228,167 +197,107 @@ ulang++ lib install mylib
 ulang++ lib uninstall mylib
 ```
 
+Library lookup paths include `ULANG_LIB_PATH`, the current directory, `.ulang_packages`, `<exeDir>/std`, `<exeDir>`, installation/source directories, `libs`, local app data (`%LOCALAPPDATA%/ULangLibs/libs` on Windows), XDG data dirs, `~/.ulang/libs`, `ProgramData/ULangLibs/libs`, `/usr/local/lib/ULangLibs`, and `/var/lib/ULangLibs/libs`. There is no `result/std/` search path.
+
 ---
 
-## 8. version — Compiler Version
+## 8. Package Manager (`ulang.toml`)
 
-Outputs the compiler version.
+The compiler includes a built-in package manager. It requires `git` on `PATH`; remote GitHub lookups use `curl` where available, with a `git clone` fallback. The user-agent string is `ULang++-Pkg/2.5`.
 
-### Syntax
+### Manifest: `ulang.toml`
 
-```bash
-ulang++ version
+The parser accepts a TOML-like subset:
+
+```toml
+[package]
+name = "my_pkg"
+version = "0.1.0"
+description = "Example package"
+author = "Author"
+repository = "https://github.com/user/repo"
+
+[dependencies]
+other_pkg = "1.2.3"
+another_pkg = "*"
 ```
 
-### Example
+- `[package]` fields: `name`, `version` (default `0.1.0`), `description`, `author`, `repository` (or `repo`).
+- `[dependencies]`: `name = "version"` becomes `name@version`; empty or `*` becomes a bare `name` (latest tag). No SemVer range expressions are supported; the latest tag is the last entry returned by `git ls-remote --tags --refs`.
+- `#` starts a comment; matching quotes around values are stripped.
+
+### Commands
+
+- `ulang++ init [-n <name> | <name>]`
+  - Creates `ulang.toml` with `[package]` and `[dependencies]`.
+  - Refuses to overwrite an existing `ulang.toml`.
+  - Creates `<name>.upp` hello stub if neither `<name>.upp` nor `main.upp` exists.
+  - Name defaults to `-n/--name`, then positional argument, then the current directory's basename, then `my_package`.
+- `ulang++ install [<pkg>[@ver]...] [-r <requirements-file>] [-c <repo>] [-p <install-path>] [--no-cache-clean]`
+  - Without package specs (and without `-r`), installs dependencies from `./ulang.toml` and forces the install directory to `./.ulang_packages`.
+  - `-r/--requirements` reads a line-based package list (`#` comments allowed).
+  - `-c/--custom-repository` supplies a GitHub repository prefix/URL.
+  - `-p/--install-path` overrides the install directory (except when reading `./ulang.toml`).
+  - Clones with `git clone --depth 1` (optionally `--branch <tag>`), caches, records the commit, copies into `<installDir>/<pkg>` excluding `.git`, recursively resolves dependencies, and writes/updates the lockfile. Cache is deleted after copying unless `--no-cache-clean`.
+- `ulang++ update [<pkg>...] [-c <repo>] [--dry-run]`
+  - Uses the lockfile to check remote latest tags/commits; updates changed packages. `--dry-run` reports without applying.
+- `ulang++ uninstall <pkg>... [--purge] [-p <install-path>]`
+  - Removes `<installDir>/<pkg>`. `--purge` also removes cache entries named `<pkg>` or `<pkg>-*`. Rewrites the lockfile.
+- `ulang++ list [--tree | --outdated] [-p <install-path>]`
+  - Lists installed packages as `name@version (source)`. `--tree` currently prints the dependency listing in flat form; `--outdated` checks remote updates.
+- `ulang++ freeze [-o/--output <file>]`
+  - Outputs installed packages as `name@version` lines (or writes them to the given file).
+- `ulang++ info <pkg>[@ver] [-c <repo>]`
+  - Shows remote package metadata/tags without keeping a clone.
+- `ulang++ cache (clean | path | verify)`
+  - `clean` — delete cache contents; `path` — print cache root; `verify` — verify cached package directories.
+- `ulang++ search <query> [-o/--offset <n>] [-l/--limit <n>]`
+  - Searches GitHub repositories under topic `ulang-package`; limit is clamped to 1..100.
+
+### Default paths and environment variables
+
+- Cache root: `$ULANG_CACHE_DIR` if set; otherwise `%USERPROFILE%/.ulang/cache` on Windows or `$HOME/.ulang/cache` on Unix; fallback is a temporary `/ulang_cache`. Package cache directory: `<cacheRoot>/<name>-<requested-tag-or-manifest-version>`.
+- Default install directory: `./.ulang_packages` if the current directory already has `ulang.toml`, `ulang.lock`, or `.ulang_packages`; otherwise `%LOCALAPPDATA%/ULangLibs/libs` (fallback `%USERPROFILE%/.ulang/libs`) on Windows, `$HOME/.ulang/libs` on Unix; final fallback `./.ulang_packages`.
+- Lockfile: `<installDir>/ulang.lock`, or `ulang.lock` next to the project if `installDir` is named `.ulang_packages`. Format:
+
+```toml
+[[package]]
+name = "..."
+version = "..."
+source = "..."
+commit = "..."
+deps = "a, b"
+```
+
+- Package repo resolution: a full URL is used as-is; a bare `owner/repo` is checked against the GitHub topic `ulang-package`; a bare name is searched via GitHub topic search; `-c` values are prefixed with `https://github.com/` when not already a URL. Remote manifests are fetched from raw.githubusercontent/raw GitLab/Codeberg, with a git-clone fallback.
+
+---
+
+## 9. version — Compiler Version
 
 ```bash
 ulang++ version
 # Output: ULang++ 2.4.4
 ```
 
----
-
-## Bare-metal Development
-
-### Compiling an OS Kernel (Multiboot)
-
-```bash
-# x86_64 Multiboot kernel
-ulang++ build --target linux/amd64/multiboot -o kernel.elf kernel.upp
-
-# ARM64 Multiboot kernel
-ulang++ build --target linux/arm64/multiboot -o kernel.elf kernel.upp
-```
-
-Run in QEMU (x86_64):
-
-```bash
-qemu-system-x86_64 -kernel kernel.elf -display none -serial stdio
-```
-
-Run in QEMU (ARM64):
-
-```bash
-qemu-system-aarch64 -machine virt -cpu cortex-a57 -kernel kernel.elf -display none -serial stdio
-```
-
-### UEFI Development
-
-```bash
-# x86_64 UEFI
-ulang++ build --target linux/amd64/efi -o BOOTX64.EFI boot.upp
-
-# ARM64 UEFI
-ulang++ build --target linux/arm64/efi -o BOOTAA64.EFI boot.upp
-```
-
-Run in QEMU with OVMF (x86_64):
-
-```bash
-qemu-system-x86_64 -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd \
-  -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-  -drive format=raw,file=fat:uefi:ESP -nographic
-```
-
-Run in QEMU with OVMF (ARM64):
-
-```bash
-qemu-system-aarch64 -drive if=pflash,format=raw,readonly=on,file=QEMU_EFI.fd \
-  -drive format=raw,file=fat:uefi:ESP -nographic
-```
-
-### Freestanding Binaries (no stdlib/CRT)
-
-```bash
-# x86_64 Linux freestanding
-ulang++ build --target linux/amd64/freestanding -o app main.upp
-
-# ARM64 Linux freestanding
-ulang++ build --target linux/arm64/freestanding -o app main.upp
-
-# x86_64 Windows freestanding
-ulang++ build --target windows/amd64/freestanding -o app.exe main.upp
-```
+Also accepts `--version` (and `-v` in the library entry point `ulang_main`).
 
 ---
 
-## Cross-compilation
+## Module Resolution and Built-in Modules
 
-### Windows → Linux
-
-```bash
-ulang++ build --target linux/amd64 -o app main.upp
-```
-
-### x86_64 → ARM64
-
-```bash
-ulang++ build --arch arm64 -o app main.upp
-```
-
----
-
-## DLL Compilation
-
-### Windows DLL
-
-```bash
-ulang++ build --dll -o mylib.dll mylib.upp
-```
-
-### Linux SO
-
-```bash
-ulang++ build --dll -o mylib.so mylib.upp
-```
-
----
-
-## Library Locations
-
-### Windows
-
-Local libraries are searched in:
-- `ProgramData/ULangLibs/libs/`
-- Next to compiler `result/std/`
-
-### Linux
-
-Local libraries are searched in:
-- `/var/lib/ULangLibs/libs/`
-- Next to compiler `result/std/`
-
----
-
-## Built-in Modules
-
-Some modules are built into the compiler (no .upp files, implemented in C++):
-- `std.cpu` — CPU intrinsics (Ring-0: cli/sti/hlt, in/out ports, MSR, CR0-CR4, IDT/GDT, atomics, etc.)
-- `std.mem` — memory management (alloc/free, read/write u8/u16/u32/u64, zero, copy, fill)
-- `std.math` — mathematical constants (PI, E, etc.) and functions (sin, cos, sqrt, pow, etc.)
-- `std.list` — list operations (push, pop, map, filter, reduce, sort, etc.)
-- `std.env` — environment variables and OS info (get_env, set_env, username, hostname, etc.)
-- `std.process` — process management (get_pid, exec_cmd, kill_process, cpu_count, etc.)
-- `std.cli` — command-line interface helpers (args, prompt, confirm, color, progress_bar)
-
-Other modules (87+) are loaded from `std/` folder as `.upp` source files:
-- `std.io` — VGA/serial I/O (bare-metal)
-- `std.time` — time and sleep (cross-platform)
-- `std.crypto` — cryptography (SHA-256, ChaCha20, AES, HMAC, PBKDF2, etc.)
-- `std.json` — JSON parsing/serialization
-- `std.fs`, `std.files` — file operations
-- `std.net`, `std.socket`, `std.http`, `std.ssl` — networking
-- `std.zipfile`, `std.tarfile`, `std.gzip`, `std.zlib`, `std.zstd` — compression
-- `std.threading`, `std.multiprocessing`, `std.asyncio` — concurrency
-- `std.sqlite3` — SQLite3 database
-- `std.regex`, `std.argparse`, `std.logging`, `std.testing` — utilities
-- and many more...
+`#include <name>` / `use name` resolution:
+- Bare angle includes without a slash and without an `std.` prefix are tried as `std.<name>` when that module resolves or is builtin (`<io>` → `std.io`).
+- `.upp` source modules load recursively; shared libraries (`.dll`/`.so`) can be loaded directly or via module metadata.
+- `std.threading` and `std.multiprocessing` are remapped to `sys.*` source files; other OS modules use `sys.*` and hardware modules use `hw.*`.
+- Built-in pure modules (implemented directly in the compiler, no `.upp`): `std.cpu`, `std.mem`, `std.math`, `std.list`, `std.env`, `std.process`, `std.cli`.
+- The typechecker's builtin signature table defines 46 module keys (including pure builtins and modules that also have `.upp` sources) and aliases `regex → re`, `str → string`, `zip → archive`.
+- The tracked source tree contains 87 `.upp` modules in total: 60 in `std/`, 16 in `hw/`, 11 in `sys/`. See `docs/stdlib_EN.md` for the exact inventory and caveats.
 
 ---
 
 ## Exit Codes
 
 - `0` — success
-- `1` — compilation or execution error
-- `2` — command-line argument error
+- `1` — compilation, typecheck, runtime, or file error
+- `2` — command-line/usage error (unknown command/option, missing input, bad ISA name)
