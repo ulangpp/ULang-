@@ -1031,7 +1031,6 @@ bool linkELFStatic(const codegen::x64::CompiledArtifact& art, const std::string&
         else if (fix.funcName == "ulang_async_is_done") targetHelper = staticAsyncOff.isDoneOff;
         else if (fix.funcName == "ulang_async_cancel") targetHelper = staticAsyncOff.cancelOff;
         else if (fix.funcName == "ulang_async_task_id") targetHelper = staticAsyncOff.taskIdOff;
-        else return false;
 
         uint32_t absCallSite = userCodeStart + static_cast<uint32_t>(fix.insEnd);
         int32_t rel32 = static_cast<int32_t>(targetHelper) - static_cast<int32_t>(absCallSite);
@@ -1168,7 +1167,7 @@ bool linkELFDynamicImpl(const codegen::x64::CompiledArtifact& art,
         if (it != extMap.end()) {
             std::string libName = it->second.dllName;
             if (libName.size() >= 4 && libName.compare(libName.size() - 4, 4, ".dll") == 0) {
-                libName = libName.substr(0, libName.size() - 4) + ".so";
+                continue;
             }
             if (std::find(neededLibs.begin(), neededLibs.end(), libName) == neededLibs.end()) {
                 neededLibs.push_back(libName);

@@ -1,5 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
+//
+// Ever wondered why the IR layer is always full of edge cases and pain?
+// Because IR literally stands for "Impossible Rule".
 
 #include "ir/lower.h"
 #include "ast/ast.h"
@@ -1306,7 +1309,8 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
     case ast::NodeKind::StructDeclaration:
     case ast::NodeKind::ClassDeclaration:
     case ast::NodeKind::UseStatement:
-    case ast::NodeKind::FuncDeclaration: {
+    case ast::NodeKind::FuncDeclaration:
+    case ast::NodeKind::ExternDirectiveStatement: {
         // Handled in layout / declaration passes or imports
         break;
     }
@@ -6365,6 +6369,12 @@ std::vector<VReg> LoweringContext::lowerCallArgs(const std::vector<ast::Expressi
                 if (annotation) {
                     for (const auto& tn : annotation->types) {
                         if (tn == "json") { arg = coerceJsonValue(arg); break; }
+                        if (tn == "float" && arg.type == Type::I64) {
+                            VReg fReg = currentFn->newVReg(Type::F64);
+                            emit(Instruction{Op::IntToFloat, fReg, arg});
+                            arg = fReg;
+                            break;
+                        }
                     }
                 }
             }
@@ -6557,8 +6567,14 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
                             if (decl->moduleName.empty()) ++rootCount;
                         }
                     }
-                    if (rootCount == 1 && s->typeParams.empty()) {
+                    if ((rootCount == 1 || (rootCount == 0 && s->isAutoExtern)) && s->typeParams.empty()) {
                         ctx.declareFunc(s->name, s->params, s->returnType.get(), s->isAsync, s->decorators);
+                        Function* declared = ctx.functions[s->name];
+                        if (s->isAutoExtern && declared) {
+                            declared->isExtern = true;
+                            std::string exp = s->externExportName.empty() ? s->name : s->externExportName;
+                            ctx.irProg->externImports.push_back({s->name, s->externDllName, exp});
+                        }
                     }
                 }
             } else if (auto* s = dynamic_cast<ast::ClassDeclaration*>(stmt.get())) {

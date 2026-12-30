@@ -701,12 +701,18 @@ TypePtr Checker::funcSig(const std::shared_ptr<ast::FuncDeclaration>& fn, const 
 
 std::vector<std::shared_ptr<diag::SyntaxError>> Checker::check(const std::shared_ptr<ast::Program>& program) {
     if (program) {
+        currentProgram_ = program;
+        activeExternLibs_.clear();
         types_.reserve(program->statements.size() * 8 + 256);
         global_->syms.reserve(program->statements.size() + 128);
     }
     initGlobal();
     hoist(program->statements, global_);
     stmts(program->statements, global_);
+    for (auto& d : synthesizedDecls_) {
+        program->statements.push_back(std::move(d));
+    }
+    synthesizedDecls_.clear();
     return errors_;
 }
 
@@ -1189,6 +1195,14 @@ void Checker::stmt(const ast::StatementPtr& s, const std::shared_ptr<Scope>& sc)
         break;
     }
 
+    case ast::NodeKind::ExternDirectiveStatement: {
+        auto extDir = std::static_pointer_cast<ast::ExternDirectiveStatement>(s);
+        if (!extDir->libraryName.empty()) {
+            activeExternLibs_.push_back(extDir->libraryName);
+        }
+        break;
+    }
+
     default:
         break;
     }
@@ -1254,7 +1268,10 @@ void Checker::varDecl(const std::shared_ptr<ast::VarDeclaration>& vd, const std:
         }
     } else {
         if (vd->value) {
+            auto oldHint = expectedReturnHint_;
+            if (declT) expectedReturnHint_ = declT;
             valT = declT ? fit(vd->value, declT, sc) : expr(vd->value, sc);
+            expectedReturnHint_ = oldHint;
         } else {
             valT = declT ? declT : getInvalid();
         }
@@ -1337,12 +1354,22 @@ void Checker::funcBody(const std::shared_ptr<ast::FuncDeclaration>& fn, const st
         inner->syms[p->name] = sym;
     }
 
+    auto savedExterns = activeExternLibs_;
+    for (const auto& dec : fn->decorators) {
+        if (dec && dec->name == "extern" && dec->arg) {
+            if (auto sl = std::dynamic_pointer_cast<ast::StringLiteral>(dec->arg)) {
+                if (!sl->value.empty()) activeExternLibs_.push_back(sl->value);
+            }
+        }
+    }
+
     if (fn->isExternDll || !fn->body) {
+        activeExternLibs_ = std::move(savedExterns);
         class_ = oldClass;
         fn_ = oldFn;
         return;
     }
-
+    
     private_++;
     block(fn->body, inner);
     private_--;
@@ -2299,6 +2326,76 @@ TypePtr Checker::evalCall(const std::shared_ptr<ast::CallExpression>& call, cons
                 std::cerr << ": " << depIt->second;
             }
             std::cerr << "\n";
+        }
+
+        auto [existingSym, _] = sc->lookup(id->value);
+        const auto& gb = globalBuiltins();
+        if (!existingSym && gb.find(id->value) == gb.end() && !activeExternLibs_.empty()) {
+            auto extFn = std::make_shared<ast::FuncDeclaration>();
+            extFn->token = call->token;
+            extFn->name = id->value;
+            extFn->isExternDll = true;
+            extFn->isAutoExtern = true;
+            extFn->externDllName = activeExternLibs_.back();
+
+            std::vector<Param> paramInfos;
+            for (size_t i = 0; i < call->arguments.size(); ++i) {
+                TypePtr actualT = expr(call->arguments[i], sc);
+                TypePtr paramT = actualT;
+                auto pDecl = std::make_shared<ast::FuncParam>();
+                pDecl->token = call->token;
+                pDecl->name = "arg" + std::to_string(i);
+
+                if (i < call->argTypes.size() && call->argTypes[i] != nullptr) {
+                    TypePtr targetT = resolve(call->argTypes[i], fn_ ? &fn_->typeParams : nullptr);
+                    if (targetT && targetT != getInvalid()) {
+                        if (!equal(actualT, targetT) && !isEscapeHatch(actualT)) {
+                            std::cerr << filename_ << ":" << call->token.line << ":" << call->token.column
+                                      << ": warning: implicit FFI conversion of argument " << (i + 1)
+                                      << " in call to '" << id->value << "' from "
+                                      << actualT->toString() << " to " << targetT->toString() << "\n";
+                        }
+                        paramT = targetT;
+                        pDecl->typeAnnotation = call->argTypes[i];
+                    }
+                }
+                if (!pDecl->typeAnnotation) {
+                    synthesizedTypeNames_.push_back(paramT->toString());
+                    auto ta = std::make_shared<ast::TypeAnnotation>();
+                    ta->token = call->token;
+                    ta->token.literal = synthesizedTypeNames_.back();
+                    ta->types = { synthesizedTypeNames_.back() };
+                    pDecl->typeAnnotation = ta;
+                }
+                extFn->params.push_back(pDecl);
+                Param pi;
+                pi.name = pDecl->name;
+                pi.type = paramT;
+                paramInfos.push_back(pi);
+            }
+
+            TypePtr retT = expectedReturnHint_ ? expectedReturnHint_ : getInt();
+            synthesizedTypeNames_.push_back(retT->toString());
+            auto retTa = std::make_shared<ast::TypeAnnotation>();
+            retTa->token = call->token;
+            retTa->token.literal = synthesizedTypeNames_.back();
+            retTa->types = { synthesizedTypeNames_.back() };
+            extFn->returnType = retTa;
+
+            synthesizedDecls_.push_back(extFn);
+
+            auto fType = std::make_shared<FuncType>();
+            fType->params = std::move(paramInfos);
+            fType->ret = retT;
+
+            auto newSym = std::make_shared<Symbol>();
+            newSym->kind = SymKind::Func;
+            newSym->typ = fType;
+            newSym->declared = fType;
+            global_->syms[id->value] = newSym;
+
+            types_[call.get()] = retT;
+            return retT;
         }
 
         auto fnT = expr(call->function, sc);

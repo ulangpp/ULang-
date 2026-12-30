@@ -133,6 +133,11 @@ private:
     bool inAsyncFunc_ = false;
     std::shared_ptr<StructType> class_;
     int loop_ = 0;
+    std::shared_ptr<ast::Program> currentProgram_;
+    std::vector<std::string> activeExternLibs_;
+    std::deque<std::string> synthesizedTypeNames_;
+    std::vector<ast::StatementPtr> synthesizedDecls_;
+    TypePtr expectedReturnHint_;
     int private_ = 0;
     std::unordered_set<std::string> imported_;
     std::unordered_set<const ast::StructDeclaration*> hoistedStructs_;

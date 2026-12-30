@@ -162,8 +162,9 @@ private:
     token::Token curToken_;
     token::Token peekToken_;
     std::vector<std::string> errors_;
-    int exprDepth_{0};
     std::vector<std::shared_ptr<diag::SyntaxError>> syntaxErrors_;
+    std::vector<std::shared_ptr<ast::TypeAnnotation>> lastCallArgTypes_;
+    int exprDepth_{0};
     bool constexprModifier_ = false;
     int continuationDedents_ = 0;
 

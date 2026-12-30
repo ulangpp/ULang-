@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include <unordered_map>
 #include "ir/ir.h"
@@ -65,6 +66,7 @@ private:
     std::unordered_map<std::string, uint32_t> globalIndex_;
     std::vector<DataFixup> dataFixups_;
     std::vector<RodataFixup> rodataFixups_;
+    std::unordered_set<std::string> externFuncs_;
     uint32_t errGlobal_{0};
     uint32_t errFlagGlobal_{0};
     uint32_t errTypeGlobal_{0};

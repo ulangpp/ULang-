@@ -50,6 +50,7 @@ enum class NodeKind : std::uint8_t {
     ThrowStatement,
     TryStatement,
     Decorator,
+    ExternDirectiveStatement,
     MatchStatement,
     MatchCase,
     // Expressions
@@ -140,6 +141,7 @@ class TxStatement;
 class WaitStatement;
 class AssertStatement;
 class Decorator;
+class ExternDirectiveStatement;
 class MatchStatement;
 class MatchCase;
 
@@ -197,6 +199,18 @@ public:
     std::string tokenLiteral() const override { return std::string(token.literal); }
     std::string toString() const override;
 };
+
+class ExternDirectiveStatement : public Statement {
+public:
+    ExternDirectiveStatement() : Statement(NodeKind::ExternDirectiveStatement) {}
+    token::Token token;
+    std::string libraryName;
+
+    void statementNode() override {}
+    std::string tokenLiteral() const override { return std::string(token.literal); }
+    std::string toString() const override { return "@extern(\"" + libraryName + "\")"; }
+};
+
 
 // Program is the root node of every ULang++ abstract syntax tree.
 // It retains ownership of all source buffers (main file + recursively imported
@@ -289,6 +303,7 @@ public:
     bool isDestructor = false;
     bool isOperator = false;
     bool isExternDll = false;
+    bool isAutoExtern = false;
     std::string externDllName;
     std::string externExportName;
     std::string name;
@@ -827,6 +842,7 @@ public:
     ExpressionPtr function;
     std::vector<ExpressionPtr> arguments;
     std::map<std::string, ExpressionPtr> kwargs;
+    std::vector<std::shared_ptr<TypeAnnotation>> argTypes;
 
     void expressionNode() override {}
     std::string tokenLiteral() const override { return std::string(token.literal); }

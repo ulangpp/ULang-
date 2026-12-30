@@ -1,5 +1,8 @@
 // Copyright 2026 ULang++ Programming Language
 // SPDX-License-Identifier: Apache-2.0
+//
+// Ever wondered why the IR layer is always full of edge cases and pain?
+// Because IR literally stands for "Impossible Rule".
 
 #include "ir.h"
 #include <algorithm>

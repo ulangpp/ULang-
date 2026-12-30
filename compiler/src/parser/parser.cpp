@@ -518,6 +518,25 @@ ast::StatementPtr Parser::parseStatementInternal() {
         skipNewlines();
     }
 
+    if (!decorators.empty() && decorators[0]->name == "extern") {
+        bool isDeclFollow = curTokenIs(token::FUNC) || curTokenIs(token::STRUCT) ||
+                            curTokenIs(token::CLASS) || curTokenIs(token::ENUM) ||
+                            curTokenIs(token::INTERFACE) || curTokenIs(token::PUB) ||
+                            curTokenIs(token::CONST) || curTokenIs(token::CONSTEXPR) ||
+                            curTokenIs(token::ASYNC) ||
+                            (curTokenIs(token::IDENT) && (peekTokenIs(token::COLON)));
+        if (!isDeclFollow) {
+            auto extStmt = std::make_shared<ast::ExternDirectiveStatement>();
+            extStmt->token = decorators[0]->token;
+            if (decorators[0]->arg) {
+                if (auto sl = std::dynamic_pointer_cast<ast::StringLiteral>(decorators[0]->arg)) {
+                    extStmt->libraryName = sl->value;
+                }
+            }
+            return extStmt;
+        }
+    }
+
     std::string visibility;
     bool isConst = false;
     parseVarModifiers(visibility, isConst);
@@ -2925,12 +2944,14 @@ ast::ExpressionPtr Parser::parseCallExpression(ast::ExpressionPtr fn) {
     call->function = fn;
     call->arguments = args;
     call->kwargs = kwargs;
+    call->argTypes = std::move(lastCallArgTypes_);
     return call;
 }
 
 std::pair<std::vector<ast::ExpressionPtr>, std::map<std::string, ast::ExpressionPtr>> Parser::parseCallArguments() {
     std::vector<ast::ExpressionPtr> args;
     std::map<std::string, ast::ExpressionPtr> kwargs;
+    lastCallArgTypes_.clear();
 
     skipPeekNewlines();
     if (peekTokenIs(token::RPAREN)) {
@@ -2942,7 +2963,18 @@ std::pair<std::vector<ast::ExpressionPtr>, std::map<std::string, ast::Expression
     skipNewlines();
 
     while (!curTokenIs(token::RPAREN) && !curTokenIs(token::EOF_TOKEN)) {
-        if (curTokenIs(token::IDENT) && peekTokenIs(token::ASSIGN)) {
+        if (curTokenIs(token::IDENT) && peekTokenIs(token::COLON)) {
+            nextToken(); // move to ':'
+            nextToken(); // move to type start
+            auto ty = parseTypeAnnotation();
+            if (!expectPeek(token::ASSIGN)) {
+                return {{}, {}};
+            }
+            nextToken(); // move to value expression
+            auto val = parseExpression(LOWEST);
+            args.push_back(val);
+            lastCallArgTypes_.push_back(ty);
+        } else if (curTokenIs(token::IDENT) && peekTokenIs(token::ASSIGN)) {
             std::string kwName = std::string(curToken_.literal);
             nextToken(); // '='
             nextToken(); // value
@@ -2955,9 +2987,11 @@ std::pair<std::vector<ast::ExpressionPtr>, std::map<std::string, ast::Expression
                     kwargs[ident->value] = assign->value;
                 } else {
                     args.push_back(arg);
+                    lastCallArgTypes_.push_back(nullptr);
                 }
             } else {
                 args.push_back(arg);
+                lastCallArgTypes_.push_back(nullptr);
             }
         }
 

@@ -19,6 +19,7 @@
 #include "link/elf/elf_writer.h"
 #include "mod/dll_mod.h"
 #include "mod/mod.h"
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -1316,6 +1317,66 @@ MT_TEST(codegen, ulang_lib_path_multimodule_and_shared_resolve) {
     MT_CHECK(dllPkg.has_value());
     auto soPkg = mod::resolveDll("awesome_pkg", "unrelated.upp", ".so");
     MT_CHECK(soPkg.has_value());
+}
+
+MT_TEST(codegen, auto_extern_headerless_ffi) {
+    ensureBuildDir();
+    const std::string source =
+        "@extern(\"libc.so.6\")\n"
+        "func demo_libc() -> int {\n"
+        "    n1: int = puts(s: ptr = \"ULang++ Auto-FFI OK\")\n"
+        "    fflush(stream: ptr = 0)\n"
+        "    val: int = -42\n"
+        "    a: int = labs(val)\n"
+        "    if a != 42 { return 1 }\n"
+        "    return n1\n"
+        "}\n"
+        "@extern(\"libm.so.6\")\n"
+        "func demo_libm() -> float {\n"
+        "    x: int = 2\n"
+        "    r: float = sqrt(x: float = x)\n"
+        "    return r\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    if demo_libc() < 0 { return 2 }\n"
+        "    r := demo_libm()\n"
+        "    if r < 1.41 or r > 1.42 { return 3 }\n"
+        "    println(42)\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("auto_extern_ffi.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+#ifndef _WIN32
+    ir::LowerOptions opts;
+    opts.targetOs = "linux";
+    opts.targetArch = "x86_64";
+    auto irRes = ir::lower(astProg, tc, opts);
+    MT_CHECK_EQ(irRes.ok(), true);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV, true);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(art, "compiler/build_bin/auto_extern_ffi"), true);
+
+    std::filesystem::permissions("compiler/build_bin/auto_extern_ffi",
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
+        std::filesystem::perm_options::add);
+    FILE* pipe = popen("./compiler/build_bin/auto_extern_ffi", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[256];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    printf("%s", runOut.c_str());
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK(runOut.find("ULang++ Auto-FFI OK") != std::string::npos);
+    MT_CHECK(runOut.find("42") != std::string::npos);
+#endif
 }
 
 MT_TEST(codegen, optimizer_tco_cse_bounds_and_heap_growth_execution) {

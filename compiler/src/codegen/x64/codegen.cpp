@@ -109,9 +109,16 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
         globalIndex_[globals[i].name] = i;
     }
 
+    externFuncs_.clear(); // reuse set to store DEFINED internal functions!
     for (const auto& fn : prog.functions) {
+        if (!fn || fn->isExtern || fn->blocks.empty()) continue;
+        bool hasCode = false;
+        for (const auto& b : fn->blocks) {
+            if (b && !b->instructions.empty()) { hasCode = true; break; }
+        }
+        if (!hasCode) continue;
+        externFuncs_.insert(fn->name);
         if (fn.get() == prog.entryFn) continue;
-        if (fn->isExtern) continue;
         compileFunction(*fn);
     }
 
@@ -1426,16 +1433,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 int did = inst->dst.id;
                 int32_t strOff = internString(inst->strVal);
                 Reg dReg = dstTargetReg(did);
-                if (picStrings_) {
-                    uint8_t rex = 0x48 | ((dReg >= 8) ? 0x04 : 0);
-                    uint8_t modrm = 0x05 | ((dReg & 7) << 3);
-                    emitBytes({rex, 0x8D, modrm});
-                    size_t patch = codeLen();
-                    emitUint32(0);
-                    rodataFixups_.push_back({strOff, patch, patch + 4});
-                } else {
-                    emitMovImm64(dReg, static_cast<int64_t>(strOff));
-                }
+                uint8_t rex = 0x48 | ((dReg >= 8) ? 0x04 : 0);
+                uint8_t modrm = 0x05 | ((dReg & 7) << 3);
+                emitBytes({rex, 0x8D, modrm});
+                size_t patch = codeLen();
+                emitUint32(0);
+                rodataFixups_.push_back({strOff, patch, patch + 4});
                 emitStoreVReg(did, dReg);
                 break;
             }
@@ -2052,6 +2055,8 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::Call: {
+                bool isExtCall = (externFuncs_.count(inst->callName) == 0 &&
+                                inst->callName.rfind("ulang_", 0) != 0);
                 int32_t callAlloc = 0;
                 if (curFusedCallArg0VReg >= 0 && inst->args.size() == 1 && inst->args[0].id == curFusedCallArg0VReg) {
                     // paramRegs[0] already populated directly by previous instruction
@@ -2059,11 +2064,31 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     callAlloc = prepareCallArgs(inst->args);
                 }
 
+                if (isExtCall) {
+                    for (size_t i = 0; i < inst->args.size() && i < numParamRegs; ++i) {
+                        if (inst->args[i].type == ir::Type::F64) {
+                            uint8_t r = paramRegs[i];
+                            uint8_t rex = 0x48 | ((r >= 8) ? 0x01 : 0x00);
+                            uint8_t modrm = static_cast<uint8_t>(0xC0 | ((i & 7) << 3) | (r & 7));
+                            emitBytes({0x66, rex, 0x0F, 0x6E, modrm}); // movq xmm(i), paramRegs[i]
+                        } else if (inst->args[i].type == ir::Type::Ptr) {
+                            uint8_t r = paramRegs[i];
+                            uint8_t rex = 0x48 | ((r >= 8) ? 0x01 : 0x00);
+                            uint8_t modrm = static_cast<uint8_t>(0xC0 | (r & 7));
+                            emitBytes({rex, 0x83, modrm, 0x08}); // add paramRegs[i], 8
+                        }
+                    }
+                }
+
                 emitByte(0xE8); // call rel32
                 size_t patch = codeLen();
                 emitUint32(0);
                 funcCalls_.push_back({inst->callName, patch, patch + 4});
                 cleanupCallStack(callAlloc);
+
+                if (isExtCall && inst->dst.type == ir::Type::F64) {
+                    emitBytes({0x66, 0x48, 0x0F, 0x7E, 0xC0}); // movq rax, xmm0
+                }
 
                 if (inst->dst.type != ir::Type::Void && inst->dst.id >= 0) {
                     int did = inst->dst.id;
