@@ -5,9 +5,10 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-NUM_TESTS = 3000
-SEED_BASE = 5000
+NUM_TESTS = 25000
+SEED_BASE = 10000
 WORKERS = 12
+
 
 class DualGen:
     def __init__(self, rng: random.Random):
@@ -16,7 +17,11 @@ class DualGen:
         self.cpp = [
             "#include <cstdio>",
             "#include <cstdint>",
+            "#include <cstdlib>",
+            "#include <cstring>",
+            "#include <cmath>",
             "#include <vector>",
+            "#include <functional>",
             "",
         ]
         self.tmp_id = 0
@@ -156,6 +161,8 @@ class DualGen:
                     "struct_mut",
                     "poly_call",
                     "many_args_call",
+                    "ffi_call",
+                    "rec_call",
                     "nullable_narrow",
                     "dyn_list_op",
                     "str_map_op",
@@ -165,25 +172,35 @@ class DualGen:
                     "while",
                     "loop_ctrl",
                     "early_ret",
+                    "matrix_op",
+                    "match_int",
+                    "global_mut",
+                    "ffi_variadic_snprintf",
                 ],
                 weights=[
-                    16,
-                    8,
-                    8,
+                    14,
                     7,
-                    7,
-                    5,
-                    8,
-                    8,
-                    8,
                     7,
                     6,
+                    6,
+                    5,
+                    7,
+                    7,
+                    9,
+                    5,
+                    7,
+                    6,
+                    5,
                     5 if depth < 2 else 0,
-                    10 if depth < 2 else 0,
-                    6 if depth < 2 else 0,
-                    6 if depth < 2 else 0,
-                    6 if can_ctrl else 0,
+                    9 if depth < 2 else 0,
+                    5 if depth < 2 else 0,
+                    5 if depth < 2 else 0,
+                    5 if can_ctrl else 0,
                     4 if can_ret else 0,
+                    6,
+                    6,
+                    6,
+                    7,
                 ],
             )[0]
 
@@ -252,12 +269,66 @@ class DualGen:
                 )
                 emitted_any = True
 
+            elif kind == "ffi_call":
+                self.tmp_id += 1
+                fv = f"ffi_{self.tmp_id}"
+                sub = self.rng.choice(["labs", "sqrt", "pow", "hypot", "strlen", "strcmp"])
+                if sub == "labs":
+                    self.emit(
+                        f"{fv}: int = labs(v1)\n" + ("    " * indent) + f"acc = acc + ({fv} % 97)",
+                        f"int64_t {fv} = std::llabs(v1); acc = acc + ({fv} % 97);",
+                        indent,
+                    )
+                elif sub == "sqrt":
+                    self.emit(
+                        f"{fv}: float = sqrt(x: float = 16.0)\n" + ("    " * indent) + f"acc = acc + int({fv})",
+                        f"double {fv} = std::sqrt(16.0); acc = acc + int64_t({fv});",
+                        indent,
+                    )
+                elif sub == "pow":
+                    self.emit(
+                        f"{fv}: float = pow(x: float = 2.0, y: float = 6.0)\n" + ("    " * indent) + f"acc = acc + int({fv})",
+                        f"double {fv} = std::pow(2.0, 6.0); acc = acc + int64_t({fv});",
+                        indent,
+                    )
+                elif sub == "hypot":
+                    self.emit(
+                        f"{fv}: float = hypot(x: float = 3.0, y: float = 4.0)\n" + ("    " * indent) + f"acc = acc + int({fv})",
+                        f"double {fv} = std::hypot(3.0, 4.0); acc = acc + int64_t({fv});",
+                        indent,
+                    )
+                elif sub == "strlen":
+                    self.emit(
+                        f'{fv}: int = strlen(s: ptr = "ULangFFI")\n' + ("    " * indent) + f"acc = acc + {fv}",
+                        f'int64_t {fv} = int64_t(std::strlen("ULangFFI")); acc = acc + {fv};',
+                        indent,
+                    )
+                else:
+                    self.emit(
+                        f'{fv}: int = strcmp(a: ptr = "abc", b: ptr = "abc")\n' + ("    " * indent) + f"acc = acc + {fv} + 3",
+                        f'int64_t {fv} = int64_t(std::strcmp("abc", "abc")); acc = acc + {fv} + 3;',
+                        indent,
+                    )
+                emitted_any = True
+
+            elif kind == "rec_call":
+                n_rec = self.rng.randint(1, 6)
+                self.emit(
+                    f"acc = acc + fib_rec({n_rec})",
+                    f"acc = acc + fib_rec({n_rec});",
+                    indent,
+                )
+                emitted_any = True
             elif kind == "nullable_narrow":
                 self.tmp_id += 1
                 nv = f"opt_{self.tmp_id}"
                 self.emit(f"{nv}: int | null = null", f"bool {nv}_has = false; int64_t {nv}_val = 0;", indent)
                 self.emit(f"if (a % 2) == 0 {{ {nv} = v1 }}", f"if ((a % 2) == 0) {{ {nv}_has = true; {nv}_val = v1; }}", indent)
-                self.emit(f"if {nv} != null {{ acc = acc + {nv} }} else {{ acc = acc - 5 }}", f"if ({nv}_has) {{ acc = acc + {nv}_val; }} else {{ acc = acc - 5; }}", indent)
+                self.emit(
+                    f"if {nv} != null {{ acc = acc + {nv} }} else {{ acc = acc - 5 }}",
+                    f"if ({nv}_has) {{ acc = acc + {nv}_val; }} else {{ acc = acc - 5; }}",
+                    indent,
+                )
                 emitted_any = True
 
             elif kind == "dyn_list_op":
@@ -267,7 +338,11 @@ class DualGen:
                 self.emit(f"append({dl}, v1)", f"{dl}.push_back(v1);", indent)
                 self.emit(f"push({dl}, v2)", f"{dl}.push_back(v2);", indent)
                 self.emit(f"pop({dl})", f"{dl}.pop_back();", indent)
-                self.emit(f"acc = acc + len({dl}) + {dl}[2]", f"acc = acc + int64_t({dl}.size()) + {dl}[2];", indent)
+                self.emit(
+                    f"acc = acc + len({dl}) + {dl}[2]",
+                    f"acc = acc + int64_t({dl}.size()) + {dl}[2];",
+                    indent,
+                )
                 emitted_any = True
 
             elif kind == "str_map_op":
@@ -345,10 +420,87 @@ class DualGen:
                 self.emit(f"return {eu}", f"return {ec};", indent)
                 emitted_any = True
 
+            elif kind == "matrix_op":
+                self.tmp_id += 1
+                mid = self.tmp_id
+                self.emit(
+                    f"mat_{mid} := [[a, b], [v1, v2]]",
+                    f"std::vector<std::vector<int64_t>> mat_{mid} = {{{{a, b}}, {{v1, v2}}}};",
+                    indent,
+                )
+                self.emit(
+                    f"mat_{mid}[1][0] = mat_{mid}[0][1] + 5",
+                    f"mat_{mid}[1][0] = mat_{mid}[0][1] + 5;",
+                    indent,
+                )
+                self.emit(
+                    f"acc = acc + mat_{mid}[0][0] + mat_{mid}[1][0]",
+                    f"acc = acc + mat_{mid}[0][0] + mat_{mid}[1][0];",
+                    indent,
+                )
+                emitted_any = True
+
+            elif kind == "match_int":
+                self.emit("match (a % 5) {", "switch (a % 5) {", indent)
+                self.emit("case 0 {", "case 0: {", indent + 1)
+                self.emit("acc = acc + 19", "acc += 19;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("case 1 {", "case 1: {", indent + 1)
+                self.emit("acc = acc + 13", "acc += 13;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("case 2 {", "case 2: {", indent + 1)
+                self.emit("acc = acc - 11", "acc -= 11;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("else {", "default: {", indent + 1)
+                self.emit("acc = acc + 3", "acc += 3;", indent + 2)
+                self.emit("}", "break; }", indent + 1)
+                self.emit("}", "}", indent)
+                emitted_any = True
+
+            elif kind == "global_mut":
+                delta = self.rng.randint(-9, 17)
+                self.emit(f"g_counter = g_counter + {delta}", f"g_counter += {delta};", indent)
+                self.emit("acc = acc + (g_counter % 101)", "acc += (g_counter % 101);", indent)
+                emitted_any = True
+
+            elif kind == "ffi_variadic_snprintf":
+                self.tmp_id += 1
+                sid = self.tmp_id
+                self.emit(
+                    f'buf_{sid}: ptr = malloc(size: int = 64)',
+                    f'char buf_{sid}[64];',
+                    indent,
+                )
+                self.emit(
+                    f'n_{sid}: int = snprintf(dst: ptr = buf_{sid}, sz: int = 64, fmt: ptr = "%lld_%s", val: int = v1, tag: ptr = "ffi")',
+                    f'int64_t n_{sid} = int64_t(std::snprintf(buf_{sid}, 64, "%lld_%s", (long long)v1, "ffi"));',
+                    indent,
+                )
+                self.emit(
+                    f'len_{sid}: int = strlen(s: ptr = buf_{sid})',
+                    f'int64_t len_{sid} = int64_t(std::strlen(buf_{sid}));',
+                    indent,
+                )
+                self.emit(
+                    f'free(p: ptr = buf_{sid})',
+                    f'(void)buf_{sid};',
+                    indent,
+                )
+                self.emit(
+                    f'acc = acc + n_{sid} + len_{sid}',
+                    f'acc = acc + n_{sid} + len_{sid};',
+                    indent,
+                )
+                emitted_any = True
+
         if not emitted_any:
             self.emit("acc = acc + 1", "acc = acc + 1;", indent)
+
     def build_program(self):
         self.upp.append(
+            "@extern(\"libc.so.6\")\n"
+            "@extern(\"libm.so.6\")\n\n"
+            "g_counter: int = 7\n\n"
             "enum Mode {\n    Fast,\n    Safe,\n    Turbo\n}\n\n"
             "struct State {\n    x: int\n    y: int\n}\n\n"
             "class Base {\n"
@@ -371,6 +523,23 @@ class DualGen:
             "}\n\n"
             "func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n"
             "func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n"
+            "func defer_helper(x: int) -> int {\n"
+            "    res := x * 2\n"
+            "    defer res = res + 9\n"
+            "    if (x % 3) == 0 { return res + 1 }\n"
+            "    return res - 2\n"
+            "}\n\n"
+            "func fib_rec(n: int) -> int {\n"
+            "    if n <= 1 { return n }\n"
+            "    return fib_rec(n - 1) + fib_rec(n - 2)\n"
+            "}\n\n"
+            "async func async_helper(x: int) -> int {\n"
+            "    return x * 5 + 3\n"
+            "}\n\n"
+            "async func run_async_step(x: int) -> int {\n"
+            "    v := await async_helper(x)\n"
+            "    return v + 1\n"
+            "}\n\n"
             "func checked_step(k: int) -> int {\n"
             "    if (k % 5) == 2 {\n"
             "        err(\"step_err\", code=5)\n"
@@ -390,6 +559,7 @@ class DualGen:
             "}\n\n"
         )
         self.cpp.append(
+            "int64_t g_counter = 7;\n\n"
             "enum class Mode { Fast, Safe, Turbo };\n\n"
             "struct State { int64_t x; int64_t y; };\n\n"
             "struct Base {\n"
@@ -409,6 +579,22 @@ class DualGen:
             "}\n\n"
             "void mut_ref(int64_t& r, int64_t delta) { r = r + delta; }\n"
             "int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) { return xs[idx]; }\n\n"
+            "int64_t defer_helper(int64_t x) {\n"
+            "    int64_t res = x * 2;\n"
+            "    if ((x % 3) == 0) return (res + 1) + 9;\n"
+            "    return (res - 2) + 9;\n"
+            "}\n\n"
+            "int64_t fib_rec(int64_t n) {\n"
+            "    if (n <= 1) return n;\n"
+            "    return fib_rec(n - 1) + fib_rec(n - 2);\n"
+            "}\n\n"
+            "int64_t async_helper(int64_t x) {\n"
+            "    return x * 5 + 3;\n"
+            "}\n\n"
+            "int64_t run_async_step(int64_t x) {\n"
+            "    int64_t v = async_helper(x);\n"
+            "    return v + 1;\n"
+            "}\n\n"
             "int64_t checked_step(int64_t k, bool& failed) {\n"
             "    if ((k % 5) == 2) { failed = true; return 0; }\n"
             "    return k * 4 + 1;\n"
@@ -477,6 +663,7 @@ class DualGen:
                 f"total += f_{fn_idx}(step, total % 97, arr, st, obj, mp, mode);",
                 2,
             )
+        self.emit("total = total + defer_helper(step)", "total += defer_helper(step);", 2)
         self.emit("failure: error | null = null", "bool failed = false;", 2)
         self.emit("cv := checked_step(step) ?>>> failure", "int64_t cv = checked_step(step, failed);", 2)
         self.emit("if failure != null { total = total - failure.code } else { total = total + cv }", "if (failed) { total -= 5; } else { total += cv; }", 2)
@@ -487,6 +674,7 @@ class DualGen:
         self.emit("}", "}", 2)
         self.emit("step = step + 1", "step++;", 2)
         self.emit("}", "}", 1)
+        self.emit("total = total + g_counter", "total += g_counter;", 1)
         self.emit("println(total)", 'std::printf("%lld\\n", (long long)total);', 1)
         self.emit("return 0", "return 0;", 1)
         self.upp.append("}\n")

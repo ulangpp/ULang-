@@ -19,5 +19,8 @@
   "telemetry.telemetryLevel": "off",
   "update.mode": "none",
   "update.showReleaseNotes": false,
-  "github.copilot.enable": false
+  "github.copilot.enable": {
+    "*": true
+  },
+  "cmake.sourceDirectory": "/home/anon/Desktop/ULang-/compiler"
 }
