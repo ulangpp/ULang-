@@ -81,6 +81,83 @@ MT_TEST(codegen, x64_generate_artifact) {
 #endif
 }
 
+MT_TEST(codegen, x64_integer_width_and_signedness_execution) {
+    ensureBuildDir();
+    std::string source =
+        "#include <std.mem>\n"
+        "func add_i8(a: i8, b: i8) -> i8 { return a + b }\n"
+        "func add_u8(a: u8, b: u8) -> u8 { return a + b }\n"
+        "func add_u16(a: u16, b: u16) -> u16 { return a + b }\n"
+        "func add_i32(a: i32, b: i32) -> i32 { return a + b }\n"
+        "func mul_i64(a: i64, b: i64) -> i64 { return a * b }\n"
+        "func div_i16(a: i16) -> i16 { return a / 3 }\n"
+        "func div_u32(a: u32) -> u32 { return a / 3 }\n"
+        "func div_i32(a: i32) -> i32 { return a / 3 }\n"
+        "func mod_i32(a: i32) -> i32 { return a % 3 }\n"
+        "func shift_i8(a: i8) -> i8 { return a >> 1 }\n"
+        "func shift_i16(a: i16) -> i16 { return a >> 2 }\n"
+        "func shift_i32(a: i32, n: i32) -> i32 { return a >> n }\n"
+        "func shift_i64(a: i64) -> i64 { return a >> 1 }\n"
+        "func read_signed_byte() -> int {\n"
+        "    p := mem.alloc(8)\n"
+        "    mem.write_u8(p, 255)\n"
+        "    value := mem.read_i8(p)\n"
+        "    mem.free(p)\n"
+        "    return value\n"
+        "}\n"
+        "func read_signed_word() -> int {\n"
+        "    p := mem.alloc(8)\n"
+        "    mem.write_u16(p, 65535)\n"
+        "    value := mem.read_i16(p)\n"
+        "    mem.free(p)\n"
+        "    return value\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    if add_i8(127, 1) != -128 { return 1 }\n"
+        "    if add_u8(255, 1) != 0 { return 2 }\n"
+        "    if add_u16(65535, 1) != 0 { return 3 }\n"
+        "    if add_i32(2147483647, 1) != -2147483648 { return 4 }\n"
+        "    if mul_i64(-3000000000, 3) != -9000000000 { return 5 }\n"
+        "    if div_i16(-30000) != -10000 { return 6 }\n"
+        "    if div_u32(4294967295) != 1431655765 { return 7 }\n"
+        "    if div_i32(-100) != -33 { return 8 }\n"
+        "    if mod_i32(-100) != -1 { return 9 }\n"
+        "    if shift_i8(-4) != -2 { return 10 }\n"
+        "    if shift_i16(-8) != -2 { return 11 }\n"
+        "    if shift_i32(-8, 1) != -4 { return 12 }\n"
+        "    if shift_i64(-8) != -4 { return 13 }\n"
+        "    if read_signed_byte() != -1 { return 14 }\n"
+        "    if read_signed_word() != -1 { return 15 }\n"
+        "    println(\"INTEGER_TYPES_OK\")\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("integer_types.upp", source);
+    auto typeErrors = tc.check(astProg);
+    MT_CHECK_EQ(typeErrors.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK(irRes.ok());
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(art, "compiler/build_bin/integer_types.elf"), true);
+
+#if defined(__linux__) && defined(__x86_64__)
+    FILE* pipe = popen("./compiler/build_bin/integer_types.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[128];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK(runOut.find("INTEGER_TYPES_OK") != std::string::npos);
+#endif
+}
+
 MT_TEST(codegen, globals_data_section_and_indirect_call) {
     ensureBuildDir();
     std::string source =

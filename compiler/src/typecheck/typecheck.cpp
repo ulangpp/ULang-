@@ -7,6 +7,7 @@
 #include "dunder/dunder.h"
 #include "mod/mod.h"
 #include <iostream>
+#include <limits>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -61,6 +62,39 @@ bool isEscapeHatch(const TypePtr& t) {
 TypePtr unwrapRefType(const TypePtr& t) {
     if (auto* r = dynamic_cast<RefType*>(t.get())) return r->inner();
     return t;
+}
+
+bool isUnsignedIntType(const TypePtr& t) {
+    return t == getU8() || t == getU16() || t == getU32() || t == getU64();
+}
+
+bool literalFitsIntType(int64_t val, const TypePtr& targetT) {
+    if (targetT == getU8())  return val >= 0 && val <= 0xFFLL;
+    if (targetT == getU16()) return val >= 0 && val <= 0xFFFFLL;
+    if (targetT == getU32()) return val >= 0 && val <= 0xFFFFFFFFLL;
+    if (targetT == getU64()) return val >= 0;
+    if (targetT == getI8())  return val >= -128 && val <= 127;
+    if (targetT == getI16()) return val >= -32768 && val <= 32767;
+    if (targetT == getI32()) return val >= -2147483648LL && val <= 2147483647LL;
+    if (targetT == getI64() || targetT == getInt()) return true;
+    return false;
+}
+
+bool integerLiteralValue(const ast::ExpressionPtr& expr, int64_t& value) {
+    if (auto literal = std::dynamic_pointer_cast<ast::IntegerLiteral>(expr)) {
+        value = literal->value;
+        return true;
+    }
+    auto prefix = std::dynamic_pointer_cast<ast::PrefixExpression>(expr);
+    if (!prefix || (prefix->op != "+" && prefix->op != "-")) return false;
+    auto literal = std::dynamic_pointer_cast<ast::IntegerLiteral>(prefix->right);
+    if (!literal) return false;
+    value = literal->value;
+    if (prefix->op == "-") {
+        if (value == std::numeric_limits<int64_t>::min()) return false;
+        value = -value;
+    }
+    return true;
 }
 
 bool isMutableLvalueExpr(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>& sc,
@@ -1422,17 +1456,11 @@ TypePtr Checker::fit(const ast::ExpressionPtr& e, const TypePtr& expected, const
         return actual;
     }
 
-    // Разрешаем целочисленным литералам принимать тип u32 или u64, если они влезают в диапазон
-    if (actual == getInt() && (expected == getU32() || expected == getU64())) {
-        if (auto lit = std::dynamic_pointer_cast<ast::IntegerLiteral>(e)) {
-            if (expected == getU32() && lit->value >= 0 && lit->value <= 0xFFFFFFFFLL) {
-                types_[e.get()] = expected; // обновляем тип самого узла AST для IR lower!
-                return expected;
-            }
-            if (expected == getU64() && lit->value >= 0) {
-                types_[e.get()] = expected;
-                return expected;
-            }
+    if (actual == getInt() && isInteger(expected)) {
+        int64_t value = 0;
+        if (integerLiteralValue(e, value) && literalFitsIntType(value, expected)) {
+            types_[e.get()] = expected;
+            return expected;
         }
     }
 
@@ -1489,7 +1517,7 @@ TypePtr Checker::expr0(const ast::ExpressionPtr& e, const std::shared_ptr<Scope>
                          "use numeric type");
                 return getInvalid();
             }
-            if (pre->op == "-" && (rightT == getU32() || rightT == getU64())) {
+            if (pre->op == "-" && (isUnsignedIntType(rightT))) {
                 addError(pre->token, "unary '-' cannot be applied to unsigned type " + rightT->toString(),
                          "cast to signed int first");
                 return getInvalid();
@@ -1738,22 +1766,18 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         if (opMatched) return opRet;
     }
 
-    // 2. Automatic coercion of numeric literals (e.g., `x + 1`, `x == 0`, `x & 0xff`) to u32/u64
-    auto isUnsigned = [](const TypePtr& t) { return t == getU32() || t == getU64(); };
+    // 2. Coerce integer literals to the type of the other integer operand when they fit.
     auto tryPromoteLiteral = [&](const ast::ExpressionPtr& side, TypePtr& sideT, const TypePtr& targetT) {
-        if (sideT == getInt() && isUnsigned(targetT)) {
-            if (auto lit = std::dynamic_pointer_cast<ast::IntegerLiteral>(side)) {
-                bool fits = (targetT == getU64() && lit->value >= 0) ||
-                            (targetT == getU32() && lit->value >= 0 && lit->value <= 0xFFFFFFFFLL);
-                if (fits) {
-                    sideT = targetT;
-                    types_[side.get()] = targetT; // обновляем AST для IR lower
-                }
+        if (sideT == getInt() && isInteger(targetT) && targetT != getInt()) {
+            int64_t value = 0;
+            if (integerLiteralValue(side, value) && literalFitsIntType(value, targetT)) {
+                sideT = targetT;
+                types_[side.get()] = targetT;
             }
         }
     };
-    if (isUnsigned(lt)) tryPromoteLiteral(in->right, rt, lt);
-    else if (isUnsigned(rt)) tryPromoteLiteral(in->left, lt, rt);
+    if (isInteger(lt)) tryPromoteLiteral(in->right, rt, lt);
+    if (isInteger(rt)) tryPromoteLiteral(in->left, lt, rt);
 
     // 3. Equality comparisons (==, !=, ===, !==) — allow comparing any types, but warn if they are not comparable
     if (op == "==" || op == "!=" || op == "===" || op == "!==") {
@@ -1767,7 +1791,7 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
     // 4. Ordering (<, <=, >, >=) - no mixing of signed and unsigned types!
     if (op == "<" || op == "<=" || op == ">" || op == ">=") {
         bool sameNum = (isNumeric(lt) && isNumeric(rt)) &&
-                       ((!isUnsigned(lt) && !isUnsigned(rt)) || equal(lt, rt));
+                       ((!isUnsignedIntType(lt) && !isUnsignedIntType(rt)) || equal(lt, rt));
         bool ok = isEscapeHatch(lt) || isEscapeHatch(rt) || sameNum ||
                   (lt == getString() && rt == getString()) ||
                   std::dynamic_pointer_cast<TypeParam>(lt) ||
@@ -1813,14 +1837,11 @@ TypePtr Checker::evalInfix(const std::shared_ptr<ast::InfixExpression>& in, cons
         if (std::dynamic_pointer_cast<TypeParam>(lt) && equal(lt, rt)) return lt;
 
         if (isNumeric(lt) && isNumeric(rt)) {
-            if (isUnsigned(lt) || isUnsigned(rt)) {
-                if (equal(lt, rt)) return lt; // u32 + u32 -> u32, u64 + u64 -> u64
-                addError(in->token, "cannot mix " + lt->toString() + " and " + rt->toString() + " in '" + op + "'",
-                         "cast explicitly with int(), u32(), or u64()");
-                return getInvalid();
-            }
             if (lt == getFloat() || rt == getFloat()) return getFloat();
-            return getInt();
+            if (equal(lt, rt)) return lt;
+            addError(in->token, "cannot mix " + lt->toString() + " and " + rt->toString() + " in '" + op + "'",
+                     "cast explicitly to matching integer types");
+            return getInvalid();
         }
         addError(in->token, "invalid operands for '" + op + "': " + lt->toString() + " and " + rt->toString(),
                  "use matching numeric types");
@@ -2129,14 +2150,25 @@ TypePtr Checker::checkCallableInvocation(const TypePtr& calleeT,
                                  "pass a mutable lvalue of type " + expRef->inner()->toString());
                     }
                 }
-            } else if (!assignable(expected, argTypes[i])) {
-                ok = false;
-                if (emitErrors) {
-                    addError(callTok,
-                             "argument " + std::to_string(i + 1) +
-                             (calleeName.empty() ? "" : " to '" + calleeName + "'") +
-                             " expects " + expected->toString() + ", got " + argTypes[i]->toString(),
-                             "pass a value of type " + expected->toString());
+            } else {
+                bool compatible = assignable(expected, argTypes[i]);
+                if (!compatible && tpNames.empty() && argTypes[i] == getInt() &&
+                    isInteger(expected) && argExprs && i < argExprs->size()) {
+                    int64_t value = 0;
+                    if (integerLiteralValue((*argExprs)[i], value) && literalFitsIntType(value, expected)) {
+                        types_[(*argExprs)[i].get()] = expected;
+                        compatible = true;
+                    }
+                }
+                if (!compatible) {
+                    ok = false;
+                    if (emitErrors) {
+                        addError(callTok,
+                                 "argument " + std::to_string(i + 1) +
+                                 (calleeName.empty() ? "" : " to '" + calleeName + "'") +
+                                 " expects " + expected->toString() + ", got " + argTypes[i]->toString(),
+                                 "pass a value of type " + expected->toString());
+                    }
                 }
             }
         }

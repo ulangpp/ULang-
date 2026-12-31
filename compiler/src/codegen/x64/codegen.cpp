@@ -21,6 +21,18 @@ struct MagicU32 {
     uint8_t shift;
 };
 
+inline bool isUnsignedType(ir::Type t) {
+    return t == ir::Type::U8 || t == ir::Type::U16 || t == ir::Type::U32 || t == ir::Type::U64 || t == ir::Type::Ptr;
+}
+
+inline bool isSignedType(ir::Type t) {
+    return t == ir::Type::I8 || t == ir::Type::I16 || t == ir::Type::I32 || t == ir::Type::I64;
+}
+
+inline bool is32BitType(ir::Type t) {
+    return t == ir::Type::U32 || t == ir::Type::I32;
+}
+
 static inline bool computeMagicU32(uint32_t d, MagicU32& out) {
     if (d <= 1 || (d & (d - 1)) == 0) return false;
     uint8_t s = 0;
@@ -268,6 +280,18 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
     int totalVRegs = fn.nextVRegId;
     if (totalVRegs < static_cast<int>(fn.params.size())) {
         totalVRegs = static_cast<int>(fn.params.size());
+    }
+
+    std::vector<ir::Type> vregTypes(std::max(0, totalVRegs), ir::Type::I64);
+    for (const auto& p : fn.params) {
+        if (p.id >= 0 && p.id < totalVRegs) vregTypes[p.id] = p.type;
+    }
+    for (const auto& blk : fn.blocks) {
+        for (const auto& inst : blk->instructions) {
+            if (inst->dst.id >= 0 && inst->dst.id < totalVRegs) {
+                vregTypes[inst->dst.id] = inst->dst.type;
+            }
+        }
     }
 
     ctx.slotOffsets.assign(static_cast<size_t>(totalVRegs) + 1, 0);
@@ -961,7 +985,11 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                           cmpI->op == ir::Op::Lt || cmpI->op == ir::Op::Le ||
                           cmpI->op == ir::Op::Gt || cmpI->op == ir::Op::Ge);
             bool notFloat = (cmpI->src1.type != ir::Type::F64 && cmpI->src2.type != ir::Type::F64);
-            if (prefixAllSkippable && isCmp && notFloat &&
+            bool fastGuardType = (cmpI->src1.type == ir::Type::I64 || cmpI->src1.type == ir::Type::U64 ||
+                                  cmpI->src1.type == ir::Type::Ptr) &&
+                                 (cmpI->src2.type == ir::Type::I64 || cmpI->src2.type == ir::Type::U64 ||
+                                  cmpI->src2.type == ir::Type::Ptr);
+            if (prefixAllSkippable && isCmp && notFloat && fastGuardType &&
                 brI->op == ir::Op::Branch && brI->src1.id == cmpI->dst.id &&
                 cmpI->dst.id >= 0 && readCount[cmpI->dst.id] == 1) {
                 bool s1Param = paramRegIndex.count(cmpI->src1.id) > 0;
@@ -993,8 +1021,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                         return false;
                     };
 
-                    bool isUnsigned = (cmpI->src1.type == ir::Type::U32 || cmpI->src1.type == ir::Type::U64 ||
-                                       cmpI->src2.type == ir::Type::U32 || cmpI->src2.type == ir::Type::U64);
+                    bool isUnsigned = isUnsignedType(cmpI->src1.type) || isUnsignedType(cmpI->src2.type);
                     if (cmpI->op == ir::Op::Eq) fastJccCode = 0x84;
                     else if (cmpI->op == ir::Op::Ne) fastJccCode = 0x85;
                     else if (cmpI->op == ir::Op::Lt) fastJccCode = isUnsigned ? 0x82 : 0x8C; // jb vs jl
@@ -1044,6 +1071,29 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             emitUint32(static_cast<uint32_t>(ctx.frameSize));
         }
     }
+    auto emitTruncExtend = [&](Reg r, ir::Type t) {
+        uint8_t low3 = static_cast<uint8_t>(r & 7);
+        if (t == ir::Type::U8) {
+            if (r >= 8) emitByte(0x45);
+            else if (r >= 4) emitByte(0x40);
+            emitBytes({0x0F, 0xB6, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        } else if (t == ir::Type::I8) {
+            uint8_t rex = 0x48 | ((r >= 8) ? 0x05 : 0x00);
+            emitBytes({rex, 0x0F, 0xBE, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        } else if (t == ir::Type::U16) {
+            if (r >= 8) emitByte(0x45);
+            emitBytes({0x0F, 0xB7, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        } else if (t == ir::Type::I16) {
+            uint8_t rex = 0x48 | ((r >= 8) ? 0x05 : 0x00);
+            emitBytes({rex, 0x0F, 0xBF, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        } else if (t == ir::Type::U32) {
+            if (r >= 8) emitByte(0x45);
+            emitBytes({0x89, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        } else if (t == ir::Type::I32) {
+            uint8_t rex = 0x48 | ((r >= 8) ? 0x05 : 0x00);
+            emitBytes({rex, 0x63, static_cast<uint8_t>(0xC0 | (low3 << 3) | low3)});
+        }
+    };
     auto emitLoadVReg = [&](Reg dst, int id) {
         if (id >= 0 && id < totalVRegs) {
             if (ctx.vregReg[id] >= 0) {
@@ -1052,6 +1102,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
             if (isConstVReg[id] && nonInlineConstUse[id] == 0) {
                 emitMovImm64(dst, constValOf[id]);
+                emitTruncExtend(dst, vregTypes[id]);
                 return;
             }
         }
@@ -1062,13 +1113,28 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
         emitUint32(static_cast<uint32_t>(disp));
     };
     auto emitStoreVReg = [&](int id, Reg src) {
+        ir::Type dstType = (id >= 0 && static_cast<size_t>(id) < vregTypes.size())
+                               ? vregTypes[id]
+                               : ir::Type::I64;
+        bool needNorm = (dstType == ir::Type::U8 || dstType == ir::Type::I8 ||
+                         dstType == ir::Type::U16 || dstType == ir::Type::I16 ||
+                         dstType == ir::Type::U32 || dstType == ir::Type::I32);
+
         if (id >= 0 && id < totalVRegs && ctx.vregReg[id] >= 0) {
-            emitMovRR(static_cast<Reg>(ctx.vregReg[id]), src);
+            Reg dst = static_cast<Reg>(ctx.vregReg[id]);
+            emitMovRR(dst, src);
+            if (needNorm) emitTruncExtend(dst, dstType);
             return;
         }
+        Reg storeSrc = src;
+        if (needNorm) {
+            if (src != RAX) emitMovRR(RAX, src);
+            emitTruncExtend(RAX, dstType);
+            storeSrc = RAX;
+        }
         int disp = -ctx.slotOffsets[id];
-        uint8_t rex = 0x48 | ((src >= 8) ? 0x04 : 0);
-        uint8_t modrm = 0x85 | ((src & 7) << 3);
+        uint8_t rex = 0x48 | ((storeSrc >= 8) ? 0x04 : 0);
+        uint8_t modrm = 0x85 | ((storeSrc & 7) << 3);
         emitBytes({rex, 0x89, modrm});
         emitUint32(static_cast<uint32_t>(disp));
     };
@@ -1479,7 +1545,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
                     break;
                 }
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 if ((inst->op == ir::Op::BitOr || inst->op == ir::Op::Add) &&
                     (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64 || inst->dst.type == ir::Type::I64)) {
                     int s1id = inst->src1.id;
@@ -1628,7 +1694,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
                     break;
                 }
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
@@ -1680,13 +1746,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitBytes({0xF2, 0x0F, 0x11, 0x85}); emitUint32(static_cast<uint32_t>(dst));
                     break;
                 }
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
-                bool isUnsigned = (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64);
+                bool isUnsigned = isUnsignedType(inst->dst.type);
                 int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
-                if (sh > 0) {
+                if (sh > 0 && (isUnsigned || !is32)) {
                     Reg dstR = dstTargetReg(did);
                     Reg s1R = regOrLoad(s1id, dstR);
                     if (is32) emitMovRR32(dstR, s1R);
@@ -1704,7 +1770,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitStoreVReg(did, dstR);
                     break;
                 }
-                if (is32 && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
+                if (is32 && isUnsigned && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
                     uint32_t d = static_cast<uint32_t>(constValOf[s2id]);
                     MagicU32 mag{};
                     if (computeMagicU32(d, mag)) {
@@ -1747,13 +1813,13 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 break;
             }
             case ir::Op::Mod: {
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
-                bool isUnsigned = (inst->dst.type == ir::Type::U32 || inst->dst.type == ir::Type::U64);
+                bool isUnsigned = isUnsignedType(inst->dst.type);
                 int sh = (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) ? pow2Shift(constValOf[s2id]) : -1;
-                if (sh > 0) {
+                if (sh > 0 && (isUnsigned || !is32)) {
                     Reg dstR = dstTargetReg(did);
                     Reg s1R = regOrLoad(s1id, dstR);
                     if (is32) emitMovRR32(dstR, s1R);
@@ -1786,7 +1852,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     emitStoreVReg(did, dstR);
                     break;
                 }
-                if (is32 && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
+                if (is32 && isUnsigned && s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id]) {
                     uint32_t d = static_cast<uint32_t>(constValOf[s2id]);
                     MagicU32 mag{};
                     if (computeMagicU32(d, mag)) {
@@ -1860,12 +1926,12 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
             case ir::Op::Shl:
             case ir::Op::Shr: {
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 int s1id = inst->src1.id;
                 int s2id = inst->src2.id;
                 int did = inst->dst.id;
                 Reg dstR = dstTargetReg(did);
-                uint8_t shiftExt = (inst->op == ir::Op::Shl) ? 4 : 5;
+                uint8_t shiftExt = (inst->op == ir::Op::Shl) ? 4 : (isSignedType(inst->src1.type) ? 7 : 5);
                 if (s2id < 0 && inst->intVal >= 0 && inst->intVal < 64) {
                     Reg s1R = regOrLoad(s1id, dstR);
                     if (is32) emitMovRR32(dstR, s1R);
@@ -1890,16 +1956,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                 if (is32) {
                     // 32-bit variable shift: shl/shr eax, cl (no REX.W)
                     if (inst->op == ir::Op::Shl) emitBytes({0xD3, 0xE0});
-                    else emitBytes({0xD3, 0xE8});
+                    else emitBytes({0xD3, static_cast<uint8_t>(shiftExt == 7 ? 0xF8 : 0xE8)});
                 } else {
                     if (inst->op == ir::Op::Shl) emitBytes({0x48, 0xD3, 0xE0});
-                    else emitBytes({0x48, 0xD3, 0xE8});
+                    else emitBytes({0x48, 0xD3, static_cast<uint8_t>(shiftExt == 7 ? 0xF8 : 0xE8)});
                 }
                 emitStoreVReg(did, RAX);
                 break;
             }
             case ir::Op::BitNot: {
-                bool is32 = (inst->dst.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->dst.type);
                 Reg dstR = dstTargetReg(inst->dst.id);
                 Reg s1R = regOrLoad(inst->src1.id, dstR);
                 if (is32) emitMovRR32(dstR, s1R);
@@ -1975,7 +2041,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     break;
                 }
 
-                bool is32 = (inst->src1.type == ir::Type::U32 || inst->src2.type == ir::Type::U32);
+                bool is32 = is32BitType(inst->src1.type) || is32BitType(inst->src2.type);
                 Reg s1R = regOrLoad(inst->src1.id, RAX);
                 int s2id = inst->src2.id;
                 if (s2id >= 0 && s2id < totalVRegs && isConstVReg[s2id] && fitsImm32(constValOf[s2id])) {
@@ -1987,8 +2053,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     else emitAluRR(0x39, s1R, s2R); // cmp s1R, s2R
                 }
 
-                bool isUnsigned = (inst->src1.type == ir::Type::U32 || inst->src1.type == ir::Type::U64 ||
-                                inst->src2.type == ir::Type::U32 || inst->src2.type == ir::Type::U64);
+                bool isUnsigned = isUnsignedType(inst->src1.type) || isUnsignedType(inst->src2.type);
                 uint8_t setccCode = 0x94;
                 uint8_t jccCode = 0x84;
                 if (inst->op == ir::Op::Ne) { setccCode = 0x95; jccCode = 0x85; }
@@ -2299,16 +2364,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
 
                             if (disp == 0 && (baseR & 7) != 5) {
                                 uint8_t modrm = 0x04 | ((dstR & 7) << 3); // mod=00, rm=100 (SIB)
-                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm, sib});
                                 else emitBytes({rex, 0x8B, modrm, sib});
                             } else if (disp >= -128 && disp <= 127) {
                                 uint8_t modrm = 0x44 | ((dstR & 7) << 3); // mod=01 (disp8), rm=100 (SIB)
-                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm, sib});
                                 else emitBytes({rex, 0x8B, modrm, sib});
                                 emitByte(static_cast<uint8_t>(static_cast<int8_t>(disp)));
                             } else {
                                 uint8_t modrm = 0x84 | ((dstR & 7) << 3); // mod=10 (disp32), rm=100 (SIB)
-                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm, sib});
+                                if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm, sib});
                                 else emitBytes({rex, 0x8B, modrm, sib});
                                 emitUint32(static_cast<uint32_t>(disp));
                             }
@@ -2327,18 +2392,18 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                     bool needSib = ((pR & 7) == 4);
                     if (disp == 0 && (pR & 7) != 5) {
                         uint8_t modrm = ((dstR & 7) << 3) | (pR & 7);
-                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm});
                         else emitBytes({rex, 0x8B, modrm});
                         if (needSib) emitByte(0x24);
                     } else if (disp >= -128 && disp <= 127) {
                         uint8_t modrm = 0x40 | ((dstR & 7) << 3) | (pR & 7);
-                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm});
                         else emitBytes({rex, 0x8B, modrm});
                         if (needSib) emitByte(0x24);
                         emitByte(static_cast<uint8_t>(static_cast<int8_t>(disp)));
                     } else {
                         uint8_t modrm = 0x80 | ((dstR & 7) << 3) | (pR & 7);
-                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xB6, modrm});
+                        if (inst->dst.type == ir::Type::I8) emitBytes({rex, 0x0F, 0xBE, modrm});
                         else emitBytes({rex, 0x8B, modrm});
                         if (needSib) emitByte(0x24);
                         emitUint32(static_cast<uint32_t>(disp));
@@ -2783,12 +2848,16 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             }
             case ir::Op::RawLoad: {
                 emitLoadVReg(RAX, inst->src1.id);
+                bool signExtend = inst->isSigned;
                 if (inst->intVal == 8) {
-                    emitBytes({0x0F, 0xB6, 0x00}); // movzx eax, byte ptr [rax]
+                    if (signExtend) emitBytes({0x48, 0x0F, 0xBE, 0x00}); // movsx rax, byte ptr [rax]
+                    else emitBytes({0x0F, 0xB6, 0x00}); // movzx eax, byte ptr [rax]
                 } else if (inst->intVal == 16) {
-                    emitBytes({0x0F, 0xB7, 0x00}); // movzx eax, word ptr [rax]
+                    if (signExtend) emitBytes({0x48, 0x0F, 0xBF, 0x00}); // movsx rax, word ptr [rax]
+                    else emitBytes({0x0F, 0xB7, 0x00}); // movzx eax, word ptr [rax]
                 } else if (inst->intVal == 32) {
-                    emitBytes({0x8B, 0x00});       // mov eax, dword ptr [rax]
+                    if (signExtend) emitBytes({0x48, 0x63, 0x00}); // movsxd rax, dword ptr [rax]
+                    else emitBytes({0x8B, 0x00}); // mov eax, dword ptr [rax]
                 } else {
                     emitBytes({0x48, 0x8B, 0x00}); // mov rax, qword ptr [rax]
                 }
@@ -4198,4 +4267,3 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
 }
 
 } // namespace ulang::codegen::x64
-

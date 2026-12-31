@@ -213,11 +213,15 @@ public:
     Type annotationToIR(const std::string& typeName) const {
         const std::string n = applyTypeSubst(typeName);
         if (!n.empty() && n.back() == '&') return Type::Ptr;
-        if (n == "int") return Type::I64;
-        if (n == "u32") return Type::U32;
-        if (n == "u64" || n == "uint") return Type::U64;
+        if (n == "i8" || n == "int8") return Type::I8;
+        if (n == "int16" || n == "i16") return Type::I16;
+        if (n == "int32" || n == "i32") return Type::I32;
+        if (n == "int" || n == "i64" || n == "int64") return Type::I64;
+        if (n == "u8" || n == "uint8" || n == "bool") return Type::U8;
+        if (n == "u16" || n == "uint16") return Type::U16;
+        if (n == "u32" || n == "uint32") return Type::U32;
+        if (n == "u64" || n == "uint64" || n == "uint") return Type::U64;
         if (n == "float") return Type::F64;
-        if (n == "bool") return Type::I8;
         if (n == "void") return Type::Void;
         return Type::Ptr;
     }
@@ -234,11 +238,15 @@ public:
     }
 
     static std::string irTypeToName(Type t) {
-        if (t == Type::I64) return "int";
+        if (t == Type::U8) return "bool";
+        if (t == Type::U16) return "u16";
         if (t == Type::U32) return "u32";
         if (t == Type::U64) return "u64";
+        if (t == Type::I8) return "i8";
+        if (t == Type::I16) return "i16";
+        if (t == Type::I32) return "i32";
+        if (t == Type::I64) return "int";
         if (t == Type::F64) return "float";
-        if (t == Type::I8) return "bool";
         if (t == Type::Void) return "void";
         return "ptr";
     }
@@ -372,11 +380,16 @@ public:
     Type typeToIR(const std::shared_ptr<typecheck::Type>& t) const {
         if (!t) return Type::I64;
         std::string s = t->toString();
-        if (s == "int") return Type::I64;
-        if (s == "u32") return Type::U32;
-        if (s == "u64" || s == "uint") return Type::U64;
+        if (s == "i8" || s == "int8") return Type::I8;
+        if (s == "i16" || s == "int16") return Type::I16;
+        if (s == "i32" || s == "int32") return Type::I32;
+        if (s == "i64" || s == "int64" || s == "int") return Type::I64;
+        if (s == "u8" || s == "uint8" || s == "bool") return Type::U8;
+        if (s == "u16" || s == "uint16") return Type::U16;
+        if (s == "u32" || s == "uint32") return Type::U32;
+        if (s == "u64" || s == "uint" || s == "uint64") return Type::U64;
         if (s == "float") return Type::F64;
-        if (s == "bool") return Type::I8;
+        if (s == "bool") return Type::U8;
         if (s == "void") return Type::Void;
         return Type::Ptr;
     }
@@ -3357,7 +3370,15 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 auto it = checker.types().find(x);
                 if (it == checker.types().end()) return false;
                 auto* basic = dynamic_cast<typecheck::Basic*>(it->second.get());
-                return basic && (basic->name() == "int" || basic->name() == "u32" || basic->name() == "u64");
+                return basic && (basic->name() == "i8"
+                || basic->name() == "i16"
+                || basic->name() == "i32"
+                || basic->name() == "i64"
+                || basic->name() == "int"
+                || basic->name() == "u8"
+                || basic->name() == "u16"
+                || basic->name() == "u32"
+                || basic->name() == "u64");
             };
             if (isIntOrUInt(se->source.get()) && isIntOrUInt(se->target.get())) {
                 VReg left = lowerExpression(*se->source);
@@ -4045,7 +4066,12 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
     case ast::NodeKind::PrefixExpression: {
     const auto* expr = static_cast<const ast::PrefixExpression*>(&e);
         VReg r = lowerExpression(*expr->right);
-        VReg dst = currentFn->newVReg(r.type);
+        Type resultType = r.type;
+        auto itT = checker.types().find(&e);
+        if (itT != checker.types().end() && itT->second) {
+            resultType = typeToIR(itT->second);
+        }
+        VReg dst = currentFn->newVReg(resultType);
         if (expr->op == "-") {
             emit(Instruction{Op::Neg, dst, r});
         } else if (expr->op == "!" || expr->op == "not") {
@@ -4921,6 +4947,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                         inst.dst = dst;
                         inst.src1 = addr;
                         inst.intVal = bits;
+                        inst.isSigned = fnName.rfind("read_i", 0) == 0;
                         emit(std::move(inst));
                         return dst;
                     }
@@ -5924,8 +5951,15 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             return lenDst;
         }
 
-        if ((fnName == "u32" || fnName == "u64" || fnName == "uint") && args.size() == 1) {
-            Type targetT = (fnName == "u32") ? Type::U32 : Type::U64;
+        if ((fnName == "u8" || fnName == "uint8" ||
+             fnName == "u16" || fnName == "uint16" ||
+             fnName == "u32" || fnName == "uint32" ||
+             fnName == "u64" || fnName == "uint64" || fnName == "uint" ||
+             fnName == "i8" || fnName == "int8" ||
+             fnName == "i16" || fnName == "int16" ||
+             fnName == "i32" || fnName == "int32" ||
+             fnName == "i64" || fnName == "int64") && args.size() == 1) {
+            Type targetT = annotationToIR(fnName);
             VReg val = args[0];
             if (val.type == Type::F64) {
                 VReg tmp = currentFn->newVReg(Type::I64);
@@ -5933,12 +5967,22 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 val = tmp;
             }
             VReg dst = currentFn->newVReg(targetT);
-            if (targetT == Type::U32) {
+            if (targetT == Type::U8 || targetT == Type::U16 || targetT == Type::U32) {
+                int64_t mask = (targetT == Type::U8) ? 0xFFLL : ((targetT == Type::U16) ? 0xFFFFLL : 0xFFFFFFFFLL);
                 VReg maskReg = currentFn->newVReg(Type::I64);
                 VReg masked = currentFn->newVReg(Type::I64);
-                emit(Instruction{Op::ConstInt, maskReg, {}, {}, 0xFFFFFFFFLL});
+                emit(Instruction{Op::ConstInt, maskReg, {}, {}, mask});
                 emit(Instruction{Op::BitAnd, masked, val, maskReg});
                 emit(Instruction{Op::Copy, dst, masked});
+            } else if (targetT == Type::I8 || targetT == Type::I16 || targetT == Type::I32) {
+                int shiftBits = (targetT == Type::I8) ? 56 : ((targetT == Type::I16) ? 48 : 32);
+                VReg shReg = currentFn->newVReg(Type::I64);
+                VReg shlReg = currentFn->newVReg(Type::I64);
+                VReg sarReg = currentFn->newVReg(Type::I64);
+                emit(Instruction{Op::ConstInt, shReg, {}, {}, shiftBits});
+                emit(Instruction{Op::Shl, shlReg, val, shReg});
+                emit(Instruction{Op::Shr, sarReg, shlReg, shReg});
+                emit(Instruction{Op::Copy, dst, sarReg});
             } else {
                 emit(Instruction{Op::Copy, dst, val});
             }

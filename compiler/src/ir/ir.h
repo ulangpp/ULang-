@@ -13,10 +13,14 @@ namespace ulang::ir {
 
 enum class Type {
     Void,
-    I8,
+    U8,
+    U16,
     U32,
-    I64,
     U64,
+    I8,
+    I16,
+    I32,
+    I64,
     F64,
     Ptr
 };
@@ -164,6 +168,7 @@ struct Instruction {
     Block* elseTgt{nullptr};
     std::string callName{};
     std::vector<VReg> args{};
+    bool isSigned{false};
 
     std::string toString() const;
 };

@@ -17,10 +17,14 @@ namespace ulang::ir {
 std::string_view typeToString(Type t) {
     switch (t) {
     case Type::Void: return "void";
-    case Type::I8:   return "i8";
+    case Type::U8:   return "u8";
+    case Type::U16:  return "u16";
     case Type::U32:  return "u32";
-    case Type::I64:  return "i64";
     case Type::U64:  return "u64";
+    case Type::I8:   return "i8";
+    case Type::I16:  return "i16";
+    case Type::I32:  return "i32";
+    case Type::I64:  return "i64";
     case Type::F64:  return "f64";
     case Type::Ptr:  return "ptr";
     }
@@ -321,7 +325,8 @@ std::string Instruction::toString() const {
         ss << "  " << dst.toString() << " = syscall(" << src1.toString() << ")";
         break;
     case Op::RawLoad:
-        ss << "  " << dst.toString() << " = raw_load" << intVal << " [" << src1.toString() << "]";
+        ss << "  " << dst.toString() << " = raw_load" << (isSigned ? "_i" : "") << intVal
+           << " [" << src1.toString() << "]";
         break;
     case Op::RawStore:
         ss << "  raw_store" << intVal << " [" << src1.toString() << "] = " << src2.toString();

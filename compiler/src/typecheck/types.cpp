@@ -11,7 +11,13 @@
 
 namespace ulang::typecheck {
 
-TypePtr getInt() { static auto t = std::make_shared<Basic>("int"); return t; }
+TypePtr getI8() { static auto t = std::make_shared<Basic>("i8"); return t; }
+TypePtr getI16() { static auto t = std::make_shared<Basic>("i16"); return t; }
+TypePtr getI32() { static auto t = std::make_shared<Basic>("i32"); return t; }
+TypePtr getI64() { static auto t = std::make_shared<Basic>("i64"); return t; }
+TypePtr getInt() { return getI64(); }
+TypePtr getU8() { static auto t = std::make_shared<Basic>("u8"); return t; }
+TypePtr getU16() { static auto t = std::make_shared<Basic>("u16"); return t; }
 TypePtr getU32() { static auto t = std::make_shared<Basic>("u32"); return t; }
 TypePtr getU64() { static auto t = std::make_shared<Basic>("u64"); return t; }
 TypePtr getFloat() { static auto t = std::make_shared<Basic>("float"); return t; }
@@ -286,14 +292,26 @@ bool equal(const TypePtr& a, const TypePtr& b) {
 bool isNumeric(const TypePtr& t) {
     return (t == getInt()
     || t == getFloat()
+    || t == getU8()
+    || t == getU16()
     || t == getU32()
-    || t == getU64()); 
+    || t == getU64()
+    || t == getI8()
+    || t == getI16()
+    || t == getI32()
+    || t == getI64());
 }
 
 bool isInteger(const TypePtr& t) {
     return (t == getInt() 
+    || t == getU8()
+    || t == getU16()
     || t == getU32()
-    || t == getU64());
+    || t == getU64()
+    || t == getI8()
+    || t == getI16()
+    || t == getI32()
+    || t == getI64());
 }
 
 bool nullable(const TypePtr& t) {
@@ -480,10 +498,24 @@ TypePtr parseType(const std::string& raw, const std::unordered_map<std::string, 
         }
     }
 
-    if (s == "int") return getInt();
+    if (s == "i8") return getI8();
+    if (s == "i16") return getI16();
+    if (s == "i32") return getI32();
+    if (s == "i64") return getI64();
+    if (s == "int") return getI64();
+    if (s == "int8") return getI8();
+    if (s == "int16") return getI16();
+    if (s == "int32") return getI32();
+    if (s == "int64") return getI64();
+    if (s == "u8") return getU8();
+    if (s == "u16") return getU16();
     if (s == "u32") return getU32();
     if (s == "u64") return getU64();
     if (s == "uint") return getU64();
+    if (s == "uint8") return getU8();
+    if (s == "uint16") return getU16();
+    if (s == "uint32") return getU32();
+    if (s == "uint64") return getU64();
     if (s == "float") return getFloat();
     if (s == "string") return getString();
     if (s == "bool") return getBool();

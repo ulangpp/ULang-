@@ -40,7 +40,13 @@ private:
 };
 
 // Singleton primitive types
+TypePtr getI8();
+TypePtr getI16();
+TypePtr getI32();
+TypePtr getI64();
 TypePtr getInt();
+TypePtr getU8();
+TypePtr getU16();
 TypePtr getU32();
 TypePtr getU64();
 TypePtr getFloat();
