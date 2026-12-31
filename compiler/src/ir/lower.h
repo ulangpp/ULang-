@@ -6,6 +6,7 @@
 #include "ir.h"
 #include "ast/ast.h"
 #include "typecheck/typecheck.h"
+#include "../diag/diagnostic.h"
 #include <string>
 
 namespace ulang::ir {
@@ -13,6 +14,7 @@ namespace ulang::ir {
 struct LowerResult {
     std::unique_ptr<Program> program;
     std::string error;
+    std::vector<std::shared_ptr<diag::SyntaxError>> diagnostics;
 
     bool ok() const { return error.empty() && program != nullptr; }
 };

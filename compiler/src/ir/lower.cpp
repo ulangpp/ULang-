@@ -39,6 +39,14 @@ struct StructLayout {
     uint32_t align{0};
 };
 
+struct LowerDiagnosticError : public std::runtime_error {
+    token::Token tok;
+    std::string code;
+    std::string hint;
+    LowerDiagnosticError(token::Token t, std::string c, std::string msg, std::string h = "")
+        : std::runtime_error(msg), tok(std::move(t)), code(std::move(c)), hint(std::move(h)) {}
+};
+
 class LoweringContext {
 public:
     LoweringContext(const typecheck::Checker& chk, const LowerOptions& opt)
@@ -131,6 +139,42 @@ public:
     bool currentReturnsRef = false;
     bool suppressRefDeref = false;
 
+    token::Token tokenOf(const ast::Node* n) {
+        if (!n) return {};
+        switch (n->kind) {
+        case ast::NodeKind::Identifier:          return static_cast<const ast::Identifier*>(n)->token;
+        case ast::NodeKind::IntegerLiteral:      return static_cast<const ast::IntegerLiteral*>(n)->token;
+        case ast::NodeKind::FloatLiteral:        return static_cast<const ast::FloatLiteral*>(n)->token;
+        case ast::NodeKind::StringLiteral:       return static_cast<const ast::StringLiteral*>(n)->token;
+        case ast::NodeKind::BooleanLiteral:      return static_cast<const ast::BooleanLiteral*>(n)->token;
+        case ast::NodeKind::NullLiteral:         return static_cast<const ast::NullLiteral*>(n)->token;
+        case ast::NodeKind::ListLiteral:         return static_cast<const ast::ListLiteral*>(n)->token;
+        case ast::NodeKind::MapLiteral:          return static_cast<const ast::MapLiteral*>(n)->token;
+        case ast::NodeKind::PrefixExpression:    return static_cast<const ast::PrefixExpression*>(n)->token;
+        case ast::NodeKind::InfixExpression:     return static_cast<const ast::InfixExpression*>(n)->token;
+        case ast::NodeKind::CallExpression:      return static_cast<const ast::CallExpression*>(n)->token;
+        case ast::NodeKind::IndexExpression:     return static_cast<const ast::IndexExpression*>(n)->token;
+        case ast::NodeKind::DotExpression:       return static_cast<const ast::DotExpression*>(n)->token;
+        case ast::NodeKind::AssignExpression:    return static_cast<const ast::AssignExpression*>(n)->token;
+        case ast::NodeKind::StreamExpression:    return static_cast<const ast::StreamExpression*>(n)->token;
+        case ast::NodeKind::PipeExpression:      return static_cast<const ast::PipeExpression*>(n)->token;
+        case ast::NodeKind::RangeLiteral:        return static_cast<const ast::RangeLiteral*>(n)->token;
+        case ast::NodeKind::StructInstantiation: return static_cast<const ast::StructInstantiation*>(n)->token;
+        case ast::NodeKind::ErrExpression:       return static_cast<const ast::ErrExpression*>(n)->token;
+        case ast::NodeKind::LambdaExpression:    return static_cast<const ast::LambdaExpression*>(n)->token;
+        case ast::NodeKind::AwaitExpression:     return static_cast<const ast::AwaitExpression*>(n)->token;
+        case ast::NodeKind::TimeoutExpression:   return static_cast<const ast::TimeoutExpression*>(n)->token;
+        case ast::NodeKind::ConsoleLiteral:      return static_cast<const ast::ConsoleLiteral*>(n)->token;
+        case ast::NodeKind::BreakStatement:      return static_cast<const ast::BreakStatement*>(n)->token;
+        case ast::NodeKind::ContinueStatement:   return static_cast<const ast::ContinueStatement*>(n)->token;
+        case ast::NodeKind::ReturnStatement:     return static_cast<const ast::ReturnStatement*>(n)->token;
+        case ast::NodeKind::ThrowStatement:      return static_cast<const ast::ThrowStatement*>(n)->token;
+        case ast::NodeKind::MatchStatement:      return static_cast<const ast::MatchStatement*>(n)->token;
+        case ast::NodeKind::ForStatement:        return static_cast<const ast::ForStatement*>(n)->token;
+        case ast::NodeKind::ForEachStatement:    return static_cast<const ast::ForEachStatement*>(n)->token;
+        default:                                 return token::Token{token::IDENT, n->tokenLiteral(), 1, 1};
+        }
+    }
 
     void emit(std::unique_ptr<Instruction> inst) {
         if (!currentBlock) return;
@@ -1283,7 +1327,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
     }
     case ast::NodeKind::BreakStatement: {
         if (loopBreak.empty()) {
-            throw std::runtime_error("break outside of loop");
+            throw LowerDiagnosticError(tokenOf(&stmt), "E051", "break used outside of a loop", "move it inside a loop");
         }
         Block* target = loopBreak.back();
         Instruction jmpInst;
@@ -1295,7 +1339,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
     }
     case ast::NodeKind::ContinueStatement: {
         if (loopContinue.empty()) {
-            throw std::runtime_error("continue outside of loop");
+            throw LowerDiagnosticError(tokenOf(&stmt), "E051", "continue used outside of a loop", "move it inside a loop");
         }
         Block* target = loopContinue.back();
         Instruction jmpInst;
@@ -1315,14 +1359,14 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         break;
     }
     default:
-        throw std::runtime_error("statement not supported yet in native backend");
+        throw LowerDiagnosticError(tokenOf(&stmt), "E050", "statement is not supported in the native backend yet", "rewrite this construct using supported control flow");
     }
 }
 
 void LoweringContext::lowerStreamCapture(const ast::StreamExpression& se) {
     auto* id = dynamic_cast<ast::Identifier*>(se.target.get());
     if (!id) {
-        throw std::runtime_error("capture stream target must be variable identifier");
+        throw LowerDiagnosticError(tokenOf(&se), "E052", "capture stream target must be a variable identifier", "use a variable name as the target of the stream capture");
     }
 
     if (se.op == "?>>>") {
@@ -3415,7 +3459,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             if (dunder::isReserved(expr->value)) {
                 return lowerDunder(*expr);
             }
-            throw std::runtime_error("undefined local variable " + expr->value);
+            throw LowerDiagnosticError(tokenOf(expr), "E052", "undefined local variable", "make sure the variable is defined");
         }
         auto refIt = refLocals.find(expr->value);
         if (refIt != refLocals.end()) {
@@ -3684,11 +3728,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         }
         auto lIt = structLayouts.find(typeName);
         if (lIt == structLayouts.end()) {
-            throw std::runtime_error("unknown struct/class for dot access " + typeName + "." + expr->field);
+            throw LowerDiagnosticError(tokenOf(expr), "E053", "unknown struct/class for dot access", "make sure the struct/class is defined");
         }
         auto fIt = lIt->second.fields.find(expr->field);
         if (fIt == lIt->second.fields.end()) {
-            throw std::runtime_error("field " + expr->field + " not found in " + typeName);
+            throw LowerDiagnosticError(tokenOf(expr), "E054", "field not found in struct/class", "make sure the field exists in the struct/class");
         }
         Type fType = lIt->second.fieldTypes.at(expr->field);
         VReg resReg = currentFn->newVReg(fType);
@@ -3699,7 +3743,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
     const auto* expr = static_cast<const ast::StructInstantiation*>(&e);
         auto lIt = structLayouts.find(expr->name);
         if (lIt == structLayouts.end()) {
-            throw std::runtime_error("unknown struct/class " + expr->name);
+            throw LowerDiagnosticError(tokenOf(expr), "E055", "unknown struct/class", "make sure the struct/class is defined");
         }
         VReg sizeReg = currentFn->newVReg(Type::I64);
         emit(Instruction{Op::ConstInt, sizeReg, {}, {}, lIt->second.totalSize});
@@ -3774,11 +3818,11 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
             auto lIt = structLayouts.find(typeName);
             if (lIt == structLayouts.end()) {
-                throw std::runtime_error("unknown struct/class for dot assignment " + typeName + "." + tgt->field);
+                throw LowerDiagnosticError(tokenOf(expr), "E056", "unknown struct/class for dot assignment", "make sure the struct/class is defined");
             }
             auto fIt = lIt->second.fields.find(tgt->field);
             if (fIt == lIt->second.fields.end()) {
-                throw std::runtime_error("field " + tgt->field + " not found in " + typeName);
+                throw LowerDiagnosticError(tokenOf(expr), "E057", "field not found in struct/class for dot assignment", "make sure the field exists in the struct/class");
             }
             emit(Instruction{Op::Store, {}, objReg, valReg, fIt->second});
             return valReg;
@@ -3996,7 +4040,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             }
         }
 
-        throw std::runtime_error("assignment to target not supported");
+        throw LowerDiagnosticError(tokenOf(expr), "E058", "assignment target not supported", "make sure the assignment target is a variable, struct field, or list/map index");
     }
     case ast::NodeKind::PrefixExpression: {
     const auto* expr = static_cast<const ast::PrefixExpression*>(&e);
@@ -4009,7 +4053,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         } else if (expr->op == "+") {
             emit(Instruction{Op::Copy, dst, r});
         } else {
-            throw std::runtime_error("unsupported prefix op " + expr->op);
+            throw LowerDiagnosticError(tokenOf(expr), "E059", "unsupported prefix operator", "make sure the operator is one of +, -, !, or not");
         }
         return dst;
     }
@@ -4090,7 +4134,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             const auto& chkTypes = checker.types();
             auto itT = chkTypes.find(expr->right.get());
             if (itT == chkTypes.end() || !itT->second) {
-                throw std::runtime_error("membership test requires a list or map");
+                throw LowerDiagnosticError(tokenOf(expr), "E060", "unknown type for membership test", "make sure the right operand is a list or map");
             }
 
             VReg dst = currentFn->newVReg(Type::I8);
@@ -4244,7 +4288,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 return dst;
             }
 
-            throw std::runtime_error("membership test requires a list or map");
+            throw LowerDiagnosticError(tokenOf(expr), "E061", "membership test requires a list or map", "make sure the right operand is a list or map");
         }
 
         Op op = Op::Nop;
@@ -4343,7 +4387,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             op = Op::Ge;
             resType = Type::I8;
         } else {
-            throw std::runtime_error("unsupported infix op " + expr->op);
+            throw LowerDiagnosticError(tokenOf(expr), "E062", "unsupported infix operator", "make sure the operator is one of +, -, *, /, %, ^, **, <<, >>, ==, !=, <, <=, >, or >=");
         }
 
         VReg dst = currentFn->newVReg(resType);
@@ -5713,7 +5757,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 }
             }
             if (fIt == functions.end()) {
-                throw std::runtime_error("method " + dot->field + " not found on " + typeName);
+                throw LowerDiagnosticError(dot->token, "E063", "method " + dot->field + " not found on " + typeName);
             }
 
             std::vector<VReg> callArgs;
@@ -6343,7 +6387,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
         break;
     }
 
-    throw std::runtime_error("expression " + e.toString() + " not supported in native backend yet");
+    throw LowerDiagnosticError(tokenOf(&e), "E050", "expression '" + e.toString() + "' is not supported in the native backend yet", "extract this into a named function or avoid unsupported syntax here");
 }
 
 const ast::FuncDeclaration* LoweringContext::findFuncDeclForArgs(const std::string& name, size_t argCount) const {
@@ -6405,7 +6449,7 @@ VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
             emit(std::move(in));
             return addr;
         }
-        throw std::runtime_error("cannot take reference address of '" + id->value + "'");
+        throw LowerDiagnosticError(tokenOf(id), "E064", "cannot take reference address of '" + id->value + "'", "make sure '" + id->value + "' is a local or global variable");
     }
     if (auto* call = dynamic_cast<const ast::CallExpression*>(&target)) {
         const auto& chkTypes = checker.types();
@@ -6430,11 +6474,11 @@ VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
         }
         auto lIt = structLayouts.find(typeName);
         if (lIt == structLayouts.end()) {
-            throw std::runtime_error("unknown struct/class for reference field " + typeName + "." + dot->field);
+            throw LowerDiagnosticError(tokenOf(dot), "E065", "cannot take reference address of field '" + dot->field + "' on unknown struct/class '" + typeName + "'", "make sure the type of the left-hand side is a known struct/class");
         }
         auto fIt = lIt->second.fields.find(dot->field);
         if (fIt == lIt->second.fields.end()) {
-            throw std::runtime_error("field " + dot->field + " not found in " + typeName);
+            throw LowerDiagnosticError(tokenOf(dot), "E066", "field '" + dot->field + "' not found in struct/class '" + typeName + "'", "make sure the field name is correct and matches the struct/class definition");
         }
         VReg offReg = emitIntConst(fIt->second);
         VReg addr = currentFn->newVReg(Type::Ptr);
@@ -6454,7 +6498,7 @@ VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
         emit(Instruction{Op::Add, addr, dataPtr, byteOff});
         return addr;
     }
-    throw std::runtime_error("cannot bind reference to non-lvalue expression");
+    throw LowerDiagnosticError(tokenOf(&target), "E067", "cannot bind reference to non-lvalue expression", "make sure the expression is a variable, field, or indexable collection");
 }
 
 } // namespace
@@ -6503,7 +6547,7 @@ VReg LoweringContext::lowerDunder(const ast::Identifier& expr) {
         emit(std::move(in));
         return dst;
     }
-    throw std::runtime_error("undefined dunder variable " + name);
+    throw LowerDiagnosticError(tokenOf(&expr), "E068", "undefined dunder variable '" + name + "'", "make sure the dunder variable is spelled correctly and supported in this context");
 }
 
 LowerResult lower(const std::shared_ptr<ast::Program>& prog,
@@ -6735,6 +6779,17 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
 
         LowerResult res;
         res.program = std::move(ctx.irProg);
+        return res;
+    } catch (const LowerDiagnosticError& ex) {
+        LowerResult res;
+        res.error = ex.what();
+        auto err = std::make_shared<diag::SyntaxError>();
+        err->code = ex.code;
+        err->line = ex.tok.line > 0 ? ex.tok.line : 1;
+        err->column = ex.tok.column > 0 ? ex.tok.column : 1;
+        err->length = std::max<size_t>(1, ex.tok.literal.size());
+        err->message = ex.what();
+        res.diagnostics.push_back(std::move(err));
         return res;
     } catch (const std::exception& ex) {
         LowerResult res;

@@ -645,7 +645,11 @@ int handleIR(const std::vector<std::string>& args) {
 
     auto irRes = ulang::ir::lower(prog, c);
     if (!irRes.ok()) {
-        std::cerr << "ulang++ ir error: " << irRes.error << '\n';
+        if (!irRes.diagnostics.empty()) {
+            std::cerr << ulang::diag::formatReport(path, *source, irRes.diagnostics, true);
+        } else {
+            std::cerr << "ulang++ build error: " << irRes.error << '\n';
+        }
         return 1;
     }
     if (!noOpt) {
@@ -814,7 +818,11 @@ int handleBuild(const std::vector<std::string>& args) {
     lowerOpts.exePath = outPath;
     auto irRes = ulang::ir::lower(prog, c, lowerOpts);
     if (!irRes.ok()) {
-        std::cerr << "ulang++ build error: " << irRes.error << '\n';
+        if (!irRes.diagnostics.empty()) {
+            std::cerr << ulang::diag::formatReport(path, *source, irRes.diagnostics, true);
+        } else {
+            std::cerr << "ulang++ build error: " << irRes.error << '\n';
+        }
         return 1;
     }
     timer.end("5. IR Lowering");
