@@ -121,15 +121,21 @@ CompiledArtifact CodeGenerator::generate(const ir::Program& prog) {
         globalIndex_[globals[i].name] = i;
     }
 
-    externFuncs_.clear(); // reuse set to store DEFINED internal functions!
-    for (const auto& fn : prog.functions) {
-        if (!fn || fn->isExtern || fn->blocks.empty()) continue;
-        bool hasCode = false;
+    // Collect all definitions first so forward calls use the ULang ABI.
+    externFuncs_.clear();
+    auto hasGeneratedBody = [](const std::unique_ptr<ir::Function>& fn) {
+        if (!fn || fn->isExtern || fn->blocks.empty()) return false;
         for (const auto& b : fn->blocks) {
-            if (b && !b->instructions.empty()) { hasCode = true; break; }
+            if (b && !b->instructions.empty()) return true;
         }
-        if (!hasCode) continue;
+        return false;
+    };
+    for (const auto& fn : prog.functions) {
+        if (!hasGeneratedBody(fn)) continue;
         externFuncs_.insert(fn->name);
+    }
+    for (const auto& fn : prog.functions) {
+        if (!hasGeneratedBody(fn)) continue;
         if (fn.get() == prog.entryFn) continue;
         compileFunction(*fn);
     }
