@@ -84,6 +84,8 @@ public:
     std::unordered_map<std::string, VReg> locals;
     std::unordered_map<std::string, Type> refLocals;
     std::unordered_map<std::string, std::string> localClassTypes;
+    // The payload alone cannot distinguish null from a valid zero value.
+    std::unordered_map<const Function*, std::unordered_map<int, VReg>> nullableLocalPresence;
 
     // Top-level `NAME := literal` declarations (mostly hardware constants in
     // std/*.upp) are visible to the typechecker in the global scope, but IR
@@ -393,6 +395,16 @@ public:
         if (s == "bool") return Type::U8;
         if (s == "void") return Type::Void;
         return Type::Ptr;
+    }
+
+    bool isNullableAnnotation(const ast::TypeAnnotation* annotation) const {
+        if (!annotation || annotation->types.empty()) return false;
+        std::string typeName;
+        for (const std::string& type : annotation->types) {
+            if (!typeName.empty()) typeName += " | ";
+            typeName += type;
+        }
+        return typecheck::nullable(typecheck::parseType(typeName));
     }
 
     void buildLayouts(const ast::Program& prog) {
@@ -1041,6 +1053,28 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
             localClassTypes.erase(s->name->value);
         } else {
             localClassTypes[s->name->value] = std::move(classType);
+        }
+        if (isNullableAnnotation(s->typeAnnotation.get())) {
+            VReg presence = currentFn->newVReg(Type::I8);
+            VReg initialPresence = currentFn->newVReg(Type::I8);
+            int64_t hasValue = dynamic_cast<const ast::NullLiteral*>(s->value.get()) ? 0 : 1;
+            bool copiedPresence = false;
+            if (auto* source = dynamic_cast<const ast::Identifier*>(s->value.get())) {
+                auto sourceLocal = locals.find(source->value);
+                if (sourceLocal != locals.end()) {
+                    auto& states = nullableLocalPresence[currentFn];
+                    auto sourcePresence = states.find(sourceLocal->second.id);
+                    if (sourcePresence != states.end()) {
+                        emit(Instruction{Op::Copy, initialPresence, sourcePresence->second});
+                        copiedPresence = true;
+                    }
+                }
+            }
+            if (!copiedPresence) {
+                emit(Instruction{Op::ConstInt, initialPresence, {}, {}, hasValue});
+            }
+            emit(Instruction{Op::Copy, presence, initialPresence});
+            nullableLocalPresence[currentFn][localReg.id] = presence;
         }
 
         // Track locals whose type has a destructor, so they can be cleaned up
@@ -1999,6 +2033,14 @@ void LoweringContext::captureError(VReg target) {
     jmp.target = done;
     emit(std::move(jmp));
     currentBlock = done;
+    auto stateIt = nullableLocalPresence[currentFn].find(target.id);
+    if (stateIt != nullableLocalPresence[currentFn].end()) {
+        VReg zero = currentFn->newVReg(Type::Ptr);
+        emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+        VReg hasError = currentFn->newVReg(Type::I8);
+        emit(Instruction{Op::Ne, hasError, target, zero});
+        emit(Instruction{Op::Copy, stateIt->second, hasError});
+    }
 }
 
 void LoweringContext::emitPanic(const std::string& msg) {
@@ -3846,6 +3888,26 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             } else {
                 localReg = it->second;
             }
+            auto& states = nullableLocalPresence[currentFn];
+            auto presenceIt = states.find(localReg.id);
+            if (presenceIt != states.end()) {
+                VReg assignedPresence = currentFn->newVReg(Type::I8);
+                if (dynamic_cast<const ast::NullLiteral*>(expr->value.get())) {
+                    emit(Instruction{Op::ConstInt, assignedPresence, {}, {}, 0});
+                } else if (auto* source = dynamic_cast<const ast::Identifier*>(expr->value.get())) {
+                    auto sourceLocal = locals.find(source->value);
+                    auto sourcePresence = sourceLocal == locals.end()
+                        ? states.end() : states.find(sourceLocal->second.id);
+                    if (sourcePresence != states.end()) {
+                        emit(Instruction{Op::Copy, assignedPresence, sourcePresence->second});
+                    } else {
+                        emit(Instruction{Op::ConstInt, assignedPresence, {}, {}, 1});
+                    }
+                } else {
+                    emit(Instruction{Op::ConstInt, assignedPresence, {}, {}, 1});
+                }
+                emit(Instruction{Op::Copy, presenceIt->second, assignedPresence});
+            }
             emit(Instruction{Op::Copy, localReg, valReg});
             localClassTypes.erase(tgt->value);
             return localReg;
@@ -4150,6 +4212,34 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
 
             currentBlock = mergeBlock;
             return dst;
+        }
+
+        if (expr->op == "==" || expr->op == "===" ||
+            expr->op == "!=" || expr->op == "!==") {
+            const ast::Identifier* nullableLocal = nullptr;
+            if (dynamic_cast<const ast::NullLiteral*>(expr->right.get())) {
+                nullableLocal = dynamic_cast<const ast::Identifier*>(expr->left.get());
+            } else if (dynamic_cast<const ast::NullLiteral*>(expr->left.get())) {
+                nullableLocal = dynamic_cast<const ast::Identifier*>(expr->right.get());
+            }
+            if (nullableLocal) {
+                auto local = locals.find(nullableLocal->value);
+                if (local != locals.end()) {
+                    auto& states = nullableLocalPresence[currentFn];
+                    auto presence = states.find(local->second.id);
+                    if (presence != states.end()) {
+                        VReg result = currentFn->newVReg(Type::I8);
+                        if (expr->op == "!=" || expr->op == "!==") {
+                            emit(Instruction{Op::Copy, result, presence->second});
+                        } else {
+                            VReg zero = currentFn->newVReg(Type::I8);
+                            emit(Instruction{Op::ConstInt, zero, {}, {}, 0});
+                            emit(Instruction{Op::Eq, result, presence->second, zero});
+                        }
+                        return result;
+                    }
+                }
+            }
         }
 
         VReg leftReg = lowerExpression(*expr->left);
