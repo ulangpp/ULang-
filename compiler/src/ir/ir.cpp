@@ -526,6 +526,11 @@ void unrollConstantLoops(Function& fn) {
     std::vector<bool> isConst(fn.nextVRegId, false);
     std::vector<int64_t> constVal(fn.nextVRegId, 0);
     std::vector<int> defCount(fn.nextVRegId, 0);
+    for (const auto& param : fn.params) {
+        if (param.id >= 0 && param.id < fn.nextVRegId) {
+            defCount[param.id]++;
+        }
+    }
     for (const auto& b : fn.blocks) {
         for (const auto& inst : b->instructions) {
             if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
@@ -724,6 +729,11 @@ void unrollLargeScalarLoops(Function& fn) {
     std::vector<bool> isConst(fn.nextVRegId, false);
     std::vector<int64_t> constVal(fn.nextVRegId, 0);
     std::vector<int> defCount(fn.nextVRegId, 0);
+    for (const auto& param : fn.params) {
+        if (param.id >= 0 && param.id < fn.nextVRegId) {
+            defCount[param.id]++;
+        }
+    }
     for (const auto& b : fn.blocks) {
         for (const auto& inst : b->instructions) {
             if (inst->dst.id >= 0 && inst->dst.id < fn.nextVRegId) {
@@ -1771,6 +1781,9 @@ bool scalarReplaceAllocas(Function& fn) {
                 for (const auto& a : inst->args) markEscape(a.id);
                 int root = regToRoot[inst->src1.id];
                 auto& ac = cands[root];
+                if (inst->dst.type == Type::Ptr) {
+                    ac.escapes = true;
+                }
                 Type lt = (inst->dst.type != Type::Void) ? inst->dst.type : Type::I64;
                 ac.fieldTypes[inst->intVal] = lt;
                 continue;
@@ -2858,7 +2871,8 @@ void inlineSmallFunctions(Program& prog, OptLevel level = OptLevel::Default) {
         }
     }
     const size_t maxBlocks = (level == OptLevel::Max) ? 18 : (level == OptLevel::High ? 10 : 4);
-    const size_t maxCalleeInsts = (level == OptLevel::Max) ? 160 : (level == OptLevel::High ? 85 : 35);
+    // Large callees can miscompile callers when expanded by the Max inliner.
+    const size_t maxCalleeInsts = (level == OptLevel::Max) ? 85 : (level == OptLevel::High ? 85 : 35);
     const size_t maxCallerInsts = (level == OptLevel::Max) ? 1200 : (level == OptLevel::High ? 640 : 320);
     std::unordered_map<std::string, const Function*> candidates;
     for (const auto& fn : prog.functions) {
