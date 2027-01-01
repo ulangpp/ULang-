@@ -81,6 +81,197 @@ MT_TEST(codegen, x64_generate_artifact) {
 #endif
 }
 
+MT_TEST(codegen, x64_call_arguments_preserve_parallel_register_moves) {
+    ensureBuildDir();
+
+    ir::Program program;
+    auto combine = std::make_unique<ir::Function>();
+    combine->name = "combine";
+    combine->returnType = ir::Type::I64;
+    ir::Block* combineEntry = combine->newBlock("entry");
+    std::vector<ir::VReg> combineParams;
+    for (int i = 0; i < 6; ++i) {
+        combineParams.push_back(combine->newVReg(ir::Type::I64));
+    }
+    combine->params = combineParams;
+
+    ir::VReg result = combine->newVReg(ir::Type::I64);
+    auto zero = std::make_unique<ir::Instruction>();
+    zero->op = ir::Op::ConstInt;
+    zero->dst = result;
+    combineEntry->instructions.push_back(std::move(zero));
+    int64_t weight = 1;
+    for (const ir::VReg& param : combineParams) {
+        ir::VReg multiplier = combine->newVReg(ir::Type::I64);
+        auto constant = std::make_unique<ir::Instruction>();
+        constant->op = ir::Op::ConstInt;
+        constant->dst = multiplier;
+        constant->intVal = weight;
+        combineEntry->instructions.push_back(std::move(constant));
+
+        ir::VReg term = combine->newVReg(ir::Type::I64);
+        auto multiply = std::make_unique<ir::Instruction>();
+        multiply->op = ir::Op::Mul;
+        multiply->dst = term;
+        multiply->src1 = param;
+        multiply->src2 = multiplier;
+        combineEntry->instructions.push_back(std::move(multiply));
+
+        ir::VReg sum = combine->newVReg(ir::Type::I64);
+        auto add = std::make_unique<ir::Instruction>();
+        add->op = ir::Op::Add;
+        add->dst = sum;
+        add->src1 = result;
+        add->src2 = term;
+        combineEntry->instructions.push_back(std::move(add));
+        result = sum;
+        weight *= 10;
+    }
+    auto combineReturn = std::make_unique<ir::Instruction>();
+    combineReturn->op = ir::Op::Ret;
+    combineReturn->src1 = result;
+    combineEntry->instructions.push_back(std::move(combineReturn));
+
+    auto caller = std::make_unique<ir::Function>();
+    caller->name = "call_with_parallel_args";
+    caller->returnType = ir::Type::I64;
+    std::vector<ir::VReg> callerParams;
+    for (int i = 0; i < 6; ++i) {
+        callerParams.push_back(caller->newVReg(ir::Type::I64));
+    }
+    caller->params = callerParams;
+    ir::Block* callerEntry = caller->newBlock("entry");
+    std::vector<ir::VReg> copies;
+    const std::vector<ir::VReg> copySources = {
+        callerParams[5], callerParams[4], callerParams[0],
+        callerParams[1], callerParams[2], callerParams[3]};
+    for (const ir::VReg& param : copySources) {
+        ir::VReg copy = caller->newVReg(ir::Type::I64);
+        auto instruction = std::make_unique<ir::Instruction>();
+        instruction->op = ir::Op::Copy;
+        instruction->dst = copy;
+        instruction->src1 = param;
+        callerEntry->instructions.push_back(std::move(instruction));
+        copies.push_back(copy);
+    }
+    ir::VReg callResult = caller->newVReg(ir::Type::I64);
+    auto call = std::make_unique<ir::Instruction>();
+    call->op = ir::Op::Call;
+    call->dst = callResult;
+    call->callName = "combine";
+    call->args = {copies[2], copies[3], copies[4], copies[5], copies[1], copies[0]};
+    callerEntry->instructions.push_back(std::move(call));
+    auto callerReturn = std::make_unique<ir::Instruction>();
+    callerReturn->op = ir::Op::Ret;
+    callerReturn->src1 = callResult;
+    callerEntry->instructions.push_back(std::move(callerReturn));
+
+    auto main = std::make_unique<ir::Function>();
+    main->name = "main";
+    main->returnType = ir::Type::I64;
+    ir::Block* mainEntry = main->newBlock("entry");
+    std::vector<ir::VReg> arguments;
+    for (int i = 1; i <= 6; ++i) {
+        ir::VReg value = main->newVReg(ir::Type::I64);
+        auto constant = std::make_unique<ir::Instruction>();
+        constant->op = ir::Op::ConstInt;
+        constant->dst = value;
+        constant->intVal = i;
+        mainEntry->instructions.push_back(std::move(constant));
+        arguments.push_back(value);
+    }
+    ir::VReg combined = main->newVReg(ir::Type::I64);
+    auto mainCall = std::make_unique<ir::Instruction>();
+    mainCall->op = ir::Op::Call;
+    mainCall->dst = combined;
+    mainCall->callName = "call_with_parallel_args";
+    mainCall->args = arguments;
+    mainEntry->instructions.push_back(std::move(mainCall));
+    ir::VReg output = main->newVReg(ir::Type::Ptr);
+    auto toString = std::make_unique<ir::Instruction>();
+    toString->op = ir::Op::IntToStr;
+    toString->dst = output;
+    toString->src1 = combined;
+    mainEntry->instructions.push_back(std::move(toString));
+    auto print = std::make_unique<ir::Instruction>();
+    print->op = ir::Op::Println;
+    print->src1 = output;
+    mainEntry->instructions.push_back(std::move(print));
+    ir::VReg exitCode = main->newVReg(ir::Type::I64);
+    auto exitValue = std::make_unique<ir::Instruction>();
+    exitValue->op = ir::Op::ConstInt;
+    exitValue->dst = exitCode;
+    mainEntry->instructions.push_back(std::move(exitValue));
+    auto mainReturn = std::make_unique<ir::Instruction>();
+    mainReturn->op = ir::Op::Ret;
+    mainReturn->src1 = exitCode;
+    mainEntry->instructions.push_back(std::move(mainReturn));
+
+    program.functions.push_back(std::move(combine));
+    program.functions.push_back(std::move(caller));
+    program.entryFn = main.get();
+    program.functions.push_back(std::move(main));
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto artifact = cg.generate(program);
+    MT_CHECK_EQ(link::elf::linkELF(artifact, "compiler/build_bin/parallel_call_args.elf"), true);
+    std::filesystem::permissions("compiler/build_bin/parallel_call_args.elf",
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
+        std::filesystem::perm_options::add);
+    FILE* pipe = popen("./compiler/build_bin/parallel_call_args.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buffer[64];
+    std::string outputText;
+    while (std::fgets(buffer, sizeof(buffer), pipe)) outputText += buffer;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK_EQ(outputText, "654321\n");
+}
+
+MT_TEST(codegen, x64_u32_division_preserves_live_volatile_temps) {
+    ensureBuildDir();
+    const std::string source =
+        "@noinline\n"
+        "func touch() -> int { return 0 }\n"
+        "func calc(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32) -> int {\n"
+        "    _ := touch()\n"
+        "    first := a + b\n"
+        "    second := c + d\n"
+        "    third := e + f\n"
+        "    quotient := g / u32(3)\n"
+        "    return int(first) + int(second) + int(third) - int(quotient)\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    println(calc(u32(100), u32(200), u32(300), u32(400), u32(500), u32(600), u32(4294964649)))\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("u32_division_scratch.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program);
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto artifact = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(artifact, "compiler/build_bin/u32_division_scratch.elf"), true);
+    std::filesystem::permissions("compiler/build_bin/u32_division_scratch.elf",
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
+        std::filesystem::perm_options::add);
+    FILE* pipe = popen("./compiler/build_bin/u32_division_scratch.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buffer[64];
+    std::string outputText;
+    while (std::fgets(buffer, sizeof(buffer), pipe)) outputText += buffer;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK_EQ(outputText, "-1431652783\n");
+}
+
 MT_TEST(codegen, x64_integer_width_and_signedness_execution) {
     ensureBuildDir();
     std::string source =
@@ -155,6 +346,79 @@ MT_TEST(codegen, x64_integer_width_and_signedness_execution) {
     while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
     MT_CHECK_EQ(pclose(pipe), 0);
     MT_CHECK(runOut.find("INTEGER_TYPES_OK") != std::string::npos);
+#endif
+}
+
+MT_TEST(codegen, x64_nested_lists_and_nullable_zero_execution) {
+    ensureBuildDir();
+    std::string source =
+        "func main() -> int {\n"
+        "    matrix := [[1, 2], [3, 4]]\n"
+        "    matrix[1][0] = matrix[0][1] + 5\n"
+        "    if matrix[1][0] != 7 { return 1 }\n"
+        "    optional: int | null = null\n"
+        "    optional = 0\n"
+        "    if optional == null { return 2 }\n"
+        "    failure: error | null = null\n"
+        "    value := checked(2) ?>>> failure\n"
+        "    if failure == null { return 3 }\n"
+        "    if failure.code != 5 { return 4 }\n"
+        "    if value != 0 { return 5 }\n"
+        "    if conditional_nullable(1) != 0 { return 6 }\n"
+        "    if conditional_nullable(0) != 1 { return 7 }\n"
+        "    if reassign_parameter_in_loop(4) != -39 { return 8 }\n"
+        "    println(\"NULLABLE_ZERO_OK\")\n"
+        "    return 0\n"
+        "}\n"
+        "func checked(k: int) -> int {\n"
+        "    if k == 2 {\n"
+        "        err(\"step_err\", code=5)\n"
+        "        return 0\n"
+        "    }\n"
+        "    return 1\n"
+        "}\n"
+        "func conditional_nullable(flag: int) -> int {\n"
+        "    optional: int | null = null\n"
+        "    if flag > 0 { optional = 7 }\n"
+        "    if optional == null { return 1 }\n"
+        "    if optional != 7 { return 2 }\n"
+        "    optional = null\n"
+        "    if optional != null { return 3 }\n"
+        "    return 0\n"
+        "}\n"
+        "func reassign_parameter_in_loop(value: int) -> int {\n"
+        "    i := 0\n"
+        "    while i < 2 {\n"
+        "        i = i + 1\n"
+        "        value = -39\n"
+        "    }\n"
+        "    return value\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("nullable_zero.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program, ir::OptimizeOptions{ir::OptLevel::Max, ir::ISA_BASE});
+
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(art, "compiler/build_bin/nullable_zero.elf"), true);
+
+#if defined(__linux__) && defined(__x86_64__)
+    FILE* pipe = popen("./compiler/build_bin/nullable_zero.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[128];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK(runOut.find("NULLABLE_ZERO_OK") != std::string::npos);
 #endif
 }
 

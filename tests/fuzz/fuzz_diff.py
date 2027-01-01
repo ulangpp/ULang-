@@ -10,7 +10,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 NUM_TESTS = 25000
-SEED_BASE = 10000
+SEED_BASE = 11100
 WORKERS = 12
 DEFAULT_TIMEOUT = 15.0
 
@@ -737,7 +737,6 @@ def run_single_test(args):
     with tempfile.TemporaryDirectory(prefix="ulang-fuzz-") as tmp_dir:
         upp_path = os.path.join(tmp_dir, "case.upp")
         cpp_path = os.path.join(tmp_dir, "reference.cpp")
-        bin_u = os.path.join(tmp_dir, "case_ulang")
         bin_c = os.path.join(tmp_dir, "case_cpp")
 
         gen = DualGen(random.Random(seed))
@@ -746,25 +745,6 @@ def run_single_test(args):
             f.write(upp_src)
         with open(cpp_path, "w", encoding="utf-8") as f:
             f.write(cpp_src)
-
-        build_u = [compiler, "build", "--target", "linux/amd64"]
-        if optimization == "high":
-            build_u.append("-OH")
-        elif optimization == "max":
-            build_u.append("-OM")
-        if isa:
-            build_u.extend(["-e", isa])
-        build_u.extend(["-o", bin_u, upp_path])
-        rc_u, out_u, err_u = run_cmd(build_u, timeout)
-        if rc_u != 0:
-            return (
-                "ULANG_COMPILE_FAIL",
-                idx,
-                seed,
-                {"command": build_u, "returncode": rc_u, "stdout": out_u, "stderr": err_u},
-                upp_src,
-                cpp_src,
-            )
 
         build_c = cxx + ["-O2", "-fwrapv", "-o", bin_c, cpp_path]
         rc_c, out_c, err_c = run_cmd(build_c, timeout)
@@ -778,28 +758,61 @@ def run_single_test(args):
                 cpp_src,
             )
 
-        rc_run_u, output_u, err_run_u = run_cmd([bin_u], timeout)
         rc_run_c, output_c, err_run_c = run_cmd([bin_c], timeout)
-        if rc_run_u != rc_run_c or output_u != output_c:
-            return (
-                "MISMATCH",
-                idx,
-                seed,
-                {
-                    "ulang": {
-                        "returncode": rc_run_u,
-                        "stdout": output_u,
-                        "stderr": err_run_u,
+        optimizations = ("high", "max") if optimization == "both" else (optimization,)
+        for level in optimizations:
+            bin_u = os.path.join(tmp_dir, f"case_ulang_{level}")
+            build_u = [compiler, "build", "--target", "linux/amd64"]
+            if level == "high":
+                build_u.append("-OH")
+            elif level == "max":
+                build_u.append("-OM")
+            if isa:
+                build_u.extend(["-e", isa])
+            build_u.extend(["-o", bin_u, upp_path])
+            rc_u, out_u, err_u = run_cmd(build_u, timeout)
+            if rc_u != 0:
+                return (
+                    "ULANG_COMPILE_FAIL",
+                    idx,
+                    seed,
+                    {
+                        "optimization": level,
+                        "command": build_u,
+                        "returncode": rc_u,
+                        "stdout": out_u,
+                        "stderr": err_u,
                     },
-                    "reference": {
-                        "returncode": rc_run_c,
-                        "stdout": output_c,
-                        "stderr": err_run_c,
+                    upp_src,
+                    cpp_src,
+                )
+
+            rc_run_u, output_u, err_run_u = run_cmd([bin_u], timeout)
+            if rc_run_u != rc_run_c or output_u != output_c:
+                level_label = {
+                    "none": "default",
+                    "high": "-OH",
+                    "max": "-OM",
+                }[level]
+                return (
+                    "MISMATCH",
+                    idx,
+                    seed,
+                    {
+                        f"ulang {level_label}": {
+                            "returncode": rc_run_u,
+                            "stdout": output_u,
+                            "stderr": err_run_u,
+                        },
+                        "reference": {
+                            "returncode": rc_run_c,
+                            "stdout": output_c,
+                            "stderr": err_run_c,
+                        },
                     },
-                },
-                upp_src,
-                cpp_src,
-            )
+                    upp_src,
+                    cpp_src,
+                )
 
         return ("OK", idx, seed, {}, "", "")
 
@@ -824,9 +837,9 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--optimization",
-        choices=("none", "high", "max"),
-        default="max",
-        help="ULang++ optimization level (default: max)",
+        choices=("none", "high", "max", "both"),
+        default="both",
+        help="ULang++ optimization level; both checks the same case with -OH and -OM (default)",
     )
     parser.add_argument(
         "--isa",
@@ -906,7 +919,7 @@ def main(argv=None):
     pending = {}
     max_pending = args.workers * 2
     failure = None
-    progress_step = max(1, args.tests // 100)
+    progress_step = 15
     worker_args = lambda idx: (
         idx,
         args.seed,

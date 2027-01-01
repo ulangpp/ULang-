@@ -31,6 +31,98 @@ MT_TEST(ir, simple_arithmetic) {
     MT_CHECK(irStr.find("add") != std::string::npos);
 }
 
+MT_TEST(ir, optimizer_preserves_nested_list_headers) {
+    std::string source =
+        "func nested() -> int {\n"
+        "    matrix := [[1, 2], [3, 4]]\n"
+        "    matrix[1][0] = matrix[0][1] + 5\n"
+        "    return matrix[0][0] + matrix[1][0]\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("nested_list.upp", source);
+    MT_CHECK_EQ(tc.check(astProg).size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK_EQ(irRes.ok(), true);
+    ir::optimize(*irRes.program);
+
+    const std::string optimized = irRes.program->toString();
+    size_t allocationCount = 0;
+    size_t pos = 0;
+    while ((pos = optimized.find(" = alloc ", pos)) != std::string::npos) {
+        ++allocationCount;
+        ++pos;
+    }
+    MT_CHECK_EQ(allocationCount, 6u);
+    MT_CHECK(optimized.find("fn @nested") != std::string::npos);
+}
+
+MT_TEST(ir, max_inliner_keeps_large_callee_out_of_line) {
+    ir::Program program;
+    auto callee = std::make_unique<ir::Function>();
+    callee->name = "large";
+    callee->returnType = ir::Type::I64;
+    ir::VReg value = callee->newVReg(ir::Type::I64);
+    callee->params.push_back(value);
+    ir::Block* calleeEntry = callee->newBlock("entry");
+    for (int i = 0; i < 45; ++i) {
+        ir::VReg constant = callee->newVReg(ir::Type::I64);
+        auto loadConstant = std::make_unique<ir::Instruction>();
+        loadConstant->op = ir::Op::ConstInt;
+        loadConstant->dst = constant;
+        loadConstant->intVal = 1;
+        calleeEntry->instructions.push_back(std::move(loadConstant));
+
+        ir::VReg sum = callee->newVReg(ir::Type::I64);
+        auto add = std::make_unique<ir::Instruction>();
+        add->op = ir::Op::Add;
+        add->dst = sum;
+        add->src1 = value;
+        add->src2 = constant;
+        calleeEntry->instructions.push_back(std::move(add));
+        value = sum;
+    }
+    auto calleeReturn = std::make_unique<ir::Instruction>();
+    calleeReturn->op = ir::Op::Ret;
+    calleeReturn->src1 = value;
+    calleeEntry->instructions.push_back(std::move(calleeReturn));
+
+    auto entry = std::make_unique<ir::Function>();
+    entry->name = "main";
+    entry->returnType = ir::Type::I64;
+    ir::Block* entryBlock = entry->newBlock("entry");
+    ir::VReg argument = entry->newVReg(ir::Type::I64);
+    auto argumentValue = std::make_unique<ir::Instruction>();
+    argumentValue->op = ir::Op::ConstInt;
+    argumentValue->dst = argument;
+    argumentValue->intVal = 0;
+    entryBlock->instructions.push_back(std::move(argumentValue));
+    ir::VReg result = entry->newVReg(ir::Type::I64);
+    auto call = std::make_unique<ir::Instruction>();
+    call->op = ir::Op::Call;
+    call->dst = result;
+    call->callName = "large";
+    call->args.push_back(argument);
+    entryBlock->instructions.push_back(std::move(call));
+    auto entryReturn = std::make_unique<ir::Instruction>();
+    entryReturn->op = ir::Op::Ret;
+    entryReturn->src1 = result;
+    entryBlock->instructions.push_back(std::move(entryReturn));
+
+    program.functions.push_back(std::move(callee));
+    program.entryFn = entry.get();
+    program.functions.push_back(std::move(entry));
+
+    ir::optimize(program, ir::OptimizeOptions{ir::OptLevel::Max, ir::ISA_BASE});
+
+    MT_CHECK(program.toString().find("call @large(") != std::string::npos);
+}
+
 MT_TEST(ir, functions_and_calls) {
     std::string source = 
         "func add(a: int, b: int) -> int {\n"
