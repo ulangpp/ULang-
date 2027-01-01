@@ -547,11 +547,21 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
             for (size_t bi = 0; bi < fn.blocks.size(); ++bi) {
                 const auto& blk = fn.blocks[bi];
                 bool blockHasCall = false;
+                bool blockUsesR10Scratch = false;
                 bool blockUsesRcxRdx = false;
                 for (const auto& inst : blk->instructions) {
                     if (isCallLikeOp(inst->op)) {
                         blockHasCall = true;
-                        break;
+                    }
+                    if ((inst->op == ir::Op::Div || inst->op == ir::Op::Mod) &&
+                        inst->dst.type == ir::Type::U32 &&
+                        inst->src2.id >= 0 && inst->src2.id < totalVRegs &&
+                        isConstVReg[inst->src2.id]) {
+                        MagicU32 magic{};
+                        if (computeMagicU32(
+                                static_cast<uint32_t>(constValOf[inst->src2.id]), magic)) {
+                            blockUsesR10Scratch = true;
+                        }
                     }
                     if (inst->op == ir::Op::Div || inst->op == ir::Op::Mod || inst->op == ir::Op::Pow) {
                         blockUsesRcxRdx = true;
@@ -573,16 +583,22 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
 
                 Reg blockPool[8];
                 int blockPoolSize = 0;
-                for (Reg r : kVolatilePool) blockPool[blockPoolSize++] = r; // R8..R11
+                for (Reg r : kVolatilePool) {
+                    // Call setup writes R8/R9 before dispatching arguments.
+                    if (blockHasCall && (r == R8 || r == R9)) continue;
+                    // U32 magic division may use R10 to load a spilled dividend.
+                    if (blockUsesR10Scratch && r == R10) continue;
+                    blockPool[blockPoolSize++] = r;
+                }
                 if (!blockHasCall) {
                     if (abi_ == ABI::SysV) {
                         blockPool[blockPoolSize++] = RDI;
                         blockPool[blockPoolSize++] = RSI;
                     }
-                    if (!blockUsesRcxRdx) {
-                        blockPool[blockPoolSize++] = RDX;
-                        blockPool[blockPoolSize++] = RCX;
-                    }
+                }
+                if (!blockHasCall && !blockUsesRcxRdx) {
+                    blockPool[blockPoolSize++] = RDX;
+                    blockPool[blockPoolSize++] = RCX;
                 }
 
                 localCands.clear();
