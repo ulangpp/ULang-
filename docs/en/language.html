@@ -167,7 +167,7 @@
             <h2>1. Program Structure &amp; Block Syntax<a class="headerlink" href="#structure" title="Permalink">¶</a></h2>
             <p id="entry-points">Source files use the <code>.upp</code> extension. Top-level ordering typically places module imports (<code>#include</code>), module constants and globals, type declarations (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>), and functions (<code>func</code> / <code>fn</code>).</p>
             <ul>
-              <li><strong>Entry point:</strong> <code>func main() -&gt; int</code> (or <code>func main()</code>), or <code>func kernel_main()</code> for OS kernels (<code>--multiboot</code> / <code>--freestanding</code>). Top-level loose statements are also supported and gathered into the generated startup function.</li>
+              <li><strong>Entry point:</strong> <code>func main() -&gt; int</code> (or <code>func main()</code>), or <code>func kernel_main()</code> for OS kernels when the target contains <code>freestanding</code>/<code>baremetal</code>/<code>kernel</code>. Top-level loose statements are also supported and gathered into the generated startup function.</li>
               <li><strong>Blocks:</strong> delimited with curly braces <code>{ ... }</code>.</li>
               <li><strong>Statement terminators:</strong> statements end with a newline. Trailing semicolons <code>;</code> are rejected as a syntax error.</li>
               <li><strong>Comments:</strong> single-line <code>// ...</code> and multi-line <code>/* ... */</code>.</li>

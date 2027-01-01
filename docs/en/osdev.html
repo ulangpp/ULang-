@@ -82,7 +82,7 @@
           <li><a href="#intrinsics">2. Ring-0 Intrinsics (std.cpu &amp; ud2)</a></li>
           <li><a href="#ring3">3. Ring 3 &amp; hw.ring3</a></li>
           <li><a href="#drivers">4. Hardware Drivers &amp; Interrupts</a></li>
-          <li><a href="#uefi">5. UEFI Applications (--efi)</a></li>
+          <li><a href="#uefi">5. UEFI Applications (<code>--target …/efi</code>)</a></li>
           <li><a href="#qemu">6. Testing in QEMU</a></li>
         </ul>
         <h3>Previous topic</h3>
@@ -100,7 +100,7 @@
 
           <section id="boot">
             <h2>1. Multiboot 1+2 Boot Path<a class="headerlink" href="#boot" title="Permalink">¶</a></h2>
-            <p>The <code>--target linux/amd64/multiboot</code> (or <code>--target freestanding-elf</code>) flag emits an ELF32 (<code>EM_386</code>) image containing Multiboot 1 (<code>0x1BADB002</code>) and Multiboot 2 headers, a flat 64-bit GDT, a 32-bit to 64-bit Long Mode trampoline (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping of the first 8 MB, a free-list heap allocator, and <code>println()</code> output routed to both VGA (<code>0xB8000</code>) and COM1 (<code>0x3F8</code>).</p>
+            <p>The target must contain <code>freestanding</code>, <code>baremetal</code>, or <code>kernel</code>, for example <code>linux/amd64/freestanding</code>. It emits an ELF64 <code>EM_X86_64</code> image containing Multiboot 1 (<code>0x1BADB002</code>) and Multiboot 2 headers, a flat 64-bit GDT, a 32-bit to 64-bit Long Mode trampoline (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping of the first 8 MB, a free-list heap allocator, and <code>println()</code> output routed to both VGA (<code>0xB8000</code>) and COM1 (<code>0x3F8</code>). A bare <code>linux/amd64/multiboot</code> target without <code>freestanding</code>/<code>baremetal</code>/<code>kernel</code> currently uses the hosted path.</p>
             <div class="highlight-block">
               <div class="code-block-caption">kernel.upp</div>
               <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
@@ -165,11 +165,11 @@ func enter_user_mode(entry: int, user_stack: int) {
           </section>
 
           <section id="uefi">
-            <h2>5. UEFI Applications (<code>--efi</code>)<a class="headerlink" href="#uefi" title="Permalink">¶</a></h2>
+            <h2>5. UEFI Applications (<code>--target …/efi</code>)<a class="headerlink" href="#uefi" title="Permalink">¶</a></h2>
             <div class="highlight-block">
               <div class="code-block-caption">Building an EFI_APPLICATION</div>
-              <div class="highlight"><pre data-lang="bash">ulang++ build --efi -o bootx64.efi uefi_app.upp
-ulang++ build --target windows/arm64/efi -o bootaa64.efi uefi_app.upp</pre></div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build --target linux/amd64/efi -o BOOTX64.EFI uefi_app.upp
+ulang++ build --target windows/arm64/efi -o BOOTAA64.EFI uefi_app.upp</pre></div>
             </div>
           </section>
 

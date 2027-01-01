@@ -10,7 +10,7 @@ This document reflects the current compiler in `compiler/src/`. The current vers
 
 ## 1. Program Structure
 
-A ULang++ source file contains declarations and statements. Blocks use curly braces `{ ... }` only; Python-style colon/indentation blocks are not supported. Statements are separated by newlines; a trailing `;` is accepted after statements and includes. Empty `;` statements are rejected.
+A ULang++ source file contains declarations and statements. Blocks use curly braces `{ ... }` only; Python-style colon/indentation blocks are not supported. Statements are separated by newlines. Both trailing and empty `;` statements are rejected by the parser.
 
 ```ulang
 #include <std.math>
@@ -197,6 +197,18 @@ func add(a: int, b: int) -> int { return a + b }
 f := add
 result := f(10, 20)
 ```
+
+Lambdas use pipe syntax with an expression body:
+
+```ulang
+double := |n: int| n * 2
+println(double(21))
+
+identity := |value| value
+println(identity("text"))
+```
+
+Lambda parameters may have explicit types or infer their types from context.
 
 ### Call Arguments
 

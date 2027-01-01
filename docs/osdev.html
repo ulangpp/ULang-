@@ -82,7 +82,7 @@
           <li><a href="#intrinsics">2. Ring-0 интринсики</a></li>
           <li><a href="#ring3">3. Ring 3 и hw.ring3</a></li>
           <li><a href="#drivers">4. Драйверы и прерывания</a></li>
-          <li><a href="#uefi">5. UEFI приложения (--efi)</a></li>
+          <li><a href="#uefi">5. UEFI-приложения (<code>--target …/efi</code>)</a></li>
           <li><a href="#qemu">6. Тестирование в QEMU</a></li>
         </ul>
         <h3>Предыдущий раздел</h3>
@@ -100,7 +100,7 @@
 
           <section id="boot">
             <h2>1. Загрузочный путь Multiboot 1+2<a class="headerlink" href="#boot" title="Ссылка">¶</a></h2>
-            <p>Флаг <code>--target linux/amd64/multiboot</code> (или <code>--target freestanding-elf</code>) генерирует образ ELF32 (<code>EM_386</code>), включающий заголовки Multiboot 1 (<code>0x1BADB002</code>) и Multiboot 2, плоскую 64-битную GDT, трамплин из 32-битного в 64-битный Long Mode (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping первых 8 МБ, free-list аллокатор кучи и вывод <code>println()</code> в VGA (<code>0xB8000</code>) и COM1 (<code>0x3F8</code>).</p>
+            <p>Target должен содержать <code>freestanding</code>, <code>baremetal</code> или <code>kernel</code>, например <code>linux/amd64/freestanding</code>. Он генерирует ELF64 <code>EM_X86_64</code> с заголовками Multiboot 1 (<code>0x1BADB002</code>) и Multiboot 2, плоской 64-битной GDT, трамплином из 32-битного в 64-битный Long Mode (PAE, <code>EFER.LME</code>, <code>CR0.PG|PE</code>), identity-mapping первых 8 МБ, free-list аллокатором кучи и выводом <code>println()</code> в VGA (<code>0xB8000</code>) и COM1 (<code>0x3F8</code>). Сам target <code>linux/amd64/multiboot</code> без <code>freestanding</code>/<code>baremetal</code>/<code>kernel</code> сейчас использует hosted-путь.</p>
             <div class="highlight-block">
               <div class="code-block-caption">kernel.upp</div>
               <div class="highlight"><pre data-lang="ulang">#include &lt;std.cpu&gt;
@@ -161,11 +161,11 @@ func enter_user_mode(entry: int, user_stack: int) {
           </section>
 
           <section id="uefi">
-            <h2>5. UEFI приложения (<code>--efi</code>)<a class="headerlink" href="#uefi" title="Ссылка">¶</a></h2>
+            <h2>5. UEFI-приложения (<code>--target …/efi</code>)<a class="headerlink" href="#uefi" title="Ссылка">¶</a></h2>
             <div class="highlight-block">
               <div class="code-block-caption">Сборка EFI_APPLICATION</div>
-              <div class="highlight"><pre data-lang="bash">ulang++ build --efi -o bootx64.efi uefi_app.upp
-ulang++ build --target windows/arm64/efi -o bootaa64.efi uefi_app.upp</pre></div>
+              <div class="highlight"><pre data-lang="bash">ulang++ build --target linux/amd64/efi -o BOOTX64.EFI uefi_app.upp
+ulang++ build --target windows/arm64/efi -o BOOTAA64.EFI uefi_app.upp</pre></div>
             </div>
           </section>
 

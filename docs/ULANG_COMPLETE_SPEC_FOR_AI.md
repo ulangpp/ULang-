@@ -15,7 +15,7 @@ This file is a compact, corrected reference. See `docs/language_EN.md`, `docs/cl
 
 ### Program and declarations
 - Blocks use **curly braces only** (`{ ... }`). Colon/indentation blocks are rejected.
-- Statements are newline-separated; a trailing `;` is accepted after statements/includes, but empty `;` statements are rejected.
+- Statements are newline-separated; trailing and empty `;` statements are rejected.
 - Comments: `// ...` and `/* ... */`.
 - Functions: `func name(params) -> ReturnType { ... }` or `pub func ...`. `fn` is an alias for `func`.
 - Variables: `x: int = 42`, `x := 42`, assignment `x = 50`.
@@ -45,6 +45,8 @@ This file is a compact, corrected reference. See `docs/language_EN.md`, `docs/cl
 - Structs with defaults, classes with single `extends` inheritance, enums, destructors `func ~Foo(self: Foo)`.
 - Interfaces/traits are parsed and type-level assignability exists, but interface member/method dispatch is not fully implemented; avoid relying on it.
 - Function values: `f := add; f(1, 2)`.
+- Lambdas use pipe syntax: `|n: int| n * 2`; parameters may omit the type when context permits inference.
+- Async functions use `async func` or `async fn`; call them with `await expr`.
 
 ### Operators
 - Arithmetic `+ - * / % **`; comparison `== === != < <= > >=` (`===` currently mostly same as `==`, not reference identity); logical `and or not`; bitwise `& | ^ ~ << >>`.

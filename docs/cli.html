@@ -194,10 +194,11 @@ bash scripts/build_std_so.sh</pre></div>
               <li><code>--target &lt;target&gt;</code> — целевая платформа (по умолчанию нативная: <code>windows/amd64</code> или <code>linux/amd64</code>).</li>
               <li><code>--arch &lt;arch&gt;</code> — архитектура: <code>x86_64</code> (по умолчанию), <code>x86_32</code> (или <code>i386</code>), <code>arm64</code> (или <code>aarch64</code>).</li>
               <li><code>--gui</code> / <code>--no-console</code> — сборка Windows PE32+ с подсистемой GUI (<code>IMAGE_SUBSYSTEM_WINDOWS_GUI</code>, без консольного окна).</li>
-              <li><code>--dll</code> / <code>--shared</code> — сборка разделяемой библиотеки (экспортируются символы <code>pub</code>, добавляется таблица релокаций <code>.reloc</code> и <code>DllMain</code>).</li>
-              <li><code>--efi</code> — сборка загрузочного UEFI-приложения (<code>EFI_APPLICATION</code>).</li>
-              <li><code>--multiboot</code> — сборка загрузочного ELF32-образа с заголовками Multiboot 1+2 для QEMU/GRUB.</li>
-              <li><code>--freestanding</code> — автономный бинарник без стандартной библиотеки и CRT.</li>
+              <li><code>--dll</code> / <code>--shared</code> — сборка разделяемой библиотеки (<code>.dll</code>/<code>.so</code>; имя <code>.dll</code>/<code>.so</code> или target с <code>dll</code>/<code>so</code> тоже включает этот режим).</li>
+              <li><code>--static-std</code> — собирать стандартную библиотеку из встроенных/исходных модулей.</li>
+              <li><code>--shared-std</code> — на Linux включить <code>.so</code>-версии модулей stdlib.</li>
+              <li><code>-OH</code>/<code>-OM</code> — высокий/максимальный уровень оптимизации; <code>-e &lt;isa&gt;</code> — ISA-расширения; <code>--dump-ir</code>, <code>--time-passes</code> — диагностические данные.</li>
+              <li>Отдельных флагов <code>--efi</code>, <code>--multiboot</code>, <code>--freestanding</code> нет. Режим выбирается через строку <code>--target</code>.</li>
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Примеры использования ulang++ build</div>

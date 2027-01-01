@@ -194,10 +194,11 @@ bash scripts/build_std_so.sh</pre></div>
               <li><code>--target &lt;target&gt;</code> — target platform (defaults to host: <code>windows/amd64</code> or <code>linux/amd64</code>).</li>
               <li><code>--arch &lt;arch&gt;</code> — target architecture: <code>x86_64</code> (default), <code>x86_32</code> (or <code>i386</code>), <code>arm64</code> (or <code>aarch64</code>).</li>
               <li><code>--gui</code> / <code>--no-console</code> — build Windows PE32+ GUI executable (<code>IMAGE_SUBSYSTEM_WINDOWS_GUI</code>, no console window).</li>
-              <li><code>--dll</code> / <code>--shared</code> — build shared library (exports <code>pub</code> symbols, emits <code>.reloc</code> relocation table and <code>DllMain</code>).</li>
-              <li><code>--efi</code> — build bootable UEFI application (<code>EFI_APPLICATION</code>).</li>
-              <li><code>--multiboot</code> — build bootable ELF32 kernel image with Multiboot 1+2 headers for QEMU/GRUB.</li>
-              <li><code>--freestanding</code> — standalone binary with no standard library or CRT runtime.</li>
+              <li><code>--dll</code> / <code>--shared</code> — build a shared library (<code>.dll</code>/<code>.so</code>; a <code>.dll</code>/<code>.so</code> output name or a target containing <code>dll</code>/<code>so</code> also enables this mode).</li>
+              <li><code>--static-std</code> — build the standard library from builtin/source modules.</li>
+              <li><code>--shared-std</code> — on Linux opt into <code>.so</code> stdlib modules.</li>
+              <li><code>-OH</code>/<code>-OM</code> — high/max optimization; <code>-e &lt;isa&gt;</code> — ISA extensions; <code>--dump-ir</code>, <code>--time-passes</code> — diagnostics.</li>
+              <li>There are no separate <code>--efi</code>, <code>--multiboot</code>, or <code>--freestanding</code> flags. Select the mode through the <code>--target</code> string.</li>
             </ul>
             <div class="highlight-block">
               <div class="code-block-caption">Examples of ulang++ build</div>

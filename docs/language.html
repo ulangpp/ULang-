@@ -167,7 +167,7 @@
             <h2>1. Структура программы и синтаксис блоков<a class="headerlink" href="#structure" title="Ссылка">¶</a></h2>
             <p id="entry-points">Исходные файлы имеют расширение <code>.upp</code>. Порядок секций в файле: директивы импорта (<code>#include</code>), константы и глобальные переменные модуля, объявления типов (<code>struct</code>, <code>class</code>, <code>enum</code>, <code>interface</code>) и функции (<code>func</code> / <code>fn</code>).</p>
             <ul>
-              <li><strong>Точка входа:</strong> функция <code>func main() -> int</code> (или <code>func main()</code>), либо <code>func kernel_main()</code> при сборке ядра ОС (<code>--multiboot</code> / <code>--freestanding</code>). Также поддерживаются инструкции верхнего уровня (top-level statements), которые собираются во внутреннюю стартовую функцию.</li>
+              <li><strong>Точка входа:</strong> функция <code>func main() -> int</code> (или <code>func main()</code>), либо <code>func kernel_main()</code> при сборке ядра ОС с target, содержащим <code>freestanding</code>/<code>baremetal</code>/<code>kernel</code>. Также поддерживаются инструкции верхнего уровня (top-level statements), которые собираются во внутреннюю стартовую функцию.</li>
               <li><strong>Блоки:</strong> оформляются фигурными скобками <code>{ ... }</code>.</li>
               <li><strong>Разделители:</strong> конец инструкции — перевод строки. Точка с запятой <code>;</code> в конце строки считается синтаксической ошибкой.</li>
               <li><strong>Комментарии:</strong> однострочные <code>// ...</code> и многострочные <code>/* ... */</code>.</li>
