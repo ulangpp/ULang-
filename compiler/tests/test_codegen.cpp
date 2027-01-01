@@ -158,6 +158,106 @@ MT_TEST(codegen, x64_integer_width_and_signedness_execution) {
 #endif
 }
 
+MT_TEST(codegen, x64_inherited_method_dispatch_and_defer_global_assignment) {
+    ensureBuildDir();
+    std::string source =
+        "count: int = 7\n"
+        "class Base {\n"
+        "    pub val: int\n"
+        "    pub func bump(d: int) -> int {\n"
+        "        self.val = self.val + d\n"
+        "        return self.val\n"
+        "    }\n"
+        "}\n"
+        "class Counter extends Base {\n"
+        "    pub extra: int\n"
+        "    pub func bump(d: int) -> int {\n"
+        "        self.val = self.val + d + self.extra\n"
+        "        return self.val\n"
+        "    }\n"
+        "}\n"
+        "func update_count(x: int) -> int {\n"
+        "    defer count = count + 9\n"
+        "    if x == 0 { return x }\n"
+        "    return x + 1\n"
+        "}\n"
+        "func main() -> int {\n"
+        "    obj := Counter(5, 3)\n"
+        "    base: Base = obj\n"
+        "    if base.bump(-1) != 7 or obj.val != 7 { return 1 }\n"
+        "    update_count(0)\n"
+        "    update_count(1)\n"
+        "    if count != 25 { return 2 }\n"
+        "    println(\"CLASS_DEFER_OK\")\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("class_defer.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK(irRes.ok());
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(art, "compiler/build_bin/class_defer.elf"), true);
+
+#if defined(__linux__) && defined(__x86_64__)
+    FILE* pipe = popen("./compiler/build_bin/class_defer.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[128];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK(runOut.find("CLASS_DEFER_OK") != std::string::npos);
+#endif
+}
+
+MT_TEST(codegen, x64_ffi_preserves_raw_pointer_arguments) {
+    ensureBuildDir();
+    std::string source =
+        "@extern(\"libc.so.6\")\n"
+        "func main() -> int {\n"
+        "    buf: ptr = malloc(size: int = 64)\n"
+        "    written: int = snprintf(dst: ptr = buf, sz: int = 64, fmt: ptr = \"%lld_%s\", val: int = 42, tag: ptr = \"ffi\")\n"
+        "    length: int = strlen(s: ptr = buf)\n"
+        "    free(p: ptr = buf)\n"
+        "    if written != 6 or length != 6 { return 1 }\n"
+        "    println(\"FFI_POINTER_OK\")\n"
+        "    return 0\n"
+        "}\n";
+
+    auto lex = std::make_unique<lexer::Lexer>(source);
+    parser::Parser p(std::move(lex));
+    auto astProg = p.parseProgram();
+    MT_CHECK_EQ(p.syntaxErrors().size(), 0u);
+
+    typecheck::Checker tc("ffi_pointer.upp", source);
+    auto errs = tc.check(astProg);
+    MT_CHECK_EQ(errs.size(), 0u);
+
+    auto irRes = ir::lower(astProg, tc);
+    MT_CHECK(irRes.ok());
+    codegen::x64::CodeGenerator cg(codegen::x64::ABI::SysV);
+    auto art = cg.generate(*irRes.program);
+    MT_CHECK_EQ(link::elf::linkELF(art, "compiler/build_bin/ffi_pointer.elf"), true);
+
+#if defined(__linux__) && defined(__x86_64__)
+    FILE* pipe = popen("./compiler/build_bin/ffi_pointer.elf", "r");
+    MT_CHECK(pipe != nullptr);
+    char buf[128];
+    std::string runOut;
+    while (std::fgets(buf, sizeof(buf), pipe)) runOut += buf;
+    MT_CHECK_EQ(pclose(pipe), 0);
+    MT_CHECK(runOut.find("FFI_POINTER_OK") != std::string::npos);
+#endif
+}
+
 MT_TEST(codegen, globals_data_section_and_indirect_call) {
     ensureBuildDir();
     std::string source =
