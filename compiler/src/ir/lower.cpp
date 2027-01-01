@@ -83,6 +83,7 @@ public:
     std::string currentModule;
     std::unordered_map<std::string, VReg> locals;
     std::unordered_map<std::string, Type> refLocals;
+    std::unordered_map<std::string, std::string> localClassTypes;
 
     // Top-level `NAME := literal` declarations (mostly hardware constants in
     // std/*.upp) are visible to the typechecker in the global scope, but IR
@@ -593,6 +594,7 @@ public:
         currentFn = spawnerFn;
         locals.clear();
         refLocals.clear();
+        localClassTypes.clear();
         currentBlock = spawnerFn->newBlock("entry");
         int64_t bufSize = std::max<int64_t>(1, static_cast<int64_t>(spawnerFn->params.size())) * 8;
         VReg sizeReg = emitIntConst(bufSize);
@@ -623,6 +625,7 @@ public:
         currentFn = bodyFn;
         locals.clear();
         refLocals.clear();
+        localClassTypes.clear();
         currentBlock = bodyFn->newBlock("entry");
 
         VReg argsPtr = bodyFn->params[0];
@@ -677,6 +680,7 @@ public:
         currentFn = irFn;
         locals.clear();
         refLocals.clear();
+        localClassTypes.clear();
 
         Block* entry = irFn->newBlock("entry");
         currentBlock = entry;
@@ -736,7 +740,10 @@ public:
     VReg lowerLvalueAddress(const ast::Expression& target);
     const ast::FuncDeclaration* findFuncDeclForArgs(const std::string& name, size_t argCount) const;
     std::vector<VReg> lowerCallArgs(const std::vector<ast::ExpressionPtr>& argExprs,
-                                    const ast::FuncDeclaration* decl);
+                                    const ast::FuncDeclaration* decl,
+                                    const std::map<std::string, ast::ExpressionPtr>* kwargs = nullptr,
+                                    bool externalCall = false);
+    std::string knownClassType(const ast::Expression* expr) const;
     void lowerIfStatement(const ast::IfStatement& s);
     void lowerWhileStatement(const ast::WhileStatement& s);
     void lowerForStatement(const ast::ForStatement& s);
@@ -1029,6 +1036,12 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
         emit(Instruction{Op::Copy, localReg, valReg});
         locals[s->name->value] = localReg;
         refLocals.erase(s->name->value);
+        std::string classType = knownClassType(s->value.get());
+        if (classType.empty()) {
+            localClassTypes.erase(s->name->value);
+        } else {
+            localClassTypes[s->name->value] = std::move(classType);
+        }
 
         // Track locals whose type has a destructor, so they can be cleaned up
         // on every exit path of the function.
@@ -1268,6 +1281,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 Function* savedFn = currentFn;
                 Block* savedBlock = currentBlock;
                 auto savedLocals = locals;
+                auto savedLocalClassTypes = localClassTypes;
                 auto savedDefers = deferredExprs;
                 auto savedScopes = destructibleScopes;
                 auto savedCatch = catchTargets;
@@ -1276,6 +1290,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
 
                 currentFn = baFnPtr;
                 locals.clear();
+                localClassTypes.clear();
                 deferredExprs.clear();
                 catchTargets.clear();
                 destructibleScopes.clear();
@@ -1302,6 +1317,7 @@ void LoweringContext::lowerStatement(const ast::Statement& stmt) {
                 currentFn = savedFn;
                 currentBlock = savedBlock;
                 locals = std::move(savedLocals);
+                localClassTypes = std::move(savedLocalClassTypes);
                 deferredExprs = std::move(savedDefers);
                 destructibleScopes = std::move(savedScopes);
                 catchTargets = std::move(savedCatch);
@@ -3297,6 +3313,12 @@ void LoweringContext::collectModuleConstants(const ast::Program& prog) {
         } else if (auto* m = dynamic_cast<const ast::MatchStatement*>(&s)) {
             for (const auto& c : m->cases) if (c && c->body) scanAssigned(*c->body);
             if (m->defaultCase) scanAssigned(*m->defaultCase);
+        } else if (auto* d = dynamic_cast<const ast::DeferStatement*>(&s)) {
+            if (auto* as = d->expression ? dynamic_cast<const ast::AssignExpression*>(d->expression.get()) : nullptr) {
+                if (auto* id = dynamic_cast<const ast::Identifier*>(as->target.get())) {
+                    assignedNames.insert(id->value);
+                }
+            }
         } else if (auto* fn = dynamic_cast<const ast::FuncDeclaration*>(&s)) {
             if (fn->body) {
                 for (const auto& st : fn->body->statements) if (st) scanAssigned(*st);
@@ -3825,6 +3847,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 localReg = it->second;
             }
             emit(Instruction{Op::Copy, localReg, valReg});
+            localClassTypes.erase(tgt->value);
             return localReg;
         }
         if (auto* tgt = dynamic_cast<ast::DotExpression*>(expr->target.get())) {
@@ -4440,7 +4463,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                 }
                 if (customFnIt != functions.end()) {
                     const ast::FuncDeclaration* decl = findFuncDeclForArgs(customFnIt->first, expr->arguments.size());
-                    std::vector<VReg> args = lowerCallArgs(expr->arguments, decl);
+                    std::vector<VReg> args = lowerCallArgs(expr->arguments, decl, &expr->kwargs,
+                                                           customFnIt->second->isExtern);
                     Function* targetFn = customFnIt->second;
                     VReg dst = currentFn->newVReg(targetFn->returnType);
                     Instruction callInst;
@@ -5767,6 +5791,8 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
                     typeName = st->name;
                 }
             }
+            std::string knownType = knownClassType(dot->left.get());
+            if (!knownType.empty()) typeName = std::move(knownType);
             std::string mFullName = typeName + "." + dot->field;
             auto fIt = functions.find(mFullName);
             if (fIt == functions.end()) {
@@ -5790,7 +5816,7 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             std::vector<VReg> callArgs;
             callArgs.push_back(rcvReg); // self
             const ast::FuncDeclaration* mDecl = findFuncDeclForArgs(mFullName, expr->arguments.size());
-            std::vector<VReg> loweredArgs = lowerCallArgs(expr->arguments, mDecl);
+            std::vector<VReg> loweredArgs = lowerCallArgs(expr->arguments, mDecl, &expr->kwargs);
             for (auto& a : loweredArgs) {
                 callArgs.push_back(a);
             }
@@ -5859,7 +5885,10 @@ VReg LoweringContext::lowerExpression(const ast::Expression& e) {
             declLookupName = currentModule + "." + fnName;
         }
         const ast::FuncDeclaration* matchedDecl = findFuncDeclForArgs(declLookupName, expr->arguments.size());
-        std::vector<VReg> args = lowerCallArgs(expr->arguments, matchedDecl);
+        auto targetIt = functions.find(declLookupName);
+        bool externalCall = targetIt != functions.end() && targetIt->second->isExtern;
+        std::vector<VReg> args = lowerCallArgs(expr->arguments, matchedDecl, &expr->kwargs,
+                                               externalCall);
 
         if (fnName == "exit" && args.size() == 1) {
             if (hasMain) emit(Instruction{Op::Exit, {}, args[0]});
@@ -6438,20 +6467,50 @@ const ast::FuncDeclaration* LoweringContext::findFuncDeclForArgs(const std::stri
     auto it = funcDecls.find(name);
     if (it == funcDecls.end()) return nullptr;
     for (const ast::FuncDeclaration* d : it->second) {
-        if (d && d->params.size() == argCount) return d;
+        if (!d) continue;
+        if (d->params.size() == argCount) return d;
+        if (argCount < d->params.size()) {
+            bool allRemainingHaveDefaults = true;
+            for (size_t i = argCount; i < d->params.size(); ++i) {
+                if (!d->params[i]->defaultValue) {
+                    allRemainingHaveDefaults = false;
+                    break;
+                }
+            }
+            if (allRemainingHaveDefaults) return d;
+        }
     }
     return it->second.empty() ? nullptr : it->second.front();
 }
 
 std::vector<VReg> LoweringContext::lowerCallArgs(const std::vector<ast::ExpressionPtr>& argExprs,
-                                                 const ast::FuncDeclaration* decl) {
+                                                 const ast::FuncDeclaration* decl,
+                                                 const std::map<std::string, ast::ExpressionPtr>* kwargs,
+                                                 bool externalCall) {
     std::vector<VReg> out;
-    out.reserve(argExprs.size());
-    for (size_t i = 0; i < argExprs.size(); ++i) {
+    size_t argCount = decl ? decl->params.size() : argExprs.size();
+    out.reserve(argCount);
+
+    for (size_t i = 0; i < argCount; ++i) {
+        ast::ExpressionPtr expr;
+        if (i < argExprs.size()) {
+            expr = argExprs[i];
+        } else if (decl) {
+            const auto& paramName = decl->params[i]->name;
+            if (kwargs) {
+                auto it = kwargs->find(paramName);
+                if (it != kwargs->end()) expr = it->second;
+            }
+            if (!expr && decl->params[i]->defaultValue) {
+                expr = decl->params[i]->defaultValue;
+            }
+        }
+        if (!expr) continue;
+
         if (decl && i < decl->params.size() && isRefAnnotation(decl->params[i]->typeAnnotation.get())) {
-            out.push_back(lowerLvalueAddress(*argExprs[i]));
+            out.push_back(lowerLvalueAddress(*expr));
         } else {
-            VReg arg = lowerExpression(*argExprs[i]);
+            VReg arg = lowerExpression(*expr);
             if (decl && i < decl->params.size()) {
                 const auto& annotation = decl->params[i]->typeAnnotation;
                 if (annotation) {
@@ -6466,10 +6525,39 @@ std::vector<VReg> LoweringContext::lowerCallArgs(const std::vector<ast::Expressi
                     }
                 }
             }
+            if (externalCall) {
+                auto it = checker.types().find(expr.get());
+                bool isString = false;
+                if (it != checker.types().end()) {
+                    auto* basic = dynamic_cast<typecheck::Basic*>(it->second.get());
+                    isString = basic && basic->name() == "string";
+                }
+                if (arg.type == Type::Ptr && !isString) {
+                    VReg rawPtr = currentFn->newVReg(Type::I64);
+                    emit(Instruction{Op::Copy, rawPtr, arg});
+                    arg = rawPtr;
+                }
+            }
             out.push_back(arg);
         }
     }
     return out;
+}
+
+std::string LoweringContext::knownClassType(const ast::Expression* expr) const {
+    if (!expr) return {};
+    if (auto* ident = dynamic_cast<const ast::Identifier*>(expr)) {
+        auto it = localClassTypes.find(ident->value);
+        if (it != localClassTypes.end()) return it->second;
+    }
+
+    auto it = checker.types().find(expr);
+    if (it == checker.types().end()) return {};
+    auto* structType = dynamic_cast<typecheck::StructType*>(it->second.get());
+    if (!structType) return {};
+    auto layout = structLayouts.find(structType->name);
+    if (layout == structLayouts.end() || !layout->second.isClass) return {};
+    return structType->name;
 }
 
 VReg LoweringContext::lowerLvalueAddress(const ast::Expression& target) {
@@ -6754,6 +6842,7 @@ LowerResult lower(const std::shared_ptr<ast::Program>& prog,
         ctx.currentFn = entryPtr;
         ctx.locals.clear();
         ctx.refLocals.clear();
+        ctx.localClassTypes.clear();
 
         Block* entryBlock = entryPtr->newBlock("entry");
         ctx.currentBlock = entryBlock;

@@ -2140,7 +2140,7 @@ void CodeGenerator::compileFunction(const ir::Function& fn) {
                             uint8_t r = paramRegs[i];
                             uint8_t rex = 0x48 | ((r >= 8) ? 0x01 : 0x00);
                             uint8_t modrm = static_cast<uint8_t>(0xC0 | (r & 7));
-                            emitBytes({rex, 0x83, modrm, 0x08}); // add paramRegs[i], 8
+                            emitBytes({rex, 0x83, modrm, 0x08}); // pass string payload, not its header
                         }
                     }
                 }
