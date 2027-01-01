@@ -1,13 +1,30 @@
+import argparse
 import os
 import random
+import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 NUM_TESTS = 25000
 SEED_BASE = 10000
 WORKERS = 12
+DEFAULT_TIMEOUT = 15.0
+
+FRONTEND_PROBE = """@inline
+func increment(x: int) -> int { return x + 1 }
+
+func main() {
+    constexpr LIMIT: int = 4 * 3
+    twice := |n: int| n * 2
+    step := increment
+    result := 5 |> step
+    if result < LIMIT { println(twice(result)) }
+}
+"""
 
 
 class DualGen:
@@ -15,14 +32,13 @@ class DualGen:
         self.rng = rng
         self.upp = []
         self.cpp = [
-            "#include <cstdio>",
-            "#include <cstdint>",
-            "#include <cstdlib>",
-            "#include <cstring>",
-            "#include <cmath>",
-            "#include <vector>",
-            "#include <functional>",
-            "",
+            "#include <cstdio>\n",
+            "#include <cstdint>\n",
+            "#include <cstdlib>\n",
+            "#include <cstring>\n",
+            "#include <cmath>\n",
+            "#include <vector>\n",
+            "#include <functional>\n\n",
         ]
         self.tmp_id = 0
 
@@ -521,11 +537,13 @@ class DualGen:
             "func sum9(a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int) -> int {\n"
             "    return (a1 - a2) + (a3 ^ a4) + (a5 - a6) + (a7 + a8 - a9)\n"
             "}\n\n"
+            "func add_default(a: int, b: int = 3) -> int { return a + b }\n"
+            "func cube(x: int) -> int { return x ** 3 }\n\n"
             "func mut_ref(r: int&, delta: int) {\n    r = r + delta\n}\n\n"
             "func pick_ref(xs: list[int], idx: int) -> int& {\n    return xs[idx]\n}\n\n"
             "func defer_helper(x: int) -> int {\n"
             "    res := x * 2\n"
-            "    defer res = res + 9\n"
+            "    defer g_counter = g_counter + 9\n"
             "    if (x % 3) == 0 { return res + 1 }\n"
             "    return res - 2\n"
             "}\n\n"
@@ -577,12 +595,14 @@ class DualGen:
             "int64_t sum9(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9) {\n"
             "    return (a1 - a2) + (a3 ^ a4) + (a5 - a6) + (a7 + a8 - a9);\n"
             "}\n\n"
+            "int64_t add_default(int64_t a, int64_t b = 3) { return a + b; }\n"
+            "int64_t cube(int64_t x) { return x * x * x; }\n\n"
             "void mut_ref(int64_t& r, int64_t delta) { r = r + delta; }\n"
             "int64_t& pick_ref(std::vector<int64_t>& xs, int64_t idx) { return xs[idx]; }\n\n"
             "int64_t defer_helper(int64_t x) {\n"
             "    int64_t res = x * 2;\n"
-            "    if ((x % 3) == 0) return (res + 1) + 9;\n"
-            "    return (res - 2) + 9;\n"
+            "    if ((x % 3) == 0) { int64_t result = res + 1; g_counter += 9; return result; }\n"
+            "    int64_t result = res - 2; g_counter += 9; return result;\n"
             "}\n\n"
             "int64_t fib_rec(int64_t n) {\n"
             "    if (n <= 1) return n;\n"
@@ -649,8 +669,23 @@ class DualGen:
         self.emit("obj := Counter(5, 3)", "Counter obj{5, 3};", 1)
         self.emit('mp := {"k0": 1, "k1": 2, "k2": 3}', "int64_t mp[3] = {1, 2, 3};", 1)
         self.emit("total := 0", "int64_t total = 0;", 1)
+        self.emit("coverage := 0", "int64_t coverage = 0;", 1)
         self.emit("step := 0", "int64_t step = 0;", 1)
         self.emit("while step < 20 {", "while (step < 20) {", 1)
+        self.emit("coverage = coverage + add_default(a = step)", "coverage += add_default(step);", 2)
+        self.emit("coverage = coverage + add_default(step, b = 2)", "coverage += add_default(step, 2);", 2)
+        self.emit("coverage = coverage + cube(step % 5)", "coverage += cube(step % 5);", 2)
+        self.emit("for i in 1..=3 { coverage = coverage + i }", "for (int64_t i = 1; i <= 3; ++i) { coverage += i; }", 2)
+        self.emit(
+            "foreach item in arr { coverage = coverage + (item % 3) }",
+            "for (int64_t item : arr) { coverage += item % 3; }",
+            2,
+        )
+        self.emit(
+            "if not ((step % 2) == 0) and true or false { coverage = coverage + 1 }",
+            "if (!((step % 2) == 0) && true || false) { coverage += 1; }",
+            2,
+        )
         self.emit("mode := Mode.Fast", "Mode mode = Mode::Fast;", 2)
         self.emit(
             "if (step % 3) == 1 { mode = Mode.Safe } elif (step % 3) == 2 { mode = Mode.Turbo }",
@@ -674,6 +709,7 @@ class DualGen:
         self.emit("}", "}", 2)
         self.emit("step = step + 1", "step++;", 2)
         self.emit("}", "}", 1)
+        self.emit("total = total + coverage", "total += coverage;", 1)
         self.emit("total = total + g_counter", "total += g_counter;", 1)
         self.emit("println(total)", 'std::printf("%lld\\n", (long long)total);', 1)
         self.emit("return 0", "return 0;", 1)
@@ -681,97 +717,278 @@ class DualGen:
         self.cpp.append("}\n")
         return "".join(self.upp), "".join(self.cpp)
 
-def run_cmd(cmd, timeout=5.0):
+def run_cmd(cmd, timeout):
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return res.returncode, res.stdout.strip(), res.stderr.strip()
-    except subprocess.TimeoutExpired:
-        return -999, "", "TIMEOUT"
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        return -999, stdout.strip(), f"TIMEOUT\n{stderr}".strip()
 
-def run_single_test(idx: int):
-    seed = SEED_BASE + idx
-    pid = os.getpid()
-    upp_path = f"/tmp/fuzz_{pid}.upp"
-    cpp_path = f"/tmp/fuzz_{pid}.cpp"
-    bin_u = f"/tmp/fuzz_upp_{pid}"
-    bin_c = f"/tmp/fuzz_cpp_{pid}"
 
-    try:
+def run_single_test(args):
+    idx, seed_base, compiler, cxx, optimization, isa, timeout = args
+    seed = seed_base + idx
+    with tempfile.TemporaryDirectory(prefix="ulang-fuzz-") as tmp_dir:
+        upp_path = os.path.join(tmp_dir, "case.upp")
+        cpp_path = os.path.join(tmp_dir, "reference.cpp")
+        bin_u = os.path.join(tmp_dir, "case_ulang")
+        bin_c = os.path.join(tmp_dir, "case_cpp")
+
         gen = DualGen(random.Random(seed))
         upp_src, cpp_src = gen.build_program()
-
-        with open(upp_path, "w") as f:
+        with open(upp_path, "w", encoding="utf-8") as f:
             f.write(upp_src)
-        with open(cpp_path, "w") as f:
+        with open(cpp_path, "w", encoding="utf-8") as f:
             f.write(cpp_src)
 
-        rc_u, _, err_u = run_cmd(["ulang++", "build", "-OM", "-e" , "avx512", "-o", bin_u, upp_path])
+        build_u = [compiler, "build", "--target", "linux/amd64"]
+        if optimization == "high":
+            build_u.append("-OH")
+        elif optimization == "max":
+            build_u.append("-OM")
+        if isa:
+            build_u.extend(["-e", isa])
+        build_u.extend(["-o", bin_u, upp_path])
+        rc_u, out_u, err_u = run_cmd(build_u, timeout)
         if rc_u != 0:
-            return ("COMPILE_FAIL", idx, seed, rc_u, err_u, "", upp_src, cpp_src)
-
-        rc_c, _, _ = run_cmd(["g++", "-O2", "-fwrapv", "-o", bin_c, cpp_path])
-        if rc_c != 0:
-            return ("OK", idx, seed, 0, "", "", "", "")
-
-        rc_ru, out_u, rerr_u = run_cmd([bin_u])
-        rc_rc, out_c, rerr_c = run_cmd([bin_c])
-
-        if rc_ru != rc_rc or out_u != out_c:
             return (
-                "MISMATCH",
+                "ULANG_COMPILE_FAIL",
                 idx,
                 seed,
-                rc_ru,
-                f"{out_u} {rerr_u}".strip(),
-                f"(rc={rc_rc}) {out_c} {rerr_c}".strip(),
+                {"command": build_u, "returncode": rc_u, "stdout": out_u, "stderr": err_u},
                 upp_src,
                 cpp_src,
             )
 
-        return ("OK", idx, seed, 0, "", "", "", "")
-    finally:
-        for p in (upp_path, cpp_path, bin_u, bin_c):
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        build_c = cxx + ["-O2", "-fwrapv", "-o", bin_c, cpp_path]
+        rc_c, out_c, err_c = run_cmd(build_c, timeout)
+        if rc_c != 0:
+            return (
+                "REFERENCE_COMPILE_FAIL",
+                idx,
+                seed,
+                {"command": build_c, "returncode": rc_c, "stdout": out_c, "stderr": err_c},
+                upp_src,
+                cpp_src,
+            )
 
-def main():
+        rc_run_u, output_u, err_run_u = run_cmd([bin_u], timeout)
+        rc_run_c, output_c, err_run_c = run_cmd([bin_c], timeout)
+        if rc_run_u != rc_run_c or output_u != output_c:
+            return (
+                "MISMATCH",
+                idx,
+                seed,
+                {
+                    "ulang": {
+                        "returncode": rc_run_u,
+                        "stdout": output_u,
+                        "stderr": err_run_u,
+                    },
+                    "reference": {
+                        "returncode": rc_run_c,
+                        "stdout": output_c,
+                        "stderr": err_run_c,
+                    },
+                },
+                upp_src,
+                cpp_src,
+            )
+
+        return ("OK", idx, seed, {}, "", "")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Run deterministic ULang++ vs C++ differential fuzz tests."
+    )
+    parser.add_argument("--tests", type=int, default=NUM_TESTS, help="number of generated cases")
+    parser.add_argument("--seed", type=int, default=SEED_BASE, help="seed for the first case")
+    parser.add_argument("--workers", type=int, default=WORKERS, help="parallel worker processes")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="timeout per command")
+    parser.add_argument(
+        "--compiler",
+        default=os.environ.get("ULANG_COMPILER"),
+        help="compiler executable (default: repository build, then PATH)",
+    )
+    parser.add_argument(
+        "--cxx",
+        default=os.environ.get("CXX", "g++"),
+        help="C++ compiler command (default: CXX environment variable or g++)",
+    )
+    parser.add_argument(
+        "--optimization",
+        choices=("none", "high", "max"),
+        default="max",
+        help="ULang++ optimization level (default: max)",
+    )
+    parser.add_argument(
+        "--isa",
+        choices=("sse2", "sse3", "sse4", "sse4.1", "sse4.2", "avx2", "avx512"),
+        help="optional target ISA extension; generated binaries require host support",
+    )
+    parser.add_argument(
+        "--failure-dir",
+        default="/tmp",
+        help="directory for failing .upp/.cpp reproducers (default: /tmp)",
+    )
+    args = parser.parse_args(argv)
+    if args.tests < 1:
+        parser.error("--tests must be at least 1")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    if args.timeout <= 0:
+        parser.error("--timeout must be greater than 0")
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    compiler = args.compiler
+    if compiler is None:
+        local_compiler = os.path.join(repo_root, "compiler", "build", "ulang++")
+        compiler = local_compiler if os.path.isfile(local_compiler) else "ulang++"
+    compiler = shutil.which(compiler) or (
+        os.path.abspath(compiler) if os.path.isfile(compiler) else None
+    )
+    if compiler is None:
+        parser.error("could not find ulang++; build it or pass --compiler")
+
+    cxx = shlex.split(args.cxx)
+    if not cxx:
+        parser.error("--cxx must name a C++ compiler")
+    resolved_cxx = shutil.which(cxx[0])
+    if resolved_cxx is None:
+        parser.error(f"could not find C++ compiler: {cxx[0]}")
+    cxx[0] = resolved_cxx
+    args.compiler = compiler
+    args.cxx = cxx
+    return args
+
+
+def run_frontend_probe(compiler, failure_dir, timeout):
+    with tempfile.TemporaryDirectory(prefix="ulang-fuzz-frontend-") as tmp_dir:
+        probe_path = os.path.join(tmp_dir, "frontend_probe.upp")
+        with open(probe_path, "w", encoding="utf-8") as f:
+            f.write(FRONTEND_PROBE)
+
+        for command in ("parse", "check"):
+            cmd = [compiler, command, probe_path]
+            rc, stdout, stderr = run_cmd(cmd, timeout)
+            if rc != 0:
+                failure_path = os.path.join(
+                    failure_dir, f"fuzz_frontend_fail_{os.getpid()}.upp"
+                )
+                with open(failure_path, "x", encoding="utf-8") as f:
+                    f.write(FRONTEND_PROBE)
+                print(f"Frontend {command} probe failed (rc={rc}):")
+                if stdout:
+                    print(stdout)
+                if stderr:
+                    print(stderr)
+                print(f"Probe source: {failure_path}")
+                return False
+    return True
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    os.makedirs(args.failure_dir, exist_ok=True)
+    if not run_frontend_probe(args.compiler, args.failure_dir, args.timeout):
+        return 1
+
     t0 = time.perf_counter()
     completed = 0
+    next_idx = 0
+    pending = {}
+    max_pending = args.workers * 2
+    failure = None
+    progress_step = max(1, args.tests // 100)
+    worker_args = lambda idx: (
+        idx,
+        args.seed,
+        args.compiler,
+        args.cxx,
+        args.optimization,
+        args.isa,
+        args.timeout,
+    )
 
-    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {pool.submit(run_single_test, idx): idx for idx in range(NUM_TESTS)}
-        for fut in as_completed(futures):
-            status, idx, seed, rc_u, info_u, info_c, upp_src, cpp_src = fut.result()
-            completed += 1
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        while next_idx < args.tests and len(pending) < max_pending:
+            future = pool.submit(run_single_test, worker_args(next_idx))
+            pending[future] = next_idx
+            next_idx += 1
 
-            if status != "OK":
-                print(f"\n[{status} #{idx} seed={seed}]")
-                if status == "COMPILE_FAIL":
-                    print(f"  ulang++ compile failed (rc={rc_u}):\n{info_u}")
-                else:
-                    print(f"  ulang++ (rc={rc_u}): {info_u}")
-                    print(f"  g++ -O2 {info_c}")
-                with open("/tmp/fuzz_fail.upp", "w") as f:
-                    f.write(upp_src)
-                with open("/tmp/fuzz_fail.cpp", "w") as f:
-                    f.write(cpp_src)
-                print("Saved reproducer to /tmp/fuzz_fail.upp and /tmp/fuzz_fail.cpp")
-                os._exit(1)
+        while pending:
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                pending.pop(future)
+                result = future.result()
+                status, idx, seed, details, upp_src, cpp_src = result
+                completed += 1
 
-            if completed % 25 == 0 or completed == NUM_TESTS:
-                elapsed = time.perf_counter() - t0
-                rate = completed / elapsed if elapsed > 0 else 0
+                if status != "OK":
+                    failure = result
+                    break
+
+                if completed % progress_step == 0 or completed == args.tests:
+                    elapsed = time.perf_counter() - t0
+                    rate = completed / elapsed if elapsed > 0 else 0
+                    print(
+                        f"\rPassed {completed}/{args.tests} tests "
+                        f"({rate:.1f} tests/sec, latest seed={seed})...",
+                        end="",
+                        flush=True,
+                    )
+
+                if next_idx < args.tests:
+                    future = pool.submit(run_single_test, worker_args(next_idx))
+                    pending[future] = next_idx
+                    next_idx += 1
+
+            if failure is not None:
+                for future in pending:
+                    future.cancel()
+                break
+
+    elapsed = time.perf_counter() - t0
+    if failure is not None:
+        status, idx, seed, details, upp_src, cpp_src = failure
+        upp_fail = os.path.join(args.failure_dir, f"fuzz_fail_{idx}_{seed}.upp")
+        cpp_fail = os.path.join(args.failure_dir, f"fuzz_fail_{idx}_{seed}.cpp")
+        with open(upp_fail, "w", encoding="utf-8") as f:
+            f.write(upp_src)
+        with open(cpp_fail, "w", encoding="utf-8") as f:
+            f.write(cpp_src)
+
+        print(f"\n[{status} #{idx} seed={seed}]")
+        if status == "MISMATCH":
+            for label, result in details.items():
                 print(
-                    f"\rPassed {completed}/{NUM_TESTS} tests ({rate:.1f} tests/sec, latest seed={seed})...",
-                    end="",
-                    flush=True,
+                    f"  {label}: rc={result['returncode']}, "
+                    f"stdout={result['stdout']!r}, stderr={result['stderr']!r}"
                 )
+        else:
+            command = " ".join(shlex.quote(part) for part in details["command"])
+            print(f"  command: {command}")
+            print(f"  return code: {details['returncode']}")
+            if details["stdout"]:
+                print(f"  stdout:\n{details['stdout']}")
+            if details["stderr"]:
+                print(f"  stderr:\n{details['stderr']}")
+        print(f"  Reproducers: {upp_fail} and {cpp_fail}")
+        return 1
 
-    dt = time.perf_counter() - t0
-    print(f"\nALL {NUM_TESTS} DIFFERENTIAL TESTS PASSED PERFECTLY across {WORKERS} threads in {dt:.2f}s!")
+    print(
+        f"\nALL {args.tests} DIFFERENTIAL TESTS PASSED "
+        f"across {args.workers} workers in {elapsed:.2f}s."
+    )
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
